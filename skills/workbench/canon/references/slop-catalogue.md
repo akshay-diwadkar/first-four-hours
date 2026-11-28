@@ -19,6 +19,7 @@ Slop is generic sameness: design or copy that reads as a model's default output 
 - **Three-bullet slides**: a title plus three bullets on every slide.
 - **Bolded lead-ins**: a bold phrase opens every bullet or paragraph.
 - **Default charts**: library colours, gridlines, legend, and 3D.
+- **Tasteful default**: cream ground, serif display, muted accent, hairline rules.
 
 ## Copy
 

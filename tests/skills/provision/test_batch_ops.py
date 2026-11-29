@@ -136,16 +136,18 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     outside.write_bytes(b"keep\n")
     proc = tmp_path / "proc"
     proc.mkdir()
-    child_script = f"import time; time.sleep(4); open({str(proc / 'child_alive')!r}, 'w').close()"
+    # Parent and child each append a tick every 50 ms (for at most 30 s), so a tree the timeout
+    # failed to kill keeps growing its tick files.
+    tick_loop = "import time\nfor _ in range(600):\n    open({!r}, 'a').write('t'); time.sleep(0.05)\n"
+    child_script = tick_loop.format(str(proc / "child_ticks"))
     parent_script = (
-        "import subprocess, sys, time\n"
+        "import subprocess, sys\n"
         f"subprocess.Popen([sys.executable, '-c', {child_script!r}])\n"
-        f"open({str(proc / 'spawned')!r}, 'w').close()\n"
-        "time.sleep(4)\n"
-        f"open({str(proc / 'parent_alive')!r}, 'w').close()\n"
-        "time.sleep(30)\n"
+        + tick_loop.format(str(proc / "parent_ticks"))
     )
-    server_env = {"PYTHONDONTWRITEBYTECODE": "1"}
+    # The server keeps its artifacts under this test's temp folder, never the caller's real store,
+    # whose size would otherwise set the cost of every call.
+    server_env = {"PYTHONDONTWRITEBYTECODE": "1", "TEMP": str(tmp), "TMP": str(tmp), "TMPDIR": str(tmp)}
     if os.name == "nt":
         # No bash on PATH outside %SystemRoot%, so the default shell must be found through Git.
         system_root = os.path.normcase(os.environ.get("SystemRoot", ""))
@@ -277,7 +279,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
 
     # f. a timed-out command keeps its partial output under its label.
     (slow,) = run_labelled([py("import time; print('partial', flush=True); time.sleep(30)",
-                               label="rb_slow", timeout=3)])
+                               label="rb_slow", timeout=2)])
     assert slow.status == "timeout" and "partial" in alias_text("rb_slow")
 
     # g. an abandoned read binds nothing, then or later.
@@ -286,7 +288,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     original_grep = reader._grep_request
 
     def slow_grep(*args, **kwargs):
-        time.sleep(2)
+        time.sleep(1.5)  # past the 1 s floor on a read batch's deadline
         return original_grep(*args, **kwargs)
 
     with monkeypatch.context() as m:
@@ -824,6 +826,8 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 ], "cwd": str(repo)})
                 assert time.monotonic() - start < 15
                 by_label = {i["label"]: i for i in _items(res)}
+                ticks = {name: (proc / name).stat().st_size for name in ("parent_ticks", "child_ticks")}
+                killed_at = time.monotonic()
                 res_default = await call(session, "batch_run", {"commands": [
                     {"cmd": "echo shell_probe | tr a-z A-Z", "label": "auto"},
                     {"argv": [sys.executable, "-c", "print('hit 1'); print('x'); print('hit 2')"],
@@ -847,10 +851,10 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 nul_read = await call(session, "batch_read", {
                     "specs": [by_label["nul"]["artifact"] + ":1-2"], "cwd": str(repo)})
                 assert "a\\0b0" in _text(nul_read)
-                assert (proc / "spawned").exists()
-                await asyncio.sleep(max(0.0, start + 6 - time.monotonic()))
-                assert not (proc / "parent_alive").exists()
-                assert not (proc / "child_alive").exists()
+                assert ticks["child_ticks"] > 0  # the child ran before the timeout
+                await asyncio.sleep(max(0.0, killed_at + 1 - time.monotonic()))
+                # The timeout killed the whole tree: neither process ticked again.
+                assert {name: (proc / name).stat().st_size for name in ticks} == ticks
 
                 res = await call(session, "batch_run", {"commands": [
                     "echo ran > split_str.txt && echo a ||| b",
@@ -1225,7 +1229,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 res = await call(session, "batch_read", {"specs": ["artifact:kept ||| json:n"], "cwd": str(repo)})
                 assert "gamma-v2" in _text(res) and "alpha-v1" not in _text(res)
 
-    asyncio.run(asyncio.wait_for(session_run(), 40))
+    asyncio.run(session_run())  # each call and initialize has its own 20 s cap
 
     # The guard Provision installs beside the server refuses native tools only while batch-ops is
     # connected, and never strands a subagent, a path outside the project, or a disconnected session.

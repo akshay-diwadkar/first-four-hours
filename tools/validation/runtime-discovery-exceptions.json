@@ -11,6 +11,7 @@
     "skills/workbench/construct/scripts/blueprint_runtime.py:git-grep",
     "skills/workbench/construct/scripts/blueprint_runtime.py:git-ls-files",
     "skills/workbench/construct/scripts/run_verification.py:git-ls-files",
+    "skills/workbench/canon/scripts/canon_workspace.py:git-ls-files",
     "skills/workbench/charter/scripts/charter_workspace.py:git-ls-files",
     "skills/workbench/diagnose/scripts/diagnosis_workspace.py:git-ls-files",
     "skills/workbench/temper/scripts/audit_workspace.py:git-ls-files",

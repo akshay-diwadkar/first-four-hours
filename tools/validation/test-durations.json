@@ -11,7 +11,7 @@
     "tests/skills/architect/test_sealing_and_integration.py": 12.2,
     "tests/skills/assess/test_assess_contract.py": 47.4,
     "tests/skills/blueprint/test_blueprint_contract.py": 12.1,
-    "tests/skills/canon/test_canon.py": 0.3,
+    "tests/skills/canon/test_canon.py": 5.0,
     "tests/skills/charter/test_charter.py": 5.3,
     "tests/skills/construct/test_intake.py": 1.6,
     "tests/skills/construct/test_verification_lifecycle.py": 18.6,

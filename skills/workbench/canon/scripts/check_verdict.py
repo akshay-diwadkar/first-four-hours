@@ -133,14 +133,15 @@ def result_problems(
     fields = ("subject", "verdict", "findings", "context") if surface else ("subject", "verdict", "findings")
     problems = [f"{label}: unknown field: {key}" for key in result if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in result)
-    if "subject" in result and not existing_file(result["subject"]):
-        problems.append(f"{label}: subject must be an absolute path to an existing file")
-    elif not surface:
-        if any(same_file(result["subject"], path) for path in siblings):
-            problems.append(f"{label}: subject must not be a sibling")
-        m = next((m for m, subject in enumerate(earlier, start=1) if same_file(result["subject"], subject)), None)
-        if m is not None:
-            problems.append(f"{label}: subject repeats result {m}")
+    if "subject" in result:
+        if not existing_file(result["subject"]):
+            problems.append(f"{label}: subject must be an absolute path to an existing file")
+        elif not surface:
+            if any(same_file(result["subject"], path) for path in siblings):
+                problems.append(f"{label}: subject must not be a sibling")
+            m = next((m for m, subject in enumerate(earlier, start=1) if same_file(result["subject"], subject)), None)
+            if m is not None:
+                problems.append(f"{label}: subject repeats result {m}")
     verdict = result.get("verdict")
     valid = isinstance(verdict, str) and verdict in VERDICTS
     if "verdict" in result and not valid:

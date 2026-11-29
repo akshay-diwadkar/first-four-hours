@@ -359,6 +359,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                     ],
                 ),
                 entry(about, "pass", []),
+                {"verdict": "pass", "findings": []},
             ],
         },
     )
@@ -377,6 +378,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 7: subject repeats result 3",
             "result 8: subject repeats result 1",
             "result 7 finding 2: every same finding must name one sample",
+            "result 9: missing field: subject",
         ],
     )
 

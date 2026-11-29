@@ -29,7 +29,3 @@ Slop is generic sameness: design or copy that reads as a model's default output 
 - **Empty intensifiers**: "cutting-edge", "robust", "game-changing".
 - **Cheery microcopy**: "Oops! Something went wrong.", "You're all set!" with an emoji.
 - **Stock closer**: "Ready to get started?"
-
-## Project additions
-
-`.canon/slop-additions.md` starts with `# Slop additions`, then one bullet per addition, oldest first, as `- YYYY-MM-DD: **Name**: the pattern. Reason: the user's call, in their words.`

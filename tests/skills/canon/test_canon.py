@@ -14,6 +14,7 @@ PARTS: list[tuple[str, list[str]]] = [
     ("Character", ["Thesis", "Personality", "Voice"]),
     ("Media", ["Website", "App", "Document", "Slide deck"]),
     ("System", ["Type", "Colour", "Spacing", "Components", "Motion", "Imagery"]),
+    ("Structure", ["Layout and reading order", "Density", "Surface separation", "Copy register"]),
     ("Viewing contexts", []),
     ("States", ["Empty", "Error", "Loading", "Dense data", "Long tables", "Charts", "Footnotes"]),
     ("Banned", []),
@@ -26,7 +27,7 @@ LEAF_BODIES = {
     "Governs": "- `site/**`\n",
     "Change log": "- 2026-11-28: first canon Reason: approved direction\n",
 }
-RULE_MESSAGE = '{path}: entry 1 must state a rule and then "Reason: why"'
+RULE_MESSAGE = '{path}: entry 1 must state a rule, then "Rejected: alternative", then "Reason: why"'
 SAMPLES = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGES = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
@@ -50,10 +51,10 @@ def _body(path: str, mode: str) -> str:
     if name == "Personality":
         return "- calm\n"
     if name == "Voice":
-        return "- Voice rule.\n  Reason: Voice reason.\n"
+        return "- Voice rule.\n  Rejected: Voice alternative.\n  Reason: Voice reason.\n"
     if name in LEAF_BODIES:
         return LEAF_BODIES[name]
-    body = f"- {name} rule. Reason: {name} reason.\n"
+    body = f"- {name} rule. Rejected: {name} alternative. Reason: {name} reason.\n"
     if name == "Components":
         body += "\n```text\n## Banned\n- no reason here\n```\n"
     return body
@@ -113,25 +114,25 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
     for section, children in PARTS:
         missing.append(f"missing section: {section}")
         missing.extend(f"missing section: {section} > {child}" for child in children)
-    assert len(missing) == 29
+    assert len(missing) == 34
     _assert_blocked(_check(tmp_path, canon, "# Shop canon\n"), missing)
 
     hollow = ["Character > Thesis: has no text"] + [f"{path}: has no entries" for path in _paths() if path != "Character > Thesis"]
-    assert len(hollow) == 25
+    assert len(hollow) == 29
     _assert_blocked(_check(tmp_path, canon, _canon("hollow")), hollow)
 
     rules = [path for path in _paths() if path not in ("Character > Thesis", "Character > Personality", *LEAF_BODIES)]
-    assert len(rules) == 20
+    assert len(rules) == 24
     bare = [RULE_MESSAGE.format(path=path) for path in rules] + [SAMPLES.format(n=1), GOVERNS.format(n=1), CHANGES.format(n=1)]
     _assert_blocked(_check(tmp_path, canon, _canon("bare")), bare)
 
     malformed = complete
     for old, new in (
         ("Quiet, exact, warm.\n", ""),
-        ("- Voice rule.\n  Reason: Voice reason.\n", "- Voice rule.\n"),
-        ("- App rule. Reason: App reason.\n", ""),
+        ("- Voice rule.\n  Rejected: Voice alternative.\n  Reason: Voice reason.\n", "- Voice rule.\n"),
+        ("- App rule. Rejected: App alternative. Reason: App reason.\n", ""),
         ("### Motion\n", "### Motion\n\n### Motion\n"),
-        ("\n### Charts\n\n- Charts rule. Reason: Charts reason.\n", ""),
+        ("\n### Charts\n\n- Charts rule. Rejected: Charts alternative. Reason: Charts reason.\n", ""),
         ("- ![home](samples/home.png)\n", "- [up](../outside.png)\n- [gone](samples/missing.png)\n"),
         ("- `site/**`\n", "- `/site/**`\n- `site\\**`\n- `c:site/**`\n- `site/../x`\n- ` `\n- `site/**` and `docs/**`\n"),
         (
@@ -143,8 +144,15 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             "- 2026-11-28: blank reason Reason:\n",
         ),
         ("- calm\n", "- \n"),
-        ("- Type rule. Reason: Type reason.\n", "- Type rule. Reason:\n"),
-        ("- Colour rule. Reason: Colour reason.\n", "- Reason: Colour reason.\n"),
+        ("- Type rule. Rejected: Type alternative. Reason: Type reason.\n", "- Type rule. Rejected: Type alternative. Reason:\n"),
+        ("- Colour rule. Rejected: Colour alternative. Reason: Colour reason.\n", "- Rejected: Colour alternative. Reason: Colour reason.\n"),
+        ("- Spacing rule. Rejected: Spacing alternative. Reason: Spacing reason.\n", "- Spacing rule. Reason: Spacing reason.\n"),
+        ("- Imagery rule. Rejected: Imagery alternative. Reason: Imagery reason.\n", "- Imagery rule. Rejected: Reason: Imagery reason.\n"),
+        (
+            "- Website rule. Rejected: Website alternative. Reason: Website reason.\n",
+            "- Website rule. Reason: early. Rejected: Website alternative. Reason: Website reason.\n",
+        ),
+        ("\n### Density\n\n- Density rule. Rejected: Density alternative. Reason: Density reason.\n", ""),
     ):
         assert malformed.count(old) == 1, old
         malformed = malformed.replace(old, new)
@@ -157,8 +165,12 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             RULE_MESSAGE.format(path="Character > Voice"),
             RULE_MESSAGE.format(path="System > Type"),
             RULE_MESSAGE.format(path="System > Colour"),
+            RULE_MESSAGE.format(path="System > Spacing"),
+            RULE_MESSAGE.format(path="System > Imagery"),
+            RULE_MESSAGE.format(path="Media > Website"),
             "Media > App: has no entries",
             "duplicate section: System > Motion",
+            "missing section: Structure > Density",
             "missing section: States > Charts",
             SAMPLES.format(n=1),
             SAMPLES.format(n=2),

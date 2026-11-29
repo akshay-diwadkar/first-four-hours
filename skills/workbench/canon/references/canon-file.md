@@ -2,13 +2,14 @@
 
 `canon.md` is the whole canon, and `check` rejects one missing any part below. Headings match exactly, each required heading appears once, sections may come in any order, and other sections may be added. `check` ignores everything inside fenced code blocks.
 
-A **rule** is a top-level `- ` bullet, with any indented continuation lines, that states the rule and then gives `Reason:` and why it holds, so a later change can weigh what it gives up.
+A **rule** is a top-level `- ` bullet, with any indented continuation lines, that states the rule, then `Rejected:` and the alternative it turns down, then `Reason:` and what about this product rules that alternative out, so a later change can weigh what it gives up. `Reason:` never comes before `Rejected:`.
 
 ## Required sections
 
 - `## Character`, with `### Thesis` (prose stating the direction), `### Personality` (one bullet per adjective), and `### Voice` (rules for copy and tone).
 - `## Media`, with `### Website`, `### App`, `### Document`, and `### Slide deck`: rules translating the character into each medium. For a medium the product does not use, say so as its rule.
 - `## System`, with `### Type`, `### Colour`, `### Spacing`, `### Components`, `### Motion`, and `### Imagery`: the concrete system as rules; imagery rules state style only.
+- `## Structure`, with `### Layout and reading order`, `### Density`, `### Surface separation` (how regions are set apart), and `### Copy register` (how formal and terse copy is; Voice sets its tone): rules recording the chosen direction's structure, so later surfaces keep it instead of falling back to a default.
 - `## Viewing contexts`: one rule per supported aspect ratio, viewport, device, print, or projection context, saying how composition holds there.
 - `## States`, with `### Empty`, `### Error`, `### Loading`, `### Dense data`, `### Long tables`, `### Charts`, and `### Footnotes`: rules for how the character carries into each.
 - `## Banned`: rules naming what this product never uses, separate from the generic slop check.

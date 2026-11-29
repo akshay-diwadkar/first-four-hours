@@ -11,7 +11,7 @@ The judge needs renders of each new or changed surface and of its siblings in ev
 
 ## Fork mode
 
-The direction step gives the judge only its sample renders, before the user sees them. With no canon yet, run the slop check alone, reading both catalogue layers yourself, and return one result per sample to the direction step; a fork verdict is checked, never sealed.
+The direction step gives the judge only its sample renders, the project root, and a verdict path, before the user sees them. With no canon yet, run the slop check alone, reading both catalogue layers yourself, write the verdict with its crops beside that path, and check it. Return to the direction step only each sample's pass or drift, as the verdict command summarises it: findings, crops, and catalogue text never leave your context. A fork verdict is never sealed.
 
 ## Verdict
 

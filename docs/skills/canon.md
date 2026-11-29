@@ -8,7 +8,7 @@ Use it when you write or review a product's `canon.md` and want to know it holds
 
 ## What you get
 
-A committed folder `.canon/<slug>/` at your repository root holding `canon.md` and the sample renders it links. `canon.md` states the product's character and voice, its translation into each medium, the concrete system, the viewing contexts it supports, its handling of empty, error, loading, and dense states, what it bans, its samples, the paths it governs, and a change log, with a reason on every rule. The check reports `complete`, or names each missing or malformed part. When you call slop the catalogue missed, canon adds it to a committed `.canon/slop-additions.md` with your words as the reason; the catalogue shipped with the skill grows only through a reviewed change to First Four Hours.
+A committed folder `.canon/<slug>/` at your repository root holding `canon.md` and the sample renders it links. `canon.md` states the product's character and voice, its translation into each medium, the concrete system, its structure, the viewing contexts it supports, its handling of empty, error, loading, and dense states, what it bans, its samples, the paths it governs, and a change log, with every rule naming the alternative it rejects and why. The check reports `complete`, or names each missing or malformed part. When you call slop the catalogue missed, canon adds it to a committed `.canon/slop-additions.md` with your words as the reason; the catalogue shipped with the skill grows only through a reviewed change to First Four Hours.
 
 ## Why it's built this way
 

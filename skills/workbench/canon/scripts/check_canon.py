@@ -13,6 +13,7 @@ REQUIRED: list[tuple[str, list[str]]] = [
     ("Character", ["Thesis", "Personality", "Voice"]),
     ("Media", ["Website", "App", "Document", "Slide deck"]),
     ("System", ["Type", "Colour", "Spacing", "Components", "Motion", "Imagery"]),
+    ("Structure", ["Layout and reading order", "Density", "Surface separation", "Copy register"]),
     ("Viewing contexts", []),
     ("States", ["Empty", "Error", "Loading", "Dense data", "Long tables", "Charts", "Footnotes"]),
     ("Banned", []),
@@ -29,7 +30,7 @@ CHANGE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}): (.*?) Reason:(.*)$")
 SAMPLES_MESSAGE = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS_MESSAGE = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGE_MESSAGE = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
-RULE_MESSAGE = '{path}: entry {n} must state a rule and then "Reason: why"'
+RULE_MESSAGE = '{path}: entry {n} must state a rule, then "Rejected: alternative", then "Reason: why"'
 
 Line = tuple[str | None, str | None, str]
 
@@ -98,8 +99,16 @@ def check_content(path: str, kind: str, lines: list[str], canon_dir: Path) -> li
             if not text.strip():
                 problems.append(f"{path}: entry {number} has no text")
         elif kind == "rule":
-            rule, marker, reason = text.partition("Reason:")
-            if not marker or not rule.strip() or not reason.strip():
+            rule, rejected, rest = text.partition("Rejected:")
+            alternative, reason_marker, reason = rest.partition("Reason:")
+            if (
+                not rejected
+                or not reason_marker
+                or "Reason:" in rule
+                or not rule.strip()
+                or not alternative.strip()
+                or not reason.strip()
+            ):
                 problems.append(RULE_MESSAGE.format(path=path, n=number))
         elif kind == "samples":
             links = LINK_RE.findall(text)

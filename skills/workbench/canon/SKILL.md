@@ -2,7 +2,7 @@
 name: canon
 description: "Define and check a product's canon: the one design direction the user approved, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when writing, reading, or checking a canon file."
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Canon

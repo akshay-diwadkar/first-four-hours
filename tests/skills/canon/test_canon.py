@@ -256,7 +256,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["status"] == "complete", envelope
     assert envelope["result"] == {"mode": "surface", "verdict": "drift", "results": [{"subject": str(home), "verdict": "drift"}]}
     assert _files(project) == before
-    short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [], "results": [result("pass", [])]})
+    short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [str(home)], "results": [result("pass", [])]})
     _assert_blocked(
         _run(project, "verdict", verdict=short, canon=canon),
         ["a pass must cover every viewing context; missing: Viewing contexts #2"],
@@ -341,13 +341,24 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         tmp_path / "bad-set.json",
         {
             "mode": "fork",
-            "siblings": [str(home), str(tmp_path / "missing.png")],
+            "siblings": [str(tmp_path / "sub" / ".." / "home.png"), str(tmp_path / "missing.png"), str(home)],
             "results": [
                 entry(about, "pass", []),
                 entry(home, "drift", [finding("same", str(home))]),
                 entry(third, "drift", [finding("same", str(crop)), finding("same", str(home))]),
                 entry(sib, "drift", [finding("same", str(third)), finding("canon", "Banned #1")]),
                 entry(tmp_path / "gone.png", "pass", []),
+                entry(tmp_path / "sub" / ".." / "about.png", "drift", [finding("same", str(home))]),
+                entry(
+                    tmp_path / "sub" / ".." / "third.png",
+                    "drift",
+                    [
+                        finding("same", str(about)),
+                        finding("same", str(home)),
+                        finding("same", str(tmp_path / "sub" / ".." / "about.png")),
+                    ],
+                ),
+                entry(about, "pass", []),
             ],
         },
     )
@@ -360,6 +371,12 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 4 finding 1: rule must name another passing sample or a sibling",
             "result 4 finding 2: kind must be slop or same",
             "result 5: subject must be an absolute path to an existing file",
+            "sibling 3 repeats sibling 1",
+            "result 2: subject must not be a sibling",
+            "result 6: subject repeats result 1",
+            "result 7: subject repeats result 3",
+            "result 8: subject repeats result 1",
+            "result 7 finding 2: every same finding must name one sample",
         ],
     )
 

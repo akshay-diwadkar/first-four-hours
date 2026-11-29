@@ -1,13 +1,13 @@
 ---
 name: canon
-description: "Define and check a product's canon: the one design direction the user approved, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when writing, reading, or checking a canon file."
+description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 ---
 
 # Canon
 
-A canon is the one design direction the user approved for a product, held across every surface: website, app, document, and slide deck. Nothing becomes canon without the user's explicit approval.
+A canon is the one design direction the user approved for a product, held across every surface: website, app, document, and slide deck. To take a user from a brief to an approved canon, follow [Direction](references/direction.md). Nothing becomes canon without the user's explicit approval.
 
 ## Where a canon lives
 
@@ -15,7 +15,7 @@ Each canon is a committed folder `.canon/<slug>/` at the repository root, or, ou
 
 ## Slop catalogue
 
-Slop is generic sameness, kept as one catalogue in two layers: the shipped [Slop catalogue](references/slop-catalogue.md), and the project's committed `.canon/slop-additions.md` beside the canon folders (outside a repository, in the `.canon/` folder where `canon` is invoked), never under `.first-four-hours/` or an ignore rule. Any step that offers directions or judges a surface reads both layers as one catalogue and never writes either. When the user calls slop that neither layer lists, append it to `.canon/slop-additions.md`, creating the file if absent, with their call as its reason; add nothing they did not call. A call naming a craft defect, or a ban for one product, is not an entry: it stays a craft finding, or becomes an approved amendment to that canon's `## Banned`. Never edit the installed skill or promote an addition yourself: an addition joins the shipped catalogue only through a reviewed, versioned change to the canon skill in the First Four Hours repository.
+Slop is generic sameness, kept as one catalogue in two layers: the shipped [Slop catalogue](references/slop-catalogue.md), and the project's committed `.canon/slop-additions.md` beside the canon folders (outside a repository, in the `.canon/` folder where `canon` is invoked), never under `.first-four-hours/` or an ignore rule. Only the judge reads the catalogue, both layers as one, and it never writes either; the step that offers directions never reads either layer or passes its text on. When the user calls slop, append it, without reading either layer, to `.canon/slop-additions.md`, creating the file if absent, with their call as its reason; add nothing they did not call. A call naming a craft defect, or a ban for one product, is not an entry: it stays a craft finding, or becomes an approved amendment to that canon's `## Banned`. Never edit the installed skill or promote an addition yourself: an addition joins the shipped catalogue only through a reviewed, versioned change to the canon skill in the First Four Hours repository.
 
 ## Check a canon
 

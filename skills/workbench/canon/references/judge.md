@@ -11,7 +11,7 @@ The judge needs renders of each new or changed surface and of its siblings in ev
 
 ## Fork mode
 
-The direction step gives the judge only its sample renders, the project root, and a verdict path, before the user sees them. With no canon yet, run the slop check alone, reading both catalogue layers yourself, write the verdict with its crops beside that path, and check it. Return to the direction step only each sample's pass or drift, as the verdict command summarises it: findings, crops, and catalogue text never leave your context. A fork verdict is never sealed.
+The direction step gives the judge only its sample renders, any siblings, the project root, and a verdict path, before the user sees them. Siblings are samples already passing, given in a replacement round: compare against them, never judge them again. With no canon yet, run the slop check, reading both catalogue layers yourself, then the set check: compare every judged sample with every other and with each sibling. Samples that read as the same direction, one visual language in ground, type families, and graphic or image system however their layout differs, form a group of which exactly one stays: its sibling when it holds one, else one passing sample. Each other sample in the group drifts with a `same` finding. Write the verdict with its crops beside that path, and check it. Return to the direction step only each sample's pass or drift, as the verdict command summarises it: findings, crops, and catalogue text never leave your context. A fork verdict is never sealed.
 
 ## Verdict
 
@@ -21,7 +21,7 @@ Write the verdict as JSON outside the repository, every path absolute:
 {"mode": "surface", "siblings": ["/abs/about.png"], "results": [{"subject": "/abs/home.png", "context": "Viewing contexts #1", "verdict": "drift", "findings": [{"kind": "canon", "rule": "System > Colour #2", "where": "/abs/crop.png", "fix": "Keep the accent for actions."}]}]}
 ```
 
-`results` holds one entry per judged render or sample; fork mode has no `siblings`, and surface mode lists the siblings compared, possibly none. Each surface result names its viewing context by number, and a surface pass covers every context the canon lists. A pass has no findings; a drift has at least one. `kind` is `canon`, `slop`, or `craft` (only `slop` in fork mode); `rule` names what breaks: a canon entry by section path and number, as `Banned #1`, a slop entry by its exact name, or the craft defect; `where` is a crop showing it; `fix` is the fix direction. Check it, adding `--input canon=<canon.md>` for a surface:
+`results` holds one entry per judged render or sample; surface mode lists the siblings compared, possibly none, and fork mode lists its siblings only when given some. Each surface result names its viewing context by number, and a surface pass covers every context the canon lists. A pass has no findings; a drift has at least one. `kind` is `canon`, `slop`, or `craft` in surface mode, and `slop` or `same` in fork mode; `rule` names what breaks: a canon entry by section path and number, as `Banned #1`, a slop entry by its exact name, the craft defect, or, for `same`, the absolute subject path of the passing sample or sibling it repeats; `where` is a crop showing it; `fix` is the fix direction. Check it, adding `--input canon=<canon.md>` for a surface:
 
 ```bash
 python /absolute/skill-root/scripts/cli.py --repo-root /absolute/project \

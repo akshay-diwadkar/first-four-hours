@@ -177,7 +177,7 @@
       "lifecycle": "Canon checks one canon.md and returns control; every canon change is one the user approved.",
       "workers": "No worker seam is earned: the shape check is a script.",
       "specialists": "No separate specialist branch is currently earned.",
-      "writes": "Canon's check writes nothing; canons live in committed .canon/<slug>/ folders.",
+      "writes": "Canon's seal writes only the ignored .first-four-hours/canon-verdicts/<slug>/verdict.json and its local Git exclude rule; its checks write nothing, and canons live in committed .canon/<slug>/ folders.",
       "rationale": "Checking a canon's shape is mechanical, so no delegated judgment pays for its coordination."
     }
   ]

@@ -1,6 +1,6 @@
 # Canon
 
-`/canon` keeps one deliberate design direction per product, the one you approved, in a committed `canon.md` that every later surface follows: website, app, document, and slide deck. This version defines the canon file, checks that a canon holds every part, and keeps a catalogue of generic design and copy patterns, called slop, that grows from your own slop calls; choosing a direction and judging surfaces for drift come later. It belongs to the Workbench domain.
+`/canon` keeps one deliberate design direction per product, the one you approved, in a committed `canon.md` that every later surface follows: website, app, document, and slide deck. This version defines the canon file, checks that a canon holds every part, and keeps a catalogue of generic design and copy patterns, called slop, that grows from your own slop calls, and judges a surface's renders or direction samples, returning pass or drift with each finding naming what it breaks; choosing a direction comes later. It belongs to the Workbench domain.
 
 ## When to use it
 
@@ -8,7 +8,7 @@ Use it when you write or review a product's `canon.md` and want to know it holds
 
 ## What you get
 
-A committed folder `.canon/<slug>/` at your repository root holding `canon.md` and the sample renders it links. `canon.md` states the product's character and voice, its translation into each medium, the concrete system, its structure, the viewing contexts it supports, its handling of empty, error, loading, and dense states, what it bans, its samples, the paths it governs, and a change log, with every rule naming the alternative it rejects and why. The check reports `complete`, or names each missing or malformed part. When you call slop the catalogue missed, canon adds it to a committed `.canon/slop-additions.md` with your words as the reason; the catalogue shipped with the skill grows only through a reviewed change to First Four Hours.
+A committed folder `.canon/<slug>/` at your repository root holding `canon.md` and the sample renders it links. `canon.md` states the product's character and voice, its translation into each medium, the concrete system, its structure, the viewing contexts it supports, its handling of empty, error, loading, and dense states, what it bans, its samples, the paths it governs, and a change log, with every rule naming the alternative it rejects and why. The check reports `complete`, or names each missing or malformed part. When you call slop the catalogue missed, canon adds it to a committed `.canon/slop-additions.md` with your words as the reason; the catalogue shipped with the skill grows only through a reviewed change to First Four Hours. A judged surface's verdict is sealed in .first-four-hours/canon-verdicts/<slug>/verdict.json.
 
 ## Why it's built this way
 

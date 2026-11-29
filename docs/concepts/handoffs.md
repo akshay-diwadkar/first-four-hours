@@ -15,6 +15,7 @@ A skill that hands work to another seals it in its own folder under `.first-four
 | `/architect` | `.first-four-hours/architectures/<slug>/architecture.md` |
 | `/assess` | `.first-four-hours/assessments/<slug>/assessment.md` |
 | `/blueprint` | `.first-four-hours/blueprints/<task-slug>/blueprint.md` and its `request.md` |
+| `/canon` | `.first-four-hours/canon-verdicts/<slug>/verdict.json` |
 | `/charter` | `.first-four-hours/charters/<slug>/charter.md` |
 | `/diagnose` | `.first-four-hours/diagnoses/<slug>/diagnosis.md` |
 | `/ideate` | `.first-four-hours/ideations/<slug>/ideation.md` |

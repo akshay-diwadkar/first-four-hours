@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -183,3 +185,131 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         _check(tmp_path, canon, b"\xff\xfe# Shop canon\n"),
         [f"canon must be a UTF-8 text file: {canon.resolve()}"],
     )
+
+
+def _verdict(path: Path, payload: dict[str, Any]) -> Path:
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def _run(project: Path, command: str, **inputs: Path | str) -> tuple[int, dict[str, Any]]:
+    argv = [sys.executable, str(CLI), "--repo-root", str(project)]
+    for name, value in inputs.items():
+        argv += ["--input", f"{name}={value}"]
+    done = run_python([*argv, "--format", "json", command], capture_output=True, text=True, check=False)
+    return done.returncode, json.loads(done.stdout)
+
+
+def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    folder = project / ".canon" / "shop"
+    (folder / "samples").mkdir(parents=True)
+    (folder / "samples" / "home.png").write_bytes(b"png")
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    context_rule = "- Viewing contexts rule. Rejected: Viewing contexts alternative. Reason: Viewing contexts reason.\n"
+    canon_text = _canon()
+    assert canon_text.count(context_rule) == 1
+    canon = folder / "canon.md"
+    canon.write_text(
+        canon_text.replace(context_rule, context_rule + "- Print rule. Rejected: Print alternative. Reason: Print reason.\n"),
+        encoding="utf-8",
+    )
+    (project / ".canon" / "slop-additions.md").write_text(
+        "# Slop additions\n\n- 2026-11-29: **Hover glow**: a glow on every hover. Reason: the user's call.\n", encoding="utf-8"
+    )
+    home, about, crop = tmp_path / "home.png", tmp_path / "about.png", tmp_path / "crop.png"
+    home.write_bytes(b"home")
+    about.write_bytes(b"about")
+    crop.write_bytes(b"crop")
+
+    def finding(kind: str, rule: str) -> dict[str, str]:
+        return {"kind": kind, "rule": rule, "where": str(crop), "fix": "Fix it."}
+
+    def result(verdict: Any, findings: list[dict[str, str]], context: str = "Viewing contexts #1") -> dict[str, Any]:
+        return {"subject": str(home), "context": context, "verdict": verdict, "findings": findings}
+
+    drift = _verdict(
+        tmp_path / "drift.json",
+        {
+            "mode": "surface",
+            "siblings": [str(about)],
+            "results": [
+                result(
+                    "drift",
+                    [
+                        finding("canon", "System > Colour #1"),
+                        finding("canon", "Banned #1"),
+                        finding("slop", "Card soup"),
+                        finding("slop", "Hover glow"),
+                        finding("craft", "uneven gutters"),
+                    ],
+                )
+            ],
+        },
+    )
+    before = _files(project)
+    code, envelope = _run(project, "verdict", verdict=drift, canon=canon)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert envelope["result"] == {"mode": "surface", "verdict": "drift", "results": [{"subject": str(home), "verdict": "drift"}]}
+    assert _files(project) == before
+    short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [], "results": [result("pass", [])]})
+    _assert_blocked(
+        _run(project, "verdict", verdict=short, canon=canon),
+        ["a pass must cover every viewing context; missing: Viewing contexts #2"],
+    )
+
+    bad = _verdict(
+        tmp_path / "bad.json",
+        {
+            "mode": "surface",
+            "siblings": [],
+            "results": [
+                {**result(0.8, []), "score": 0.8},
+                result(
+                    "drift",
+                    [finding("craft", ""), finding("canon", "System > Colour #9"), finding("slop", "Rainbow borders")],
+                    "Viewing contexts #2",
+                ),
+                result("drift", []),
+            ],
+        },
+    )
+    _assert_blocked(
+        _run(project, "verdict", verdict=bad, canon=canon),
+        [
+            "result 1: unknown field: score",
+            "result 1: verdict must be pass or drift",
+            "result 2 finding 1: rule names nothing",
+            'result 2 finding 2: rule must name an entry of the canon, as "System > Colour #2"',
+            "result 2 finding 3: rule must name a slop catalogue entry",
+            "result 3: a drift needs at least one finding",
+        ],
+    )
+
+    fork = _verdict(
+        tmp_path / "fork.json",
+        {
+            "mode": "fork",
+            "results": [
+                {"subject": str(home), "verdict": "pass", "findings": []},
+                {"subject": str(about), "verdict": "drift", "findings": [finding("slop", "Gradient brand")]},
+            ],
+        },
+    )
+    code, envelope = _run(project, "verdict", verdict=fork)
+    assert code == 0 and envelope["result"]["verdict"] == "drift", envelope
+    _assert_blocked(_run(project, "seal", verdict=fork, canon=canon, slug="fork"), ["only a surface verdict is sealed"])
+    assert not (project / ".first-four-hours").exists()
+
+    code, envelope = _run(project, "seal", verdict=drift, canon=canon, slug="home")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    sealed = project.resolve() / ".first-four-hours" / "canon-verdicts" / "home" / "verdict.json"
+    assert Path(envelope["result"]["path"]) == sealed
+    assert {name for name in _files(project) if not name.startswith(".git/")} - {name for name in before if not name.startswith(".git/")} == {
+        ".first-four-hours/canon-verdicts/home/verdict.json"
+    }
+    assert subprocess.run(["git", "check-ignore", "-q", str(sealed)], cwd=project, check=False).returncode == 0
+    written = json.loads(sealed.read_text(encoding="utf-8"))
+    assert written["verdict"] == "drift"
+    assert written["canon"]["sha256"] == hashlib.sha256(canon.read_bytes()).hexdigest()
+    assert written["results"][0]["subject"]["sha256"] == hashlib.sha256(home.read_bytes()).hexdigest()

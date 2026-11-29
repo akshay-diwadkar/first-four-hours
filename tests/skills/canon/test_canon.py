@@ -221,6 +221,10 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     home.write_bytes(b"home")
     about.write_bytes(b"about")
     crop.write_bytes(b"crop")
+    sib, third = tmp_path / "sib.png", tmp_path / "third.png"
+    sib.write_bytes(b"sib")
+    third.write_bytes(b"third")
+    (tmp_path / "sub").mkdir()
 
     def finding(kind: str, rule: str) -> dict[str, str]:
         return {"kind": kind, "rule": rule, "where": str(crop), "fix": "Fix it."}
@@ -252,7 +256,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["status"] == "complete", envelope
     assert envelope["result"] == {"mode": "surface", "verdict": "drift", "results": [{"subject": str(home), "verdict": "drift"}]}
     assert _files(project) == before
-    short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [], "results": [result("pass", [])]})
+    short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [str(home)], "results": [result("pass", [])]})
     _assert_blocked(
         _run(project, "verdict", verdict=short, canon=canon),
         ["a pass must cover every viewing context; missing: Viewing contexts #2"],
@@ -267,7 +271,12 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 {**result(0.8, []), "score": 0.8},
                 result(
                     "drift",
-                    [finding("craft", ""), finding("canon", "System > Colour #9"), finding("slop", "Rainbow borders")],
+                    [
+                        finding("craft", ""),
+                        finding("canon", "System > Colour #9"),
+                        finding("slop", "Rainbow borders"),
+                        finding("same", str(about)),
+                    ],
                     "Viewing contexts #2",
                 ),
                 result("drift", []),
@@ -282,6 +291,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 2 finding 1: rule names nothing",
             'result 2 finding 2: rule must name an entry of the canon, as "System > Colour #2"',
             "result 2 finding 3: rule must name a slop catalogue entry",
+            "result 2 finding 4: kind must be canon, slop or craft",
             "result 3: a drift needs at least one finding",
         ],
     )
@@ -300,6 +310,77 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["result"]["verdict"] == "drift", envelope
     _assert_blocked(_run(project, "seal", verdict=fork, canon=canon, slug="fork"), ["only a surface verdict is sealed"])
     assert not (project / ".first-four-hours").exists()
+
+    def entry(subject: Path, verdict: str, findings: list[dict[str, str]]) -> dict[str, Any]:
+        return {"subject": str(subject), "verdict": verdict, "findings": findings}
+
+    set_fork = _verdict(
+        tmp_path / "set.json",
+        {
+            "mode": "fork",
+            "siblings": [str(sib)],
+            "results": [
+                entry(home, "pass", []),
+                entry(about, "drift", [finding("same", str(tmp_path / "sub" / ".." / "home.png"))]),
+                entry(third, "drift", [finding("same", str(sib))]),
+            ],
+        },
+    )
+    code, envelope = _run(project, "verdict", verdict=set_fork)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert envelope["result"] == {
+        "mode": "fork",
+        "verdict": "drift",
+        "results": [
+            {"subject": str(home), "verdict": "pass"},
+            {"subject": str(about), "verdict": "drift"},
+            {"subject": str(third), "verdict": "drift"},
+        ],
+    }
+    bad_set = _verdict(
+        tmp_path / "bad-set.json",
+        {
+            "mode": "fork",
+            "siblings": [str(tmp_path / "sub" / ".." / "home.png"), str(tmp_path / "missing.png"), str(home)],
+            "results": [
+                entry(about, "pass", []),
+                entry(home, "drift", [finding("same", str(home))]),
+                entry(third, "drift", [finding("same", str(crop)), finding("same", str(home))]),
+                entry(sib, "drift", [finding("same", str(third)), finding("canon", "Banned #1")]),
+                entry(tmp_path / "gone.png", "pass", []),
+                entry(tmp_path / "sub" / ".." / "about.png", "drift", [finding("same", str(home))]),
+                entry(
+                    tmp_path / "sub" / ".." / "third.png",
+                    "drift",
+                    [
+                        finding("same", str(about)),
+                        finding("same", str(home)),
+                        finding("same", str(tmp_path / "sub" / ".." / "about.png")),
+                    ],
+                ),
+                entry(about, "pass", []),
+                {"verdict": "pass", "findings": []},
+            ],
+        },
+    )
+    _assert_blocked(
+        _run(project, "verdict", verdict=bad_set),
+        [
+            "sibling 2 must be an absolute path to an existing file",
+            "result 2 finding 1: rule must name another passing sample or a sibling",
+            "result 3 finding 1: rule must name another passing sample or a sibling",
+            "result 4 finding 1: rule must name another passing sample or a sibling",
+            "result 4 finding 2: kind must be slop or same",
+            "result 5: subject must be an absolute path to an existing file",
+            "sibling 3 repeats sibling 1",
+            "result 2: subject must not be a sibling",
+            "result 6: subject repeats result 1",
+            "result 7: subject repeats result 3",
+            "result 8: subject repeats result 1",
+            "result 7 finding 2: every same finding must name one sample",
+            "result 9: missing field: subject",
+        ],
+    )
 
     code, envelope = _run(project, "seal", verdict=drift, canon=canon, slug="home")
     assert code == 0 and envelope["status"] == "complete", envelope

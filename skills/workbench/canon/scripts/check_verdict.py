@@ -68,15 +68,31 @@ def blank(value: Any) -> bool:
     return not isinstance(value, str) or not value.strip()
 
 
-def finding_problems(label: str, finding: Any, surface: bool, counts: dict[str, int], slop: set[str]) -> list[str]:
+def same_file(left: Any, right: Any) -> bool:
+    try:
+        return existing_file(left) and existing_file(right) and os.path.samefile(left, right)
+    except (OSError, ValueError):
+        return False
+
+
+def finding_problems(
+    label: str,
+    finding: Any,
+    surface: bool,
+    counts: dict[str, int],
+    slop: set[str],
+    own: Any,
+    known: list[str],
+    target: list[str],
+) -> list[str]:
     if not isinstance(finding, dict):
         return [f"{label} must be an object"]
     fields = ("kind", "rule", "where", "fix")
     problems = [f"{label}: unknown field: {key}" for key in finding if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in finding)
     kind = finding.get("kind")
-    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind != "slop"):
-        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop")
+    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same")):
+        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop or same")
     if "rule" in finding:
         rule = finding["rule"]
         if blank(rule):
@@ -87,6 +103,13 @@ def finding_problems(label: str, finding: Any, surface: bool, counts: dict[str, 
                 problems.append(f'{label}: rule must name an entry of the canon, as "System > Colour #2"')
         elif kind == "slop" and rule not in slop:
             problems.append(f"{label}: rule must name a slop catalogue entry")
+        elif kind == "same" and not surface:
+            if same_file(rule, own) or not any(same_file(rule, path) for path in known):
+                problems.append(f"{label}: rule must name another passing sample or a sibling")
+            elif not target:
+                target.append(rule)
+            elif not same_file(rule, target[0]):
+                problems.append(f"{label}: every same finding must name one sample")
     if "where" in finding and not existing_file(finding["where"]):
         problems.append(f"{label}: where must be an absolute path to an existing file")
     if "fix" in finding and blank(finding["fix"]):
@@ -94,15 +117,31 @@ def finding_problems(label: str, finding: Any, surface: bool, counts: dict[str, 
     return problems
 
 
-def result_problems(n: int, result: Any, surface: bool, counts: dict[str, int], slop: set[str]) -> list[str]:
+def result_problems(
+    n: int,
+    result: Any,
+    surface: bool,
+    counts: dict[str, int],
+    slop: set[str],
+    known: list[str],
+    siblings: list[str],
+    earlier: list[Any],
+) -> list[str]:
     label = f"result {n}"
     if not isinstance(result, dict):
         return [f"{label} must be an object"]
     fields = ("subject", "verdict", "findings", "context") if surface else ("subject", "verdict", "findings")
     problems = [f"{label}: unknown field: {key}" for key in result if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in result)
-    if "subject" in result and not existing_file(result["subject"]):
-        problems.append(f"{label}: subject must be an absolute path to an existing file")
+    if "subject" in result:
+        if not existing_file(result["subject"]):
+            problems.append(f"{label}: subject must be an absolute path to an existing file")
+        elif not surface:
+            if any(same_file(result["subject"], path) for path in siblings):
+                problems.append(f"{label}: subject must not be a sibling")
+            m = next((m for m, subject in enumerate(earlier, start=1) if same_file(result["subject"], subject)), None)
+            if m is not None:
+                problems.append(f"{label}: subject repeats result {m}")
     verdict = result.get("verdict")
     valid = isinstance(verdict, str) and verdict in VERDICTS
     if "verdict" in result and not valid:
@@ -116,8 +155,11 @@ def result_problems(n: int, result: Any, surface: bool, counts: dict[str, int], 
     if "findings" in result and not isinstance(findings, list):
         problems.append(f"{label}: findings must be a list")
     elif isinstance(findings, list):
+        target: list[str] = []
         for m, finding in enumerate(findings, start=1):
-            problems.extend(finding_problems(f"{label} finding {m}", finding, surface, counts, slop))
+            problems.extend(
+                finding_problems(f"{label} finding {m}", finding, surface, counts, slop, result.get("subject"), known, target)
+            )
         if valid and verdict == "pass" and findings:
             problems.append(f"{label}: a pass has no findings")
         if valid and verdict == "drift" and not findings:
@@ -136,24 +178,43 @@ def shape_problems(data: Any, has_canon: bool, counts: dict[str, int], slop: set
         return ["a surface verdict needs --canon"]
     if not surface and has_canon:
         return ["a fork verdict takes no --canon"]
-    fields = ("mode", "results", "siblings") if surface else ("mode", "results")
+    fields = ("mode", "results", "siblings")
     problems = [f"unknown field: {key}" for key in data if key not in fields]
-    problems.extend(f"missing field: {key}" for key in fields if key not in data)
+    problems.extend(f"missing field: {key}" for key in (fields if surface else fields[:2]) if key not in data)
     siblings = data.get("siblings")
-    if surface and "siblings" in data:
+    if "siblings" in data:
         if not isinstance(siblings, list):
             problems.append("siblings must be a list of absolute paths to existing files")
         else:
-            problems.extend(
-                f"sibling {k} must be an absolute path to an existing file"
-                for k, sibling in enumerate(siblings, start=1)
-                if not existing_file(sibling)
-            )
+            for k, sibling in enumerate(siblings, start=1):
+                if not existing_file(sibling):
+                    problems.append(f"sibling {k} must be an absolute path to an existing file")
+                elif not surface:
+                    j = next((j for j, earlier in enumerate(siblings[: k - 1], start=1) if same_file(sibling, earlier)), None)
+                    if j is not None:
+                        problems.append(f"sibling {k} repeats sibling {j}")
     results = data.get("results")
     if not isinstance(results, list) or not results:
         return [*problems, "results must be a non-empty list"]
+    known = [path for path in siblings if existing_file(path)] if isinstance(siblings, list) else []
+    known.extend(
+        result["subject"]
+        for result in results
+        if isinstance(result, dict) and result.get("verdict") == "pass" and existing_file(result.get("subject"))
+    )
     for n, result in enumerate(results, start=1):
-        problems.extend(result_problems(n, result, surface, counts, slop))
+        problems.extend(
+            result_problems(
+                n,
+                result,
+                surface,
+                counts,
+                slop,
+                known,
+                [path for path in siblings if existing_file(path)] if isinstance(siblings, list) else [],
+                [earlier.get("subject") if isinstance(earlier, dict) else None for earlier in results[: n - 1]],
+            )
+        )
     if not problems and surface and all(result["verdict"] == "pass" for result in results):
         covered = {int(result["context"].rpartition("#")[2]) for result in results}
         missing = [n for n in range(1, counts[CONTEXTS] + 1) if n not in covered]

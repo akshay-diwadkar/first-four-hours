@@ -3,7 +3,7 @@ name: charter
 description: Turn a rough ambition for an app, project, or large idea into one agreed, resumable charter.md that later work is judged against, optionally published as one GitHub umbrella issue. Use when a whole project needs its purpose, scope, success, and open questions settled before tickets or plans.
 disable-model-invocation: true
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Charter
@@ -33,4 +33,4 @@ A material revision is never accepted without an explicit user decision. Consult
 
 Record `settling` or `ready` in Authority and report it with what still blocks `ready`. The local file is the sole authority until a publication is verified. It exists only in this working copy: say so, and recommend publication when the work will span machines, worktrees, collaborators, or cloud sessions. Read [Publication](references/publication.md) only when the user asks to publish or to revise a published charter.
 
-End with one optional next step fitting this outcome, at `ready` normally `ticket` persist reusing the verified issue as its epic root, or taking the local file as its `authority_source`: a fenced, self-contained prompt naming the repository and the charter, or say none is needed. Only a "yes" starts it, via any skill it names, but the user runs a `charter`, `diagnose`, or `ticket` step as its `/<skill>` command.
+End with one optional next step fitting this outcome, at `ready` normally `ticket` persist naming the verified issue, or else the local file, as its charter `authority_source`: a fenced, self-contained prompt naming the repository and the charter, or say none is needed. Only a "yes" starts it, via any skill it names, but the user runs a `charter`, `diagnose`, or `ticket` step as its `/<skill>` command.

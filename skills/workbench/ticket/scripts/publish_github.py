@@ -29,6 +29,7 @@ from reconcile_github import (
     ReadClient,
     _canonical,
     _emit,
+    _has_charter_marker,
     _is_404,
     _is_gone,
     _issue_fact,
@@ -148,7 +149,7 @@ def _diag(code: str, message: str, *, path: Path) -> dict[str, Any]:
 
 
 def _steps(plan: dict[str, Any]) -> list[dict[str, Any]]:
-    """Publication order: issue writes, then native sub-issue links, then dependency links."""
+    """Publication order: issue writes, native sub-issue links, the charter link, then dependency links."""
 
     steps: list[dict[str, Any]] = []
     for action in plan["actions"]:
@@ -165,6 +166,17 @@ def _steps(plan: dict[str, Any]) -> list[dict[str, Any]]:
                 "child": link["child"],
                 "child_issue": link["child_issue"],
                 "parent_issue": None,
+                "status": "pending",
+            }
+        )
+    charter_link = plan.get("charter_link")
+    if charter_link is not None and not charter_link["present"]:
+        steps.append(
+            {
+                "kind": "charter_link",
+                "anchor": charter_link["anchor"],
+                "child_issue": charter_link["child_issue"],
+                "parent_issue": charter_link["parent_issue"],
                 "status": "pending",
             }
         )
@@ -197,6 +209,8 @@ def _describe(step: dict[str, Any]) -> str:
         return f"add labels to #{step['issue']}"
     if step["kind"] == "sub_issue":
         return f"link item {step['child']} under #{step['parent_issue']}"
+    if step["kind"] == "charter_link":
+        return f"link {_ref_label(step['anchor'])} under charter #{step['parent_issue']}"
     return f"mark item {step['from']} blocked by item {step['to']}"
 
 
@@ -414,6 +428,15 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
                 f"{issue_path(step['parent_issue'])}/sub_issues",
                 {"sub_issue_id": ids[step["child_issue"]]},
             )
+        elif kind == "charter_link":
+            child = numbers[_ref_label(step["anchor"])]
+            assert child is not None
+            step["child_issue"] = child
+            client.mutate(
+                "POST",
+                f"{issue_path(step['parent_issue'])}/sub_issues",
+                {"sub_issue_id": ids[child]},
+            )
         else:
             step["from_issue"] = item(step["from"])
             step["to_issue"] = item(step["to"])
@@ -433,7 +456,7 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
                 raise Unverified(f"#{step['issue']} does not read back with the previewed state, title, and body")
         elif kind == "labels":
             read_issue(step["issue"], content[_ref_label(step["target"])]["labels_to_apply"])
-        elif kind == "sub_issue":
+        elif kind in ("sub_issue", "charter_link"):
             path = f"{issue_path(step['child_issue'])}/parent"
             parent = _issue_fact(client.request("GET", path), path, labels_of_interest=None)
             if parent["repository"] != repo or parent["number"] != step["parent_issue"]:
@@ -583,6 +606,26 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
                 raise Halt("persist.recovery_drift", f"#{child} is no longer a sub-issue of #{parent}")
             reset(step)
             return
+        if kind == "charter_link":
+            parent = step["parent_issue"]
+            child = numbers[_ref_label(step["anchor"])]
+            if child is None:
+                reset(step)
+                return
+            ref = parent_of(child)
+            if ref == {"repository": repo, "number": parent}:
+                step["child_issue"] = child
+                step["status"] = "verified"
+                return
+            if ref is not None:
+                raise Halt(
+                    "persist.recovery_conflict",
+                    f"#{child} is a sub-issue of {ref['repository']}#{ref['number']}, not charter #{parent}",
+                )
+            if status == "verified":
+                raise Halt("persist.recovery_drift", f"#{child} is no longer a sub-issue of charter #{parent}")
+            reset(step)
+            return
         first = numbers[_ref_label({"kind": "item", "id": step["from"]})]
         second = numbers[_ref_label({"kind": "item", "id": step["to"]})]
         if first is None or second is None:
@@ -625,11 +668,54 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
                         f"#{action['issue']} is a sub-issue of {ref['repository']}#{ref['number']}, "
                         f"not #{numbers['epic']}",
                     )
+        charter_link = plan.get("charter_link")
+        if charter_link is not None and charter_link["present"]:
+            child = numbers[_ref_label(charter_link["anchor"])]
+            assert child is not None
+            ref = parent_of(child)
+            if ref is None:
+                raise Halt(
+                    "persist.recovery_drift",
+                    f"#{child} is no longer a sub-issue of charter #{charter_link['parent_issue']}",
+                )
+            if ref != {"repository": repo, "number": charter_link["parent_issue"]}:
+                raise Halt(
+                    "persist.recovery_conflict",
+                    f"#{child} is a sub-issue of {ref['repository']}#{ref['number']}, "
+                    f"not charter #{charter_link['parent_issue']}",
+                )
         for source, destination in bound.edges:
             if (source, destination) not in missing:
                 first, second = item(source), item(destination)
                 if second not in blockers(first):
                     raise Halt("persist.recovery_drift", f"#{first} is no longer blocked by #{second}")
+
+    def check_charter() -> None:
+        """Before a resumed charter link write, the charter issue must still meet reconciliation's charter rule."""
+
+        link = next((step for step in steps if step["kind"] == "charter_link" and step["status"] != "verified"), None)
+        if link is None:
+            return
+        number = link["parent_issue"]
+        path = issue_path(number)
+        try:
+            raw = client.request("GET", path)
+        except GitHubError as exc:
+            if _is_gone(exc):
+                raise Halt("persist.recovery_drift", f"charter #{number} is no longer readable in {repo}") from exc
+            raise
+        fact = _issue_fact(raw, path, labels_of_interest=None)
+        if fact["repository"] != repo or fact["number"] != number:
+            failed = f"is not issue #{number} of {repo}"
+        elif fact["pull_request"]:
+            failed = "is a pull request"
+        elif fact["state"] != "open":
+            failed = "is no longer open"
+        elif not _has_charter_marker(raw.get("body") or ""):
+            failed = "no longer carries its charter marker"
+        else:
+            return
+        raise Halt("persist.recovery_drift", f"charter #{number} {failed}")
 
     def check_searches() -> None:
         """Replay each reviewed duplicate search whose target's create is still to be performed."""
@@ -716,6 +802,7 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
             for step in steps:
                 classify(step)
             check_assumed()
+            check_charter()
             check_children()
             check_searches()
         except Halt as exc:

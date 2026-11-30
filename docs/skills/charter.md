@@ -49,7 +49,7 @@ Git ignores the file, so it exists only in the working copy that wrote it: anoth
 
 ## Related skills
 
-[`/ticket`](ticket.md) splits a `ready` charter into tickets: it reuses the published issue as the epic, or takes the local file as its authority. See [How skills hand work to each other](../concepts/handoffs.md).
+[`/ticket`](ticket.md) splits a `ready` charter into tickets: it makes the epic, or a single ticket, a sub-issue of the published issue, or names the local file in it. See [How skills hand work to each other](../concepts/handoffs.md).
 
 ## Source
 

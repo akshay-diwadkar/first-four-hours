@@ -59,7 +59,7 @@ The delivery-slot draft is now plainly out of scope, and the question of paying 
 /ticket : persist the scope of the store-pickup charter on github, as tickets a single session can finish.
 ```
 
-`/ticket` reuses the published issue as the epic. From then on, each session starts with `select`, which picks a ready ticket and checks it against the code as it is now. The shortcut was another session that opened with "where were we?" and an agent happy to guess.
+`/ticket` makes the epic a sub-issue of the published issue, which it never edits. From then on, each session starts with `select`, which picks a ready ticket and checks it against the code as it is now. The shortcut was another session that opened with "where were we?" and an agent happy to guess.
 
 ## You are done when
 

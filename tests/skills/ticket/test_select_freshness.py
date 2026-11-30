@@ -34,9 +34,10 @@ def init_repo(tmp_path: Path):
 
 
 class FakeClient:
-    def __init__(self, issues, children=None, comments=None, timelines=None, prs=None):
+    def __init__(self, issues, children=None, comments=None, timelines=None, prs=None, blocked_by=None):
         self.issues = dict(issues)
         self.children = children or {}
+        self.blocked_by = blocked_by or {}
         self.comments = comments or {}
         self.timelines = timelines or {}
         self.prs = prs or {}
@@ -66,6 +67,10 @@ class FakeClient:
             values = self.comments.get(number, [])
         elif path.endswith("/timeline"):
             values = self.timelines.get(number, [])
+        elif path.endswith("/dependencies/blocked_by"):
+            values = self.blocked_by.get(number, [])
+            if isinstance(values, Exception):
+                raise values
         else:
             raise AssertionError(path)
         return values[:item_limit] if item_limit is not None else values
@@ -259,6 +264,82 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
     )
     code, result = run_sealer_in_process(repo / "src", fixture / "snapshot.json", fixture / "scope-inputs.json", github_close)
     assert code == 1 and "output.unsafe" in result and "Git worktree root" in result and github_scope.is_file(), result
+
+    # Native blocked-by links are read into the snapshot, verified live, and an unreadable one makes coverage partial.
+    def raw_issue(number, state="open", reason=None, repo_name="acme/widget"):
+        return {
+            "number": number,
+            "title": f"Issue {number}",
+            "body": "body",
+            "state": state,
+            "state_reason": reason,
+            "updated_at": "2026-08-02T00:00:00Z",
+            "repository_url": f"https://api.github.com/repos/{repo_name}",
+        }
+
+    open_211 = raw_issue(211)
+    not_planned_212 = raw_issue(212, "closed", "not_planned")
+    open_213 = raw_issue(213)
+    completed_214 = raw_issue(214, "closed", "completed")
+    foreign_5 = raw_issue(5, repo_name="other/repo")
+    native_issues = {**issues, 211: open_211, 212: not_planned_212, 214: completed_214}
+    native_limits = github_fetch.Limits(
+        github_fetch.DEFAULT_MAX_NODES,
+        github_fetch.DEFAULT_MAX_EDGES,
+        github_fetch.DEFAULT_MAX_DEPTH,
+        github_fetch.DEFAULT_MAX_COMMENTS,
+        github_fetch.DEFAULT_MAX_COMMENTS_PER_ISSUE,
+        github_fetch.DEFAULT_MAX_RESPONSE_BYTES,
+    )
+
+    def native_fake(blocked_by):
+        return FakeClient(native_issues, blocked_by=blocked_by)
+
+    def native_build(fake):
+        return github_fetch.GraphBuilder(fake, "acme/widget", 207, native_limits, "none").build("index")
+
+    blockers = [open_211, not_planned_212, completed_214]
+    native_snapshot = native_build(native_fake({209: blockers}))
+    native_targets = {
+        edge["target"]
+        for edge in native_snapshot["edges"]
+        if edge["source"] == 209
+        and edge["type"] == "blocked_by"
+        and any(p["evidence"] == "github-native-dependency" for p in edge.get("provenance", []))
+    }
+    assert native_targets == {211, 212, 214}, native_snapshot["edges"]
+    assert {211, 212, 214} <= {item["number"] for item in native_snapshot["issues"]}
+    assert native_snapshot["coverage"]["state"] == "complete", native_snapshot["unresolved"]
+    native_path = tmp_path / "native-snapshot.json"
+    native_path.write_text(json.dumps(native_snapshot), encoding="utf-8")
+    native_errors = check.validate_plan(draft, native_path, repo, fixture / "scope-inputs.json")
+    assert any("candidate #209 ready contradicts unresolved prerequisite #211" in error for error in native_errors), native_errors
+    assert any("candidate #209 ready contradicts unresolved prerequisite #212" in error for error in native_errors), native_errors
+    assert not any("#214" in error for error in native_errors), native_errors
+
+    assert github_fetch.verify_readset(native_fake({209: blockers}), native_snapshot, github_inputs, 209)["fresh"] is True
+    dropped = github_fetch.verify_readset(
+        native_fake({209: [open_211, completed_214]}), native_snapshot, github_inputs, 209
+    )
+    assert dropped["fresh"] is False
+    assert {"kind": "relation", "number": 209, "reason": "deleted", "field": "blocked_by:acme/widget#212"} in dropped["stale"]
+    added = github_fetch.verify_readset(
+        native_fake({209: [*blockers, open_213, foreign_5]}), native_snapshot, github_inputs, 209
+    )
+    added_fields = {
+        item["field"] for item in added["stale"] if item["kind"] == "relation" and item["number"] == 209 and item["reason"] == "new"
+    }
+    assert {"blocked_by:acme/widget#213", "blocked_by:other/repo#5"} <= added_fields, added["stale"]
+
+    forbidden = common.GitHubError("forbidden", status=403)
+    unreadable = native_build(native_fake({209: blockers, 210: forbidden}))
+    assert unreadable["coverage"]["state"] == "partial"
+    assert any(item["source"] == 210 and item["reason"] == "dependencies_unreadable" for item in unreadable["unresolved"])
+    with pytest.raises(common.GitHubError):
+        github_fetch.verify_readset(native_fake({209: blockers, 210: forbidden}), native_snapshot, github_inputs, 209)
+    foreign_only = native_build(native_fake({209: [foreign_5]}))
+    assert foreign_only["coverage"]["state"] == "partial"
+    assert any(item["reason"] == "unsupported_external" and item["source"] == 209 for item in foreign_only["unresolved"])
 
     import fetch_local_issues as local_fetch
 

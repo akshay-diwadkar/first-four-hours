@@ -376,6 +376,23 @@ def test_github_publication_resumes_interrupted_epic_without_repeating_writes(tm
     linking_world.routes[f"{REPO}/issues/41/parent"] = issue(7, title="Other epic")
     rc, out = linking.publish(capsys, linking_world)
     assert rc == 1 and codes(out) == ["persist.recovery_conflict"], out
+    del linking_world.routes[f"{REPO}/issues/41/parent"]
+    unfit_charters = {
+        "marker gone": {**copy.deepcopy(charter), "body": "a" * 4100 + "\r\n"},
+        "foreign repository": {
+            **copy.deepcopy(charter),
+            "repository_url": "https://api.github.com/repos/other/widget",
+            "html_url": "https://github.com/other/widget/issues/3",
+        },
+        "pull request": {**copy.deepcopy(charter), "pull_request": {}},
+        "other number": issue(4, title="Auth charter", body=charter_body),
+        "closed": {**copy.deepcopy(charter), "state": "closed"},
+    }
+    for case, unfit in unfit_charters.items():
+        linking_world.routes[f"{REPO}/issues/3"] = unfit
+        rc, out = linking.publish(capsys, linking_world)
+        assert rc == 1 and codes(out) == ["persist.recovery_drift"], (case, out)
+        assert len(charter_writes(linking_world)) == 1, case
     linking_world.routes[f"{REPO}/issues/41/parent"] = copy.deepcopy(charter)
     rc, out = linking.publish(capsys, linking_world)
     assert rc == 0 and codes(out) == [], out

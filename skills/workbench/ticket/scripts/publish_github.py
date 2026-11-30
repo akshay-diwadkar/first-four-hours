@@ -29,6 +29,7 @@ from reconcile_github import (
     ReadClient,
     _canonical,
     _emit,
+    _has_charter_marker,
     _is_404,
     _is_gone,
     _issue_fact,
@@ -689,6 +690,33 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
                 if second not in blockers(first):
                     raise Halt("persist.recovery_drift", f"#{first} is no longer blocked by #{second}")
 
+    def check_charter() -> None:
+        """Before a resumed charter link write, the charter issue must still meet reconciliation's charter rule."""
+
+        link = next((step for step in steps if step["kind"] == "charter_link" and step["status"] != "verified"), None)
+        if link is None:
+            return
+        number = link["parent_issue"]
+        path = issue_path(number)
+        try:
+            raw = client.request("GET", path)
+        except GitHubError as exc:
+            if _is_gone(exc):
+                raise Halt("persist.recovery_drift", f"charter #{number} is no longer readable in {repo}") from exc
+            raise
+        fact = _issue_fact(raw, path, labels_of_interest=None)
+        if fact["repository"] != repo or fact["number"] != number:
+            failed = f"is not issue #{number} of {repo}"
+        elif fact["pull_request"]:
+            failed = "is a pull request"
+        elif fact["state"] != "open":
+            failed = "is no longer open"
+        elif not _has_charter_marker(raw.get("body") or ""):
+            failed = "no longer carries its charter marker"
+        else:
+            return
+        raise Halt("persist.recovery_drift", f"charter #{number} {failed}")
+
     def check_searches() -> None:
         """Replay each reviewed duplicate search whose target's create is still to be performed."""
 
@@ -774,6 +802,7 @@ def _publish(args: argparse.Namespace, client_factory: Callable[[], WriteClient]
             for step in steps:
                 classify(step)
             check_assumed()
+            check_charter()
             check_children()
             check_searches()
         except Halt as exc:

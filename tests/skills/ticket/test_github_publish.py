@@ -340,3 +340,109 @@ def test_github_publication_resumes_interrupted_epic_without_repeating_writes(tm
     assert [step["kind"] for step in result["steps"]] == ["labels", "create", "sub_issue", "dependency"]
     assert {step["status"] for step in result["steps"]} == {"verified"}
     assert publish("persist.publish_already_attempted") == linked
+
+    charter_body = "a" * 4100 + "\r\n<!-- first-four-hours-charter: auth -->\r\n"
+    charter = issue(3, title="Auth charter", body=charter_body)
+    charter_routes = {**routes, f"{REPO}/issues/3": charter}
+    charter_input = {**EPIC, "authority_source": {"type": "charter", "issue": 3}}
+    all_create = {
+        "epic": {"action": "create", "basis": "New epic."},
+        "items": {name: {"action": "create", "basis": f"New {name}."} for name in ("login", "logout")},
+    }
+
+    def blocked(run: Run, world: FakeGitHub, code: str) -> None:
+        capsys.readouterr()
+        rc = rg.main(["build", *run.common("github", ()), "--output", str(run.reconciliation)], client_factory=lambda: world)
+        out = json.loads(capsys.readouterr().out)
+        assert rc == 1 and codes(out) == [code], out
+        assert world.writes == []
+
+    def charter_writes(world: FakeGitHub) -> list[tuple[str, dict[str, Any]]]:
+        return [write for write in world.writes if write[0].startswith(f"{REPO}/issues/3/")]
+
+    linking_world = FakeGitHub(charter_routes, lost={f"{REPO}/issues/3/sub_issues": GitHubError(timeout)})
+    linking = Run(tmp_path / "charter-link", charter_input, all_create)
+    assert linking.reconcile(capsys, linking_world)["plan"]["charter_link"] == {
+        "anchor": {"kind": "epic"},
+        "child_issue": None,
+        "parent_issue": 3,
+        "present": False,
+    }
+    rc, out = linking.publish(capsys, linking_world)
+    assert rc == 1 and codes(out) == ["persist.publish_ambiguous"], out
+    stopped = linking.result()
+    assert stopped["status"] == "stopped"
+    assert [step["status"] for step in stopped["steps"] if step["kind"] == "charter_link"] == ["ambiguous"]
+    linking_world.routes[f"{REPO}/issues/41/parent"] = issue(7, title="Other epic")
+    rc, out = linking.publish(capsys, linking_world)
+    assert rc == 1 and codes(out) == ["persist.recovery_conflict"], out
+    linking_world.routes[f"{REPO}/issues/41/parent"] = copy.deepcopy(charter)
+    rc, out = linking.publish(capsys, linking_world)
+    assert rc == 0 and codes(out) == [], out
+    done = linking.result()
+    assert done["status"] == "complete"
+    assert [step["kind"] for step in done["steps"]] == ["create"] * 3 + ["sub_issue"] * 2 + ["charter_link", "dependency"]
+    assert charter_writes(linking_world) == [(f"{REPO}/issues/3/sub_issues", {"sub_issue_id": 1041})]
+    assert linking_world.routes[f"{REPO}/issues/3"]["body"] == charter_body
+
+    stale_world = FakeGitHub(charter_routes)
+    stale = Run(tmp_path / "charter-stale", charter_input, all_create)
+    stale.reconcile(capsys, stale_world)
+    stale_world.routes[f"{REPO}/issues/3"]["body"] = "a" * 4100 + "\r\n"
+    rc, out = stale.publish(capsys, stale_world)
+    assert rc == 1 and codes(out) == ["persist.reconciliation_stale"], out
+    assert stale_world.writes == []
+    blocked(stale, stale_world, "persist.charter_invalid")
+    foreign_routes = copy.deepcopy(charter_routes)
+    foreign_routes[f"{REPO}/issues/3"]["repository_url"] = "https://api.github.com/repos/other/widget"
+    foreign_routes[f"{REPO}/issues/3"]["html_url"] = "https://github.com/other/widget/issues/3"
+    blocked(Run(tmp_path / "charter-foreign", charter_input, all_create), FakeGitHub(foreign_routes), "persist.charter_invalid")
+
+    reuse_decisions = {"epic": {"action": "reuse", "issue": 3, "basis": "#3 is the charter."}, "items": all_create["items"]}
+    reuse_world = FakeGitHub({**charter_routes, f"{REPO}/issues/3/sub_issues": []})
+    blocked(Run(tmp_path / "charter-reused", EPIC, reuse_decisions), reuse_world, "persist.charter_reused")
+
+    wrong_world = FakeGitHub({**charter_routes, f"{REPO}/issues/5/parent": issue(7, title="Other epic")})
+    blocked(Run(tmp_path / "charter-wrong", charter_input, EPIC_DECISIONS), wrong_world, "persist.wrong_parent")
+    free_world = FakeGitHub(charter_routes)
+    free = Run(tmp_path / "charter-free", charter_input, EPIC_DECISIONS)
+    assert free.reconcile(capsys, free_world)["plan"]["charter_link"] == {
+        "anchor": {"kind": "epic"},
+        "child_issue": 5,
+        "parent_issue": 3,
+        "present": False,
+    }
+    present_world = FakeGitHub(
+        {**charter_routes, f"{REPO}/issues/5/parent": copy.deepcopy(charter)},
+        lost={f"{REPO}/issues/41/dependencies/blocked_by": GitHubError(timeout)},
+    )
+    present = Run(tmp_path / "charter-present", charter_input, EPIC_DECISIONS)
+    assert present.reconcile(capsys, present_world)["plan"]["charter_link"]["present"] is True
+    rc, out = present.publish(capsys, present_world)
+    assert rc == 1 and codes(out) == ["persist.publish_ambiguous"], out
+    assert "charter_link" not in [step["kind"] for step in present.result()["steps"]]
+    del present_world.routes[f"{REPO}/issues/5/parent"]
+    rc, out = present.publish(capsys, present_world)
+    assert rc == 1 and codes(out) == ["persist.recovery_drift"], out
+    assert charter_writes(present_world) == []
+
+    path_input = {**EPIC, "authority_source": {"type": "charter", "path": ".first-four-hours/charters/auth/charter.md"}}
+    blocked(Run(tmp_path / "charter-path", path_input, EPIC_DECISIONS), FakeGitHub(routes), "persist.charter_invalid")
+
+    single = {
+        "backend": "github",
+        "github_repo_url": "acme/widget",
+        "shape": "single",
+        "task": {"text": "Add token refresh."},
+        "authority_source": {"type": "charter", "issue": 3},
+        "work_items": [{"id": "refresh", "outcome": "Expired tokens refresh automatically."}],
+    }
+    single_run = Run(tmp_path / "charter-single", single, {"items": {"refresh": {"action": "create", "basis": "New."}}})
+    assert single_run.reconcile(capsys, FakeGitHub(charter_routes))["plan"]["charter_link"] == {
+        "anchor": {"kind": "item", "id": "refresh"},
+        "child_issue": None,
+        "parent_issue": 3,
+        "present": False,
+    }
+    single_reuse = {"items": {"refresh": {"action": "reuse", "issue": 2, "basis": "#2 is the refresh work."}}}
+    blocked(Run(tmp_path / "charter-single-reuse", single, single_reuse), FakeGitHub(charter_routes), "persist.wrong_parent")

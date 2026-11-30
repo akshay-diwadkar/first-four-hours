@@ -31,7 +31,7 @@ Deliverables you asked for are not handoffs and stay committable: `/scribe`'s do
 
 ## Project definition
 
-[`/charter`](../skills/charter.md) settles what a whole project is for before any tickets exist. [`/ticket`](../skills/ticket.md) `persist` can split a `ready` charter into tickets: from a published charter it reuses the umbrella issue as the epic, and from a local-only charter it takes the file as its authority. `/charter` never splits the work itself, and you decide whether to start `/ticket`.
+[`/charter`](../skills/charter.md) settles what a whole project is for before any tickets exist. [`/ticket`](../skills/ticket.md) `persist` can split a `ready` charter into tickets: from a published charter it makes the epic, or a single ticket, a sub-issue of the charter issue, which it never edits, and from a local-only charter it names the file in it. `/charter` never splits the work itself, and you decide whether to start `/ticket`.
 
 ## Planning and execution
 

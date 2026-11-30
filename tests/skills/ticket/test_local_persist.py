@@ -15,12 +15,14 @@ from tools.validation.python_test_support import run_python
 ROOT = Path(__file__).resolve().parents[3]
 CLI = ROOT / "skills" / "workbench" / "ticket" / "scripts" / "cli.py"
 MARKER = "<!-- ticket-item: "
+CHARTER_PATH = ".first-four-hours/charters/auth/charter.md"
 EPIC: dict[str, Any] = {
     "backend": "local",
     "local_store": "backlog",
     "shape": "epic",
     "epic_id": "auth",
     "task": {"text": "Ship auth."},
+    "authority_source": {"type": "charter", "path": CHARTER_PATH},
     "work_items": [
         {"id": "login", "outcome": "Users log in."},
         {"id": "logout", "outcome": "Users log out.", "dependencies": ["login"]},
@@ -112,6 +114,14 @@ def test_local_persist_publishes_resumes_and_blocks_conflicts(tmp_path: Path) ->
     assert (login["kind"], login["state"], login["parent"], login["depends_on"]) == ("issue", "open", "auth", [])
     assert (logout["parent"], logout["depends_on"]) == ("auth", ["login"])
     assert "# Users log out." in (store / "logout.md").read_text(encoding="utf-8")
+    root_text = (store / "auth.md").read_text(encoding="utf-8")
+    assert "## Authority source" in root_text and CHARTER_PATH in root_text
+    issue_charter = tmp_path / "issue-charter.json"
+    issue_charter.write_text(
+        json.dumps({**SINGLE, "authority_source": {"type": "charter", "issue": 3}}), encoding="utf-8"
+    )
+    code, out = cli(repo, tmp_path / "issue-charter", "start", "backend=local", f"persist_input={issue_charter}")
+    assert code != 0 and "persist.invalid_authority_source" in json.dumps(out), out
 
     lines = (store / "login.md").read_text(encoding="utf-8").splitlines(keepends=True)
     lines[0] = MARKER + json.dumps({**login, "state": "closed", "parent": None}) + " -->\n"
@@ -183,7 +193,8 @@ def test_local_persist_publishes_resumes_and_blocks_conflicts(tmp_path: Path) ->
     assert code != 0 and "persist.local_input_unsupported" in out["blocking_reasons"], out
     assert not (store / "refresh.md").exists()
 
-    code, out = persist(tmp_path, repo, "sixth", SINGLE)
+    code, out = persist(tmp_path, repo, "sixth", {**SINGLE, "authority_source": {"type": "charter", "path": CHARTER_PATH}})
     assert code == 0 and out["phase"] == "complete", out
+    assert CHARTER_PATH in (store / "refresh.md").read_text(encoding="utf-8")
     assert result(tmp_path, "sixth")["anchor"] == "refresh"
     assert (meta(store / "refresh.md")["kind"], meta(store / "refresh.md")["parent"]) == ("issue", None)

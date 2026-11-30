@@ -47,6 +47,7 @@ HTML_URL_RE = re.compile(r"^https://github\.com/([^/]+/[^/]+)/(?:issues|pull)/\d
 GONE_STATUSES = (301, 404, 410)
 TITLE_LIMIT = 256
 BODY_LIMIT = 65536
+CHARTER_MARKER_RE = re.compile(r"<!-- first-four-hours-charter: [a-z0-9-]+ -->")
 TRANSPORT_CODES = ("persist.github_unavailable", "persist.github_read_failed", "persist.github_budget")
 
 CODE_RULES: dict[str, tuple[str, str]] = {
@@ -145,6 +146,15 @@ CODE_RULES: dict[str, tuple[str, str]] = {
         "unsafe_state",
         "Ticket never re-parents: choose create or block for this target, or change the hierarchy yourself "
         "outside Ticket, then run reconcile again.",
+    ),
+    "persist.charter_invalid": (
+        "contract_contradiction",
+        "Name the open charter issue of this repository, the one carrying its first-four-hours-charter marker, "
+        "as the charter authority_source in a new run.",
+    ),
+    "persist.charter_reused": (
+        "unsafe_state",
+        "Choose create for the target that reuses the charter issue, then run reconcile again.",
     ),
     "persist.dependency_conflict": (
         "contract_contradiction",
@@ -255,6 +265,14 @@ class Bound:
     edges: list[tuple[str, str]]
     binding: dict[str, Any]
     content: dict[str, dict[str, str]]
+    charter: int | None
+    charter_path: bool
+
+
+def _has_charter_marker(body: str) -> bool:
+    """True when a whole line of the body is the marker publish_charter.py writes."""
+
+    return any(CHARTER_MARKER_RE.fullmatch(line.strip()) for line in body.replace("\r\n", "\n").split("\n"))
 
 
 def _ref_label(ref: dict[str, Any]) -> str:
@@ -597,7 +615,19 @@ def bind_local(args: argparse.Namespace) -> Bound:
         "preview_sha256": preview_sha256,
         "input_sha256": _sha256(raw["reconciliation_input"]),
     }
-    return Bound(repository, labels, shape, targets, edges, binding, content)
+    source = preview.get("authority_source")
+    charter_source = source if isinstance(source, dict) and source.get("type") == "charter" else {}
+    return Bound(
+        repository,
+        labels,
+        shape,
+        targets,
+        edges,
+        binding,
+        content,
+        charter_source.get("issue"),
+        "path" in charter_source,
+    )
 
 
 def _unexpected(path: str) -> GitHubError:
@@ -679,6 +709,9 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
     dependencies: dict[str, list[dict[str, Any]]] = {}
     epic = next((target for target in bound.targets if target.ref["kind"] == "epic"), None)
     reused_items = [target for target in bound.targets if target.ref["kind"] == "item" and target.action == "reuse"]
+    anchor = epic if bound.shape == "epic" else next((t for t in bound.targets if t.ref["kind"] == "item"), None)
+    charter_marked: set[int] = set()
+    charter_fact: dict[str, Any] | None = None
 
     def found(number: int | None) -> bool:
         return (
@@ -721,7 +754,8 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                 continue
             path = f"/repos/{repo}/issues/{target.issue}"
             try:
-                fact = _issue_fact(client.request("GET", path), path, labels_of_interest=wanted)
+                issue_raw = client.request("GET", path)
+                fact = _issue_fact(issue_raw, path, labels_of_interest=wanted)
             except GitHubError as exc:
                 if not _is_gone(exc):
                     raise
@@ -739,6 +773,8 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                 )
             else:
                 issues[str(target.issue)] = fact
+                if _has_charter_marker(issue_raw.get("body") or ""):
+                    charter_marked.add(target.issue)
         for target in bound.targets:
             if target.search is None:
                 continue
@@ -791,6 +827,44 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                     if not _is_404(exc):
                         raise
                     parents[str(target.issue)] = None
+        if bound.charter is not None:
+            path = f"/repos/{repo}/issues/{bound.charter}"
+            charter_fact = {
+                "issue": bound.charter,
+                "found": False,
+                "repository": None,
+                "number": None,
+                "state": None,
+                "pull_request": None,
+                "body_sha256": None,
+                "marker": None,
+                "anchor_parent": None,
+            }
+            try:
+                charter_raw = client.request("GET", path)
+                charter_issue = _issue_fact(charter_raw, path, labels_of_interest=None)
+            except GitHubError as exc:
+                if not _is_gone(exc):
+                    raise
+            else:
+                charter_fact.update(
+                    found=True,
+                    repository=charter_issue["repository"],
+                    number=charter_issue["number"],
+                    state=charter_issue["state"],
+                    pull_request=charter_issue["pull_request"],
+                    body_sha256=charter_issue["body_sha256"],
+                    marker=_has_charter_marker(charter_raw.get("body") or ""),
+                )
+            if anchor is not None and anchor.action == "reuse" and found(anchor.issue):
+                path = f"/repos/{repo}/issues/{anchor.issue}/parent"
+                try:
+                    charter_fact["anchor_parent"] = _ref(
+                        _issue_fact(client.request("GET", path), path, labels_of_interest=None)
+                    )
+                except GitHubError as exc:
+                    if not _is_404(exc):
+                        raise
         if bound.edges:
             issue_of = {target.ref["id"]: target.issue for target in reused_items}
             endpoints: set[int] = set()
@@ -875,6 +949,59 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                             target.ref,
                         )
                     )
+        for target in bound.targets:
+            if target.action == "reuse" and target.issue is not None and (
+                target.issue == bound.charter or target.issue in charter_marked
+            ):
+                problems.append(
+                    _problem(
+                        "persist.charter_reused",
+                        f"{_ref_label(target.ref)} reuses #{target.issue}, a charter issue; a charter issue is "
+                        "only ever a link parent and is never reused or written",
+                        target.ref,
+                    )
+                )
+        charter_anchor_parent = None
+        if bound.charter is not None:
+            assert charter_fact is not None
+            charter_anchor_parent = charter_fact["anchor_parent"]
+            reason = None
+            if not charter_fact["found"]:
+                reason = "does not exist"
+            elif charter_fact["repository"] != repo or charter_fact["number"] != bound.charter:
+                reason = f"resolves to {charter_fact['repository']}#{charter_fact['number']}, not {repo}#{bound.charter}"
+            elif charter_fact["pull_request"]:
+                reason = "is a pull request"
+            elif charter_fact["state"] != "open":
+                reason = f"is {charter_fact['state']!r}, not open"
+            elif not charter_fact["marker"]:
+                reason = "does not carry a first-four-hours-charter marker"
+            if reason is not None:
+                problems.append(_problem("persist.charter_invalid", f"charter issue #{bound.charter} {reason}"))
+        if bound.charter_path and anchor is not None and anchor.action == "reuse":
+            problems.append(
+                _problem(
+                    "persist.charter_invalid",
+                    f"{_ref_label(anchor.ref)} reuses an issue whose body is never edited, so it cannot name the "
+                    "charter path; choose create or name the charter issue",
+                    anchor.ref,
+                )
+            )
+        if (
+            bound.charter is not None
+            and anchor is not None
+            and charter_anchor_parent is not None
+            and (charter_anchor_parent["repository"] != repo or charter_anchor_parent["number"] != bound.charter)
+        ):
+            problems.append(
+                _problem(
+                    "persist.wrong_parent",
+                    f"{_ref_label(anchor.ref)} reuses #{anchor.issue}, which is already a sub-issue of "
+                    f"{charter_anchor_parent['repository']}#{charter_anchor_parent['number']}, not the charter "
+                    f"issue #{bound.charter}; Ticket never re-parents",
+                    anchor.ref,
+                )
+            )
         root_issue = epic.issue if epic is not None and epic.action == "reuse" else None
         if bound.shape == "epic":
             for target in reused_items:
@@ -975,7 +1102,17 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                     dependency_links.append(
                         {"from": source, "to": destination, "from_issue": first, "to_issue": second}
                     )
+            charter_link: dict[str, Any] | None = None
+            if bound.charter is not None and anchor is not None:
+                charter_link = {
+                    "parent_issue": bound.charter,
+                    "anchor": anchor.ref,
+                    "child_issue": anchor.issue if anchor.action == "reuse" else None,
+                    "present": charter_anchor_parent == {"repository": repo, "number": bound.charter},
+                }
             needed = set()
+            if charter_link is not None and not charter_link["present"]:
+                needed.update(("issues", "write", "sub_issues"))
             if any(action["action"] == "create" or action["labels_to_apply"] for action in actions) or (
                 sub_issue_links or dependency_links
             ):
@@ -1002,6 +1139,7 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
                     "actions": actions,
                     "sub_issue_links": sub_issue_links,
                     "dependency_links": dependency_links,
+                    "charter_link": charter_link,
                 }
 
     status = "blocked" if problems else "needs-classification" if needs else "ready"
@@ -1019,6 +1157,8 @@ def collect(bound: Bound, client: ReadClient) -> dict[str, Any]:
         "searches": searches,
         "hierarchy": None if bound.shape == "single" else {"root_children": root_children, "parents": parents},
         "dependencies": dependencies,
+        "charter_marked": sorted(charter_marked),
+        "charter": charter_fact,
         "decisions": [
             {
                 "target": target.ref,

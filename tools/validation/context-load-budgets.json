@@ -16,7 +16,7 @@
     "router": {"top_level": 500, "references": 1000},
     "scribe": {"top_level": 736, "references": 2109},
     "temper": {"top_level": 630, "references": 1383},
-    "ticket": {"top_level": 616, "references": 6426},
+    "ticket": {"top_level": 616, "references": 6610},
     "tutor": {"top_level": 1051, "references": 3470}
   }
 }

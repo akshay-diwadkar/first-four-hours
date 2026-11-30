@@ -22,6 +22,7 @@ from _diagnostic_contract import Diagnostic
 GITHUB_REPO_RE = re.compile(r"^[^/]+/[^/]+$")
 LOCAL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 LOCAL_STORE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
+CHARTER_PATH_RE = re.compile(r"^\.first-four-hours/charters/[a-z0-9]+(?:-[a-z0-9]+)*/charter\.md$")
 RESERVED_LOCAL_IDS = frozenset(
     {"ticket-scope", "con", "prn", "aux", "nul"}
     | {f"com{number}" for number in range(1, 10)}
@@ -335,14 +336,36 @@ def _validate(data: Any) -> tuple[bool, list[dict[str, Any]]]:
             )
         else:
             source_type = authority_source.get("type")
-            if source_type not in ("request", "artifact"):
+            if source_type not in ("request", "artifact", "charter"):
                 diagnostics.append(
                     _diag(
                         "persist.invalid_authority_source_type",
-                        f"authority_source.type must be 'request' or 'artifact', got '{source_type}'",
+                        f"authority_source.type must be 'request', 'artifact', or 'charter', got '{source_type}'",
                         field="authority_source.type",
                     )
                 )
+            elif source_type == "charter":
+                keys = set(authority_source)
+                charter_issue = authority_source.get("issue")
+                charter_path = authority_source.get("path")
+                if keys not in ({"type", "issue"}, {"type", "path"}):
+                    message = "a charter authority_source has exactly the keys 'type' and one of 'issue' or 'path'"
+                elif "issue" in keys and (
+                    isinstance(charter_issue, bool) or not isinstance(charter_issue, int) or charter_issue < 1
+                ):
+                    message = "authority_source.issue must be an integer of at least 1"
+                elif "issue" in keys and data.get("backend") != "github":
+                    message = "a charter authority_source with an issue requires backend 'github'"
+                elif "path" in keys and (
+                    not isinstance(charter_path, str) or CHARTER_PATH_RE.fullmatch(charter_path) is None
+                ):
+                    message = "authority_source.path must be .first-four-hours/charters/<slug>/charter.md"
+                else:
+                    message = None
+                if message is not None:
+                    diagnostics.append(
+                        _diag("persist.invalid_authority_source", message, field="authority_source")
+                    )
             elif source_type == "artifact":
                 reference = authority_source.get("reference")
                 if not isinstance(reference, str) or not reference.strip():

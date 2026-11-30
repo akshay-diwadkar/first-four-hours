@@ -381,6 +381,44 @@ class GraphBuilder:
                 )
         return result
 
+    def _native_blockers(self, number: int, updated_at: str | None) -> list[dict[str, Any]]:
+        try:
+            raw_blockers = self.client.paginated_get(f"/repos/{self.repo}/issues/{number}/dependencies/blocked_by")
+        except ResponseBudgetExceeded:
+            raise
+        except GitHubError:
+            self._unresolved(
+                "dependencies_unreadable",
+                {"source": number, "type": "blocked_by", "target_kind": "issue", "target": None},
+            )
+            return []
+        result = []
+        for index, blocker in enumerate(raw_blockers, 1):
+            entry = blocker if isinstance(blocker, dict) else {}
+            repository_url = entry.get("repository_url")
+            target_repo = (
+                repository_url.split("/repos/", 1)[1]
+                if isinstance(repository_url, str) and "/repos/" in repository_url
+                else ""
+            )
+            result.append(
+                {
+                    "source": number,
+                    "type": "blocked_by",
+                    "target_kind": "issue",
+                    "target": entry.get("number"),
+                    "target_repo": target_repo,
+                    "selection_relevant": True,
+                    "provenance": _source(
+                        "github-native-dependency",
+                        number,
+                        updated_at=updated_at,
+                        locator=f"blocked-by:{index}",
+                    ),
+                }
+            )
+        return result
+
     def _fetch_issue(self, number: int, depth: int) -> list[dict[str, Any]]:
         if number in self.issues:
             return []
@@ -409,6 +447,7 @@ class GraphBuilder:
         )
         self.issues[number] = normalize_issue(raw, [])
         native_relations = self._native_children(number, raw.get("updated_at"))
+        native_relations += self._native_blockers(number, raw.get("updated_at"))
         comments = self._fetch_comments(raw)
         comment_relations: list[dict[str, Any]] = []
         for comment in comments:
@@ -983,6 +1022,7 @@ def verify_readset(
             authored.add((item["source"], item["type"], item["target"]))
     authored = _expand(authored)
     live_edge_set: set[tuple[int, str, int]] = set()
+    live_native: dict[int, set[tuple[str, int]]] = {}
     for number in sorted(readset):
         if number not in live_bodies:
             continue
@@ -1017,6 +1057,20 @@ def verify_readset(
             for kid in native_kids:
                 if isinstance(kid, dict) and isinstance(kid.get("number"), int):
                     live_edge_set.add((number, "child", kid["number"]))
+        live_native[number] = set()
+        for blocker in client.paginated_get(f"/repos/{repo}/issues/{number}/dependencies/blocked_by"):
+            blocker_number = blocker.get("number") if isinstance(blocker, dict) else None
+            if not isinstance(blocker_number, int) or isinstance(blocker_number, bool) or blocker_number <= 0:
+                raise GitHubError(f"GitHub API returned unexpected blocked-by entry for #{number}")
+            repository_url = blocker.get("repository_url")
+            blocker_repo = (
+                repository_url.split("/repos/", 1)[1]
+                if isinstance(repository_url, str) and "/repos/" in repository_url
+                else ""
+            ).casefold()
+            live_native[number].add((blocker_repo, blocker_number))
+            if blocker_repo == repo.casefold():
+                live_edge_set.add((number, "blocked_by", blocker_number))
     live_edge_set = _expand(live_edge_set)
     # Compare only edges whose source was parsed live; missing sources stay stale-neutral here.
     for triple in sorted(live_edge_set - authored):
@@ -1025,6 +1079,49 @@ def verify_readset(
         if triple[0] in live_bodies:
             stale.append(
                 {"kind": "relation", "number": triple[0], "reason": "deleted", "field": f"{triple[1]}:{triple[2]}"}
+            )
+    # Native blocked-by links are compared by (repository, number) on their own: a body
+    # line for the same pair must not mask a removed link, and a cross-repository link
+    # never becomes an edge.
+    for number, live_pairs in sorted(live_native.items()):
+        recorded_pairs: set[tuple[str, int]] = set()
+        for item in snapshot.get("edges") or []:
+            if (
+                isinstance(item, dict)
+                and item.get("source") == number
+                and item.get("type") == "blocked_by"
+                and item.get("target_kind", "issue") == "issue"
+                and isinstance(item.get("target"), int)
+                and any(
+                    isinstance(provenance, dict) and provenance.get("evidence") == "github-native-dependency"
+                    for provenance in (item.get("provenance") or [])
+                )
+            ):
+                recorded_pairs.add((repo.casefold(), item["target"]))
+        for item in snapshot.get("unresolved") or []:
+            provenance = item.get("provenance") if isinstance(item, dict) else None
+            if (
+                isinstance(item, dict)
+                and item.get("source") == number
+                and item.get("type") == "blocked_by"
+                and item.get("reason") == "unsupported_external"
+                and isinstance(provenance, dict)
+                and provenance.get("evidence") == "github-native-dependency"
+                and isinstance(item.get("target"), int)
+            ):
+                recorded_pairs.add((str(item.get("target_repo") or "").casefold(), item["target"]))
+        for pair_repo, pair_number in sorted(live_pairs - recorded_pairs):
+            stale.append(
+                {"kind": "relation", "number": number, "reason": "new", "field": f"blocked_by:{pair_repo}#{pair_number}"}
+            )
+        for pair_repo, pair_number in sorted(recorded_pairs - live_pairs):
+            stale.append(
+                {
+                    "kind": "relation",
+                    "number": number,
+                    "reason": "deleted",
+                    "field": f"blocked_by:{pair_repo}#{pair_number}",
+                }
             )
     # Linked pull requests for the read-set.
     snapshot_prs = {

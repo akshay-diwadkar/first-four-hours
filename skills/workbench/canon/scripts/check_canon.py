@@ -28,7 +28,7 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]*)\)")
 SPAN_RE = re.compile(r"`([^`]*)`")
 CHANGE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}): (.*?) Reason:(.*)$")
 DIGEST_RE = re.compile(r" Canon: ([0-9a-f]{12})\Z")
-EXCEPTION_NAME_RE = re.compile(r"\*\*[^*]+\*\*: ")
+EXCEPTION_NAME_RE = re.compile(r"\*\*[^*]*[^*\s][^*]*\*\*: ")
 
 SAMPLES_MESSAGE = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS_MESSAGE = "Governs: entry {n} must be one relative path or glob in backticks"
@@ -295,9 +295,10 @@ def check_exceptions(count: int, content: list[Line]) -> list[str]:
         return ["Exceptions: has no entries"]
     problems: list[str] = []
     for number, text in enumerate(items, start=1):
-        if EXCEPTION_NAME_RE.match(text) is None:
+        name = EXCEPTION_NAME_RE.match(text)
+        if name is None:
             problems.append(EXCEPTION_MESSAGE.format(n=number))
-        elif not rule_shaped(text):
+        elif not rule_shaped(text[name.end() :]):
             problems.append(RULE_MESSAGE.format(path="Exceptions", n=number))
     return problems
 

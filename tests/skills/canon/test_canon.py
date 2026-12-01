@@ -186,7 +186,11 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             "- 2026-11-28:  Reason: approved\n"
             "- 2026-11-28: blank reason Reason:\n",
         ),
-        (LEGAL_FOOTER, "- Footer uses system type. Rejected: a. Reason: b.\n- **Footer**: uses system type. Reason: b.\n"),
+        (
+            LEGAL_FOOTER,
+            "- Footer uses system type. Rejected: a. Reason: b.\n- **Footer**: uses system type. Reason: b.\n"
+            "- ** **: blank name. Rejected: a. Reason: b.\n- **Footer**: Rejected: a. Reason: b.\n",
+        ),
         ("- calm\n", "- \n"),
         ("- Type rule. Rejected: Type alternative. Reason: Type reason.\n", "- Type rule. Rejected: Type alternative. Reason:\n"),
         ("- Colour rule. Rejected: Colour alternative. Reason: Colour reason.\n", "- Rejected: Colour alternative. Reason: Colour reason.\n"),
@@ -223,6 +227,8 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             "duplicate section: Banned",
             EXCEPTION_NAME.format(n=1),
             RULE_MESSAGE.format(path="Exceptions", n=2),
+            EXCEPTION_NAME.format(n=3),
+            RULE_MESSAGE.format(path="Exceptions", n=4),
         ],
     )
     motion_line = "- Motion rule. Rejected: Motion alternative. Reason: Motion reason.\n"

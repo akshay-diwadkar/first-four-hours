@@ -1,6 +1,6 @@
 # Canon file
 
-`canon.md` is the whole canon, and `check` rejects one missing any part below. Headings match exactly, each required heading appears once, sections may come in any order, and other sections may be added. `check` ignores everything inside fenced code blocks.
+`canon.md` is the whole canon, and `check` rejects one missing any part below. Headings match exactly, each required heading appears once, sections may come in any order, and other sections may be added. `check`'s shape checks ignore everything inside fenced code blocks, but fenced lines still count toward the canon's digest.
 
 A **rule** is a top-level `- ` bullet, with any indented continuation lines, that states the rule, then `Rejected:` and the alternative it turns down, then `Reason:` and what about this product rules that alternative out, so a later change can weigh what it gives up. `Reason:` never comes before `Rejected:`.
 

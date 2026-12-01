@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -14,13 +15,15 @@ from pathlib import Path
 from typing import Any
 
 from canon_workspace import WorkspaceError, prepare_workspace
-from check_canon import REQUIRED, check, entries, kind_of, visible_lines
+from check_canon import REQUIRED, check, entries, kind_of, motion_timing, visible_lines
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 CONTEXTS = "Viewing contexts"
 VERDICTS = ("pass", "drift")
 RULE_RE = re.compile(r"^(.+) #(\d+)$")
 CONTEXT_RE = re.compile(r"^Viewing contexts #(\d+)$")
+MOTION = "System > Motion"
+MOTION_KEYS = {"rule", "frames_ms", "duration_ms", "delay_ms", "easing"}
 CATALOGUE_RE = re.compile(r"^- \*\*(.+?)\*\*:")
 ADDITION_RE = re.compile(r"^- \d{4}-\d{2}-\d{2}: \*\*(.+?)\*\*:")
 
@@ -40,6 +43,13 @@ def rule_counts(text: str) -> dict[str, int]:
             lines = [line for owner, sub, line in content if owner == section and (child is None or sub == child)]
             counts[section if child is None else f"{section} > {child}"] = len(entries(lines))
     return counts
+
+
+def motion_timings(text: str) -> list[dict[str, str]]:
+    """Return the timing labels each System > Motion entry of a canon states, in entry order."""
+    content = [row for row in visible_lines(text) if row[0] not in ("#2", "#3")]
+    lines = [line for owner, sub, line in content if owner == "System" and sub == "Motion"]
+    return [motion_timing(entry) or {} for entry in entries(lines)]
 
 
 def slop_names(repo_root: Path) -> set[str]:
@@ -73,6 +83,177 @@ def same_file(left: Any, right: Any) -> bool:
         return existing_file(left) and existing_file(right) and os.path.samefile(left, right)
     except (OSError, ValueError):
         return False
+
+
+def number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+
+
+def motion_shape_ok(motion: Any) -> bool:
+    return (
+        isinstance(motion, dict)
+        and set(motion) == MOTION_KEYS
+        and isinstance(motion["rule"], str)
+        and isinstance(motion["frames_ms"], list)
+        and all(number(time) for time in motion["frames_ms"])
+        and number(motion["duration_ms"])
+        and number(motion["delay_ms"])
+        and not blank(motion["easing"])
+    )
+
+
+def squash(value: str) -> str:
+    return "".join(value.split()).lower()
+
+
+def same_time(left: float, right: float) -> bool:
+    return math.isclose(left, right, rel_tol=1e-5, abs_tol=1e-9)
+
+
+KEYWORDS = {
+    "ease": "cubic-bezier(0.25, 0.1, 0.25, 1)",
+    "ease-in": "cubic-bezier(0.42, 0, 1, 1)",
+    "ease-out": "cubic-bezier(0, 0, 0.58, 1)",
+    "ease-in-out": "cubic-bezier(0.42, 0, 0.58, 1)",
+    "linear": "linear(0, 1)",
+    "step-start": "steps(1, start)",
+    "step-end": "steps(1, end)",
+}
+STEP_POSITIONS = {
+    "end": "end",
+    "jump-end": "end",
+    "start": "start",
+    "jump-start": "start",
+    "jump-none": "jump-none",
+    "jump-both": "jump-both",
+}
+NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?"
+NUMBER_RE = re.compile(NUMBER)
+PERCENT_RE = re.compile(rf"({NUMBER})%")
+FUNCTION_RE = re.compile(r"(cubic-bezier|steps|linear)\s*\((.*)\)", re.DOTALL)
+
+
+def linear_points(stops: list[str]) -> list[float] | None:
+    """Return the filled (output, input) pairs of a linear() easing as one flat list, or None when malformed."""
+    points: list[list[float | None]] = []
+    for stop in stops:
+        parts = stop.split()
+        if not 1 <= len(parts) <= 3 or NUMBER_RE.fullmatch(parts[0]) is None:
+            return None
+        inputs = [PERCENT_RE.fullmatch(part) for part in parts[1:]]
+        if any(match is None for match in inputs):
+            return None
+        output = float(parts[0])
+        points.extend([output, float(match.group(1))] for match in inputs) if inputs else points.append([output, None])
+    if points[0][1] is None:
+        points[0][1] = 0.0
+    if points[-1][1] is None:
+        points[-1][1] = 100.0
+    largest = points[0][1]
+    for point in points:
+        if point[1] is not None:
+            point[1] = largest = max(point[1], largest)
+    start = 0
+    while start < len(points):
+        if points[start][1] is not None:
+            start += 1
+            continue
+        end = start
+        while points[end][1] is None:
+            end += 1
+        low, high = points[start - 1][1], points[end][1]
+        for k in range(start, end):
+            points[k][1] = low + (high - low) * (k - start + 1) / (end - start + 1)
+        start = end
+    return [value for point in points for value in point]
+
+
+def easing_form(text: str) -> tuple[str, str, list[float]] | None:
+    """Return an easing's (kind, step position, numbers), or None when it is none of the CSS forms."""
+    lowered = text.strip().lower()
+    match = FUNCTION_RE.fullmatch(KEYWORDS.get(lowered, lowered))
+    if match is None:
+        return None
+    name, inner = match.group(1), [part.strip() for part in match.group(2).split(",")]
+    if name == "linear":
+        numbers = linear_points(inner) if len(inner) >= 2 else None
+        return None if numbers is None else (name, "", numbers)
+    if any(NUMBER_RE.fullmatch(part) is None for part in inner[: 4 if name == "cubic-bezier" else 1]):
+        return None
+    if name == "cubic-bezier":
+        return (name, "", [float(part) for part in inner]) if len(inner) == 4 else None
+    if len(inner) == 1:
+        return (name, "end", [float(inner[0])])
+    return (name, STEP_POSITIONS[inner[1]], [float(inner[0])]) if len(inner) == 2 and inner[1] in STEP_POSITIONS else None
+
+
+def easing_agrees(measured: str, stated: str) -> bool:
+    left, right = easing_form(measured), easing_form(stated)
+    if left is None or right is None:
+        return left is None and right is None and squash(measured) == squash(stated)
+    if left[:2] != right[:2] or len(left[2]) != len(right[2]):
+        return False
+    close = (lambda a, b: a == b) if left[0] == "steps" else same_time
+    return all(close(a, b) for a, b in zip(left[2], right[2]))
+
+
+def capture_problems(
+    label: str, result: dict[str, Any], n: int, counts: dict[str, int], timings: list[dict[str, str]], subjects: list[Any]
+) -> list[str]:
+    has_state, has_motion = "state" in result, "motion" in result
+    if has_state and has_motion:
+        return [f"{label}: a result captures a state or a motion, not both"]
+    problems: list[str] = []
+    if has_state and blank(result["state"]):
+        problems.append(f"{label}: state must name the state captured")
+    motion = result.get("motion")
+    if has_motion:
+        if not motion_shape_ok(motion):
+            problems.append(
+                f"{label}: motion must hold exactly rule, frames_ms, duration_ms, delay_ms, and easing, "
+                "times in ms of 0 or more and easing not blank"
+            )
+        else:
+            match = RULE_RE.match(motion["rule"])
+            entry = int(match.group(2)) if match is not None and match.group(1) == MOTION else 0
+            frames = motion["frames_ms"]
+            if not 1 <= entry <= counts.get(MOTION, 0):
+                problems.append(f'{label}: motion rule must name a System > Motion entry of the canon, as "System > Motion #1"')
+            if not (
+                len(frames) >= 6
+                and frames[0] == 0
+                and all(left < right for left, right in zip(frames, frames[1:]))
+                and (
+                    frames[-1] >= motion["delay_ms"] + motion["duration_ms"]
+                    or same_time(frames[-1], motion["delay_ms"] + motion["duration_ms"])
+                )
+            ):
+                problems.append(f"{label}: motion frames_ms must rise through six or more times from 0 to at least delay_ms + duration_ms")
+            findings = result.get("findings")
+            named = result.get("verdict") == "drift" and isinstance(findings, list) and any(
+                isinstance(finding, dict) and finding.get("kind") == "canon" and finding.get("rule") == motion["rule"]
+                for finding in findings
+            )
+            if 1 <= entry <= counts.get(MOTION, 0) and not named:
+                stated = timings[entry - 1]
+                for field, name in (("duration_ms", "Duration"), ("delay_ms", "Delay"), ("easing", "Easing")):
+                    if name not in stated:
+                        continue
+                    measured = motion[field]
+                    if field == "easing":
+                        agrees = easing_agrees(measured, stated[name])
+                    else:
+                        agrees = same_time(float(measured), float(stated[name].removesuffix("ms")))
+                    if not agrees:
+                        problems.append(
+                            f"{label}: measured {field} {measured} contradicts {motion['rule']}'s {stated[name]}; "
+                            f"record a drift naming {motion['rule']}"
+                        )
+    if has_state or has_motion:
+        m = next((m for m, subject in enumerate(subjects, start=1) if m != n and same_file(result.get("subject"), subject)), None)
+        if m is not None:
+            problems.append(f"{label}: a state or motion capture must be its own file, but repeats result {m}")
+    return problems
 
 
 def finding_problems(
@@ -125,13 +306,17 @@ def result_problems(
     slop: set[str],
     known: list[str],
     siblings: list[str],
-    earlier: list[Any],
+    subjects: list[Any],
+    timings: list[dict[str, str]],
+    captures: list[tuple[int, int, Any]],
 ) -> list[str]:
     label = f"result {n}"
+    earlier = subjects[: n - 1]
     if not isinstance(result, dict):
         return [f"{label} must be an object"]
     fields = ("subject", "verdict", "findings", "context") if surface else ("subject", "verdict", "findings")
-    problems = [f"{label}: unknown field: {key}" for key in result if key not in fields]
+    optional = ("state", "motion") if surface else ("captures",)
+    problems = [f"{label}: unknown field: {key}" for key in result if key not in (*fields, *optional)]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in result)
     if "subject" in result:
         if not existing_file(result["subject"]):
@@ -164,10 +349,28 @@ def result_problems(
             problems.append(f"{label}: a pass has no findings")
         if valid and verdict == "drift" and not findings:
             problems.append(f"{label}: a drift needs at least one finding")
+    if surface:
+        problems.extend(capture_problems(label, result, n, counts, timings, subjects))
+    elif "captures" in result:
+        if not isinstance(result["captures"], list):
+            problems.append(f"{label}: captures must be a list")
+        else:
+            for k, path in enumerate(result["captures"], start=1):
+                if (
+                    not existing_file(path)
+                    or any(same_file(path, subject) for subject in subjects)
+                    or any(same_file(path, sibling) for sibling in siblings)
+                    or any((j, i) != (n, k) and same_file(path, other) for j, i, other in captures)
+                ):
+                    problems.append(
+                        f"{label}: capture {k} must be its own existing file, apart from every subject, sibling, and other capture"
+                    )
     return problems
 
 
-def shape_problems(data: Any, has_canon: bool, counts: dict[str, int], slop: set[str]) -> list[str]:
+def shape_problems(
+    data: Any, has_canon: bool, counts: dict[str, int], slop: set[str], timings: list[dict[str, str]]
+) -> list[str]:
     if not isinstance(data, dict):
         return ["verdict must be a JSON object"]
     mode = data.get("mode")
@@ -202,6 +405,13 @@ def shape_problems(data: Any, has_canon: bool, counts: dict[str, int], slop: set
         for result in results
         if isinstance(result, dict) and result.get("verdict") == "pass" and existing_file(result.get("subject"))
     )
+    subjects = [result.get("subject") if isinstance(result, dict) else None for result in results]
+    captures = [
+        (j, i, path)
+        for j, result in enumerate(results, start=1)
+        if isinstance(result, dict) and isinstance(result.get("captures"), list)
+        for i, path in enumerate(result["captures"], start=1)
+    ]
     for n, result in enumerate(results, start=1):
         problems.extend(
             result_problems(
@@ -212,11 +422,15 @@ def shape_problems(data: Any, has_canon: bool, counts: dict[str, int], slop: set
                 slop,
                 known,
                 [path for path in siblings if existing_file(path)] if isinstance(siblings, list) else [],
-                [earlier.get("subject") if isinstance(earlier, dict) else None for earlier in results[: n - 1]],
+                subjects,
+                timings,
+                captures,
             )
         )
     if not problems and surface and all(result["verdict"] == "pass" for result in results):
-        covered = {int(result["context"].rpartition("#")[2]) for result in results}
+        covered = {
+            int(result["context"].rpartition("#")[2]) for result in results if "state" not in result and "motion" not in result
+        }
         missing = [n for n in range(1, counts[CONTEXTS] + 1) if n not in covered]
         if missing:
             problems.append(
@@ -262,6 +476,7 @@ def main() -> int:
     except (OSError, ValueError):
         return fail(f"verdict must be UTF-8 JSON: {args.verdict}")
     counts: dict[str, int] = {}
+    timings: list[dict[str, str]] = []
     if args.canon is not None:
         if not args.canon.is_file():
             return fail(f"canon must be an existing UTF-8 text file: {args.canon}")
@@ -273,6 +488,7 @@ def main() -> int:
         if check(canon_text, canon_path.parent):
             return fail("canon fails check: run check on it")
         counts = rule_counts(canon_text)
+        timings = motion_timings(canon_text)
     if args.slug is not None and args.canon is None:
         return fail("--slug seals a surface verdict and needs --canon")
     if args.slug is not None and isinstance(data, dict) and data.get("mode") == "fork":
@@ -281,7 +497,7 @@ def main() -> int:
         slop = slop_names(repo_root)
     except (OSError, ValueError):
         return fail("slop catalogue must be UTF-8 text: the shipped catalogue and .canon/slop-additions.md")
-    problems = shape_problems(data, args.canon is not None, counts, slop)
+    problems = shape_problems(data, args.canon is not None, counts, slop, timings)
     if problems:
         print("\n".join(problems))
         return 1
@@ -310,6 +526,7 @@ def main() -> int:
                     "context": result["context"],
                     "verdict": result["verdict"],
                     "findings": result["findings"],
+                    **{key: result[key] for key in ("state", "motion") if key in result},
                 }
                 for result in results
             ],

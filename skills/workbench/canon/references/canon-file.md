@@ -4,6 +4,8 @@
 
 A **rule** is a top-level `- ` bullet, with any indented continuation lines, that states the rule, then `Rejected:` and the alternative it turns down, then `Reason:` and what about this product rules that alternative out, so a later change can weigh what it gives up. `Reason:` never comes before `Rejected:`.
 
+A `### Motion` rule may state its timing before `Rejected:` as `Duration:`, `Delay:`, and `Easing:`, each at most once and each followed by its value in backticks: Duration and Delay in milliseconds, as `200ms`, and Easing as the CSS easing the motion uses, as `ease-out`. A surface verdict checks a captured motion's measured timing against them. A sample's state and motion captures sit beside its renders in the canon folder, unlinked.
+
 ## Required sections
 
 - `## Character`, with `### Thesis` (prose stating the direction), `### Personality` (one bullet per adjective), and `### Voice` (rules for copy and tone).

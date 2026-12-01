@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -26,10 +27,21 @@ HEADING_RE = re.compile(r"^(#{1,6}) (.*\S)\s*$")
 LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]*)\)")
 SPAN_RE = re.compile(r"`([^`]*)`")
 CHANGE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}): (.*?) Reason:(.*)$")
+DIGEST_RE = re.compile(r" Canon: ([0-9a-f]{12})\Z")
+EXCEPTION_NAME_RE = re.compile(r"\*\*[^*]+\*\*: ")
 
 SAMPLES_MESSAGE = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS_MESSAGE = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGE_MESSAGE = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
+EXCEPTION_MESSAGE = 'Exceptions: entry {n} must start with its name in bold, as "**Name**: "'
+MISSING_DIGEST_MESSAGE = (
+    'Change log: the latest entry must end with "Canon: {digest}", the canon\'s digest; '
+    "log any change made since that entry as a new entry first"
+)
+CHANGED_DIGEST_MESSAGE = (
+    "Change log: the canon changed since its latest entry; "
+    'log the change as a new entry with its reason, ending "Canon: {digest}"'
+)
 RULE_MESSAGE = '{path}: entry {n} must state a rule, then "Rejected: alternative", then "Reason: why"'
 MOTION_MESSAGE = (
     "System > Motion: entry {n} may state Duration:, Delay:, and Easing: only once each, "
@@ -108,6 +120,19 @@ def motion_timing(rule_text: str) -> dict[str, str] | None:
     return found
 
 
+def rule_shaped(text: str) -> bool:
+    rule, rejected, rest = text.partition("Rejected:")
+    alternative, reason_marker, reason = rest.partition("Reason:")
+    return not (
+        not rejected
+        or not reason_marker
+        or "Reason:" in rule
+        or not rule.strip()
+        or not alternative.strip()
+        or not reason.strip()
+    )
+
+
 def _safe_relative(target: str) -> bool:
     return bool(target) and not target.startswith("/") and "\\" not in target and ":" not in target and ".." not in target.split("/")
 
@@ -124,18 +149,9 @@ def check_content(path: str, kind: str, lines: list[str], canon_dir: Path) -> li
             if not text.strip():
                 problems.append(f"{path}: entry {number} has no text")
         elif kind == "rule":
-            rule, rejected, rest = text.partition("Rejected:")
-            alternative, reason_marker, reason = rest.partition("Reason:")
-            if (
-                not rejected
-                or not reason_marker
-                or "Reason:" in rule
-                or not rule.strip()
-                or not alternative.strip()
-                or not reason.strip()
-            ):
+            if not rule_shaped(text):
                 problems.append(RULE_MESSAGE.format(path=path, n=number))
-            elif path == "System > Motion" and motion_timing(rule) is None:
+            elif path == "System > Motion" and motion_timing(text.partition("Rejected:")[0]) is None:
                 problems.append(MOTION_MESSAGE.format(n=number))
         elif kind == "samples":
             links = LINK_RE.findall(text)
@@ -153,7 +169,7 @@ def check_content(path: str, kind: str, lines: list[str], canon_dir: Path) -> li
             if len(spans) != 1 or not _safe_relative(spans[0].strip()):
                 problems.append(GOVERNS_MESSAGE.format(n=number))
         elif kind == "changes":
-            match = CHANGE_RE.match(text)
+            match = CHANGE_RE.match(DIGEST_RE.sub("", text))
             ok = match is not None and bool(match.group(2).strip()) and bool(match.group(3).strip())
             if ok and match is not None:
                 try:
@@ -173,6 +189,45 @@ def kind_of(section: str, subsection: str | None) -> str:
     if subsection is not None or section in RULE_LEAVES:
         return "rule"
     return {"Samples": "samples", "Governs": "governs", "Change log": "changes"}[section]
+
+
+def digest_text(text: str) -> str:
+    """Return the canon text the digest covers: normalized lines, minus the whole change log."""
+    kept: list[str] = []
+    fence: str | None = None
+    in_log = False
+    for line in re.split(r"\r\n|\r|\n", text.removeprefix("\ufeff")):
+        line = line.rstrip()
+        stripped = line.lstrip()
+        if fence is not None:
+            if stripped.startswith(fence):
+                fence = None
+        elif stripped.startswith("```") or stripped.startswith("~~~"):
+            fence = stripped[:3]
+        else:
+            match = HEADING_RE.match(line)
+            if match and len(match.group(1)) <= 2:
+                in_log = len(match.group(1)) == 2 and match.group(2).rstrip() == "Change log"
+        if not in_log:
+            kept.append(line)
+    while kept and not kept[0]:
+        kept.pop(0)
+    while kept and not kept[-1]:
+        kept.pop()
+    return "\n".join(kept)
+
+
+def canon_digest(text: str, targets: list[str], samples: list[bytes]) -> str:
+    """Return the 12-character digest of the canon outside its change log and each linked sample's bytes."""
+    digest = hashlib.sha256()
+    parts = [digest_text(text).encode("utf-8")]
+    for target, data in zip(targets, samples):
+        if b"\0" not in data:
+            data = data.replace(b"\r\n", b"\n")
+        parts += [target.encode("utf-8"), data]
+    for part in parts:
+        digest.update(len(part).to_bytes(8, "big") + part)
+    return digest.hexdigest()[:12]
 
 
 def check(text: str, canon_dir: Path) -> list[str]:
@@ -209,6 +264,41 @@ def check(text: str, canon_dir: Path) -> list[str]:
             else:
                 lines = [line for owner, sub, line in content if owner == section and sub == child]
                 problems.extend(check_content(path, kind_of(section, child), lines, canon_dir))
+    problems.extend(check_exceptions(section_counts.get("Exceptions", 0), content))
+    if problems:
+        return problems
+    sample_lines = [line for owner, _sub, line in content if owner == "Samples"]
+    targets = [LINK_RE.findall(item)[0] for item in entries(sample_lines)]
+    samples: list[bytes] = []
+    for number, target in enumerate(targets, start=1):
+        try:
+            samples.append((canon_dir / target).read_bytes())
+        except OSError:
+            return [SAMPLES_MESSAGE.format(n=number)]
+    digest = canon_digest(text, targets, samples)
+    log_lines = [line for owner, _sub, line in content if owner == "Change log"]
+    logged = DIGEST_RE.search(entries(log_lines)[-1])
+    if logged is None:
+        return [MISSING_DIGEST_MESSAGE.format(digest=digest)]
+    if logged.group(1) != digest:
+        return [CHANGED_DIGEST_MESSAGE.format(digest=digest)]
+    return []
+
+
+def check_exceptions(count: int, content: list[Line]) -> list[str]:
+    if count == 0:
+        return []
+    if count > 1:
+        return ["duplicate section: Exceptions"]
+    items = entries([line for owner, _sub, line in content if owner == "Exceptions"])
+    if not items:
+        return ["Exceptions: has no entries"]
+    problems: list[str] = []
+    for number, text in enumerate(items, start=1):
+        if EXCEPTION_NAME_RE.match(text) is None:
+            problems.append(EXCEPTION_MESSAGE.format(n=number))
+        elif not rule_shaped(text):
+            problems.append(RULE_MESSAGE.format(path="Exceptions", n=number))
     return problems
 
 

@@ -2,7 +2,7 @@
 name: canon
 description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.8.0"
+  version: "0.9.0"
 ---
 
 # Canon
@@ -19,7 +19,7 @@ Slop is generic sameness, kept as one catalogue in two layers: the shipped [Slop
 
 ## Check a canon
 
-Write or change `canon.md` only with the user's explicit approval of its content, in the shape [Canon file](references/canon-file.md) defines, then check it:
+Change a canon only as [Change](references/change.md) directs. Write or change `canon.md` only with the user's explicit approval of its content, in the shape [Canon file](references/canon-file.md) defines, then check it:
 
 ```bash
 python /absolute/skill-root/scripts/cli.py --repo-root /absolute/project \

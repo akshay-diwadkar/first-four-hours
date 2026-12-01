@@ -1,0 +1,20 @@
+# Change
+
+A canon changes only through an amendment, an override, or a redirection the user approves, each logged with its reason; built work never changes it by inference.
+
+## Amendment
+
+1. Show the user the rule as it would read, its reason, and renders of an affected sample or surface before and after, any state or motion it governs captured as [Judge](judge.md) defines. Anything a surface shows that no rule or approved sample covers joins the canon only this way.
+2. Once the user approves, edit `canon.md`, append a change-log entry `- YYYY-MM-DD: Amendment: what changed Reason: the user's reason`, and check the canon. When check names the canon's digest, end that new entry with `Canon: <digest>`. Never change a digest an entry already ends with.
+
+## Override
+
+When the user overrides a drift call, record it, with their approval of the wording, as an amendment to the canon rule the finding named. Record it instead as a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case may differ, or when the finding named a slop entry or a craft defect. Log it as in Amendment step 2, so the same call does not recur.
+
+## Redirection
+
+A new personality reruns [Direction](direction.md) from intake. On approval, replace `canon.md` and its samples in place, deleting each render the new canon no longer links with its captures, and carry the change log over, its approval entry reading `Redirection:` and what changed, logged as in Amendment step 2. Earlier versions survive only in version control.
+
+## Out of date
+
+After any logged change, re-judge in surface mode, as [Judge](judge.md) requires, each governed surface the change affects, or every governed surface after a redirection. Tell the user which surfaces now drift, with their findings: those are out of date. Fixing one is new `blueprint` work, never part of the change, and nothing records the list.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,20 @@ LEAF_BODIES = {
     "Governs": "- `site/**`\n",
     "Change log": "- 2026-11-28: first canon Reason: approved direction\n",
 }
-RULE_MESSAGE = '{path}: entry 1 must state a rule, then "Rejected: alternative", then "Reason: why"'
+RULE_MESSAGE = '{path}: entry {n} must state a rule, then "Rejected: alternative", then "Reason: why"'
+EXCEPTION_NAME = 'Exceptions: entry {n} must start with its name in bold, as "**Name**: "'
+MISSING = (
+    'Change log: the latest entry must end with "Canon: {digest}", the canon\'s digest; '
+    "log any change made since that entry as a new entry first"
+)
+CHANGED = (
+    "Change log: the canon changed since its latest entry; "
+    'log the change as a new entry with its reason, ending "Canon: {digest}"'
+)
+LEGAL_FOOTER = (
+    "- **Legal footer**: the legal footer may use system type. Rejected: the brand face. "
+    "Reason: the legal text must match the filed document.\n"
+)
 SAMPLES = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGES = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
@@ -74,6 +88,7 @@ def _canon(mode: str = "complete") -> str:
                 lines.append("\n" + body)
     if mode == "complete":
         lines.append("\n## Notes\n\nFree text.\n")
+        lines.append("\n## Exceptions\n\n" + LEGAL_FOOTER)
     return "".join(lines)
 
 
@@ -93,6 +108,32 @@ def _check(root: Path, canon: Path, content: str | bytes) -> tuple[int, dict[str
     return done.returncode, json.loads(done.stdout)
 
 
+def _assert_complete(result: tuple[int, dict[str, Any]]) -> None:
+    code, envelope = result
+    assert code == 0 and envelope["status"] == "complete", envelope
+
+
+def _blocked_digest(result: tuple[int, dict[str, Any]], template: str) -> str:
+    code, envelope = result
+    assert code == 3 and envelope["status"] == "blocked", envelope
+    lines = envelope["diagnostics"][0]["message"].splitlines()
+    assert len(lines) == 1, lines
+    prefix, suffix = template.split("{digest}")
+    assert lines[0].startswith(prefix) and lines[0].endswith(suffix), lines
+    digest = lines[0][len(prefix) : len(lines[0]) - len(suffix)]
+    assert re.fullmatch(r"[0-9a-f]{12}", digest), digest
+    return digest
+
+
+def _logged(root: Path, canon: Path, text: str) -> str:
+    digest = _blocked_digest(_check(root, canon, text), MISSING)
+    entry = LEAF_BODIES["Change log"]
+    assert text.count(entry) == 1
+    logged = text.replace(entry, entry.rstrip("\n") + f" Canon: {digest}\n")
+    canon.write_text(logged, encoding="utf-8")
+    return logged
+
+
 def _assert_blocked(result: tuple[int, dict[str, Any]], expected: list[str]) -> None:
     code, envelope = result
     assert code == 3 and envelope["status"] == "blocked", envelope
@@ -108,7 +149,7 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
     canon = folder / "canon.md"
     complete = _canon()
 
-    code, envelope = _check(tmp_path, canon, complete)
+    code, envelope = _check(tmp_path, canon, _logged(tmp_path, canon, complete))
     assert code == 0 and envelope["status"] == "complete", envelope
     assert envelope["result"] == {"canon": str(canon.resolve()), "valid": True}
 
@@ -125,7 +166,7 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
 
     rules = [path for path in _paths() if path not in ("Character > Thesis", "Character > Personality", *LEAF_BODIES)]
     assert len(rules) == 24
-    bare = [RULE_MESSAGE.format(path=path) for path in rules] + [SAMPLES.format(n=1), GOVERNS.format(n=1), CHANGES.format(n=1)]
+    bare = [RULE_MESSAGE.format(path=path, n=1) for path in rules] + [SAMPLES.format(n=1), GOVERNS.format(n=1), CHANGES.format(n=1)]
     _assert_blocked(_check(tmp_path, canon, _canon("bare")), bare)
 
     malformed = complete
@@ -145,6 +186,7 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             "- 2026-11-28:  Reason: approved\n"
             "- 2026-11-28: blank reason Reason:\n",
         ),
+        (LEGAL_FOOTER, "- Footer uses system type. Rejected: a. Reason: b.\n- **Footer**: uses system type. Reason: b.\n"),
         ("- calm\n", "- \n"),
         ("- Type rule. Rejected: Type alternative. Reason: Type reason.\n", "- Type rule. Rejected: Type alternative. Reason:\n"),
         ("- Colour rule. Rejected: Colour alternative. Reason: Colour reason.\n", "- Rejected: Colour alternative. Reason: Colour reason.\n"),
@@ -164,12 +206,12 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         [
             "Character > Thesis: has no text",
             "Character > Personality: entry 1 has no text",
-            RULE_MESSAGE.format(path="Character > Voice"),
-            RULE_MESSAGE.format(path="System > Type"),
-            RULE_MESSAGE.format(path="System > Colour"),
-            RULE_MESSAGE.format(path="System > Spacing"),
-            RULE_MESSAGE.format(path="System > Imagery"),
-            RULE_MESSAGE.format(path="Media > Website"),
+            RULE_MESSAGE.format(path="Character > Voice", n=1),
+            RULE_MESSAGE.format(path="System > Type", n=1),
+            RULE_MESSAGE.format(path="System > Colour", n=1),
+            RULE_MESSAGE.format(path="System > Spacing", n=1),
+            RULE_MESSAGE.format(path="System > Imagery", n=1),
+            RULE_MESSAGE.format(path="Media > Website", n=1),
             "Media > App: has no entries",
             "duplicate section: System > Motion",
             "missing section: Structure > Density",
@@ -179,6 +221,8 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             *[GOVERNS.format(n=n) for n in range(1, 7)],
             *[CHANGES.format(n=n) for n in range(1, 6)],
             "duplicate section: Banned",
+            EXCEPTION_NAME.format(n=1),
+            RULE_MESSAGE.format(path="Exceptions", n=2),
         ],
     )
     motion_line = "- Motion rule. Rejected: Motion alternative. Reason: Motion reason.\n"
@@ -187,7 +231,7 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         "- Panels slide in. Duration: `200ms` Delay: `0ms` Easing: `cubic-bezier(0.2, 0, 0, 1)` "
         "Rejected: a slow Duration: `9s` fade. Reason: Motion reason.\n"
     )
-    code, envelope = _check(tmp_path, canon, complete.replace(motion_line, stated))
+    code, envelope = _check(tmp_path, canon, _logged(tmp_path, canon, complete.replace(motion_line, stated)))
     assert code == 0 and envelope["status"] == "complete", envelope
     timings = (
         "Duration: 200ms.",
@@ -212,6 +256,63 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         _check(tmp_path, canon, b"\xff\xfe# Shop canon\n"),
         [f"canon must be a UTF-8 text file: {canon.resolve()}"],
     )
+
+
+def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -> None:
+    folder = tmp_path / ".canon" / "shop"
+    (folder / "samples").mkdir(parents=True)
+    sample = folder / "samples" / "home.png"
+    sample.write_bytes(b"one\ntwo")
+    canon = folder / "canon.md"
+    base = _canon()
+
+    d1 = _blocked_digest(_check(tmp_path, canon, base), MISSING)
+    first = LEAF_BODIES["Change log"]
+    assert base.count(first) == 1
+    first_logged = first.rstrip("\n") + f" Canon: {d1}\n"
+    logged = base.replace(first, first_logged)
+    _assert_complete(_check(tmp_path, canon, logged))
+
+    type_rule = "- Type rule. Rejected: Type alternative. Reason: Type reason.\n"
+    assert logged.count(type_rule) == 1
+    sample.write_bytes(b"one\r\ntwo")
+    rewritten = logged.replace(type_rule, type_rule.rstrip("\n") + "   \n").replace("\n", "\r\n")
+    _assert_complete(_check(tmp_path, canon, rewritten.encode()))
+    sample.write_bytes(b"one\ntwo")
+
+    edits = (
+        ("- Colour rule.", "- Colour rule, amended."),
+        ("Free text.", "Other text."),
+        ("\n- no reason here\n```", "\n- still no reason here\n```"),
+    )
+    colour = ""
+    d2 = ""
+    for old, new in edits:
+        assert logged.count(old) == 1, old
+        edited = logged.replace(old, new)
+        digest = _blocked_digest(_check(tmp_path, canon, edited), CHANGED)
+        assert digest != d1
+        if not colour:
+            colour, d2 = edited, digest
+
+    amendment = f"- 2026-12-01: Amendment: colour Reason: the user approved it Canon: {d2}\n"
+    amended = colour.replace(first_logged, first_logged + amendment)
+    _assert_complete(_check(tmp_path, canon, amended))
+    assert f"approved direction Canon: {d1}\n" in amended
+
+    sample.write_bytes(b"one\nthree")
+    assert _blocked_digest(_check(tmp_path, canon, amended), CHANGED) != d2
+    sample.write_bytes(b"one\ntwo")
+
+    cookie = (
+        "- **Cookie banner**: the cookie banner may use system type. Rejected: the brand face. "
+        "Reason: the vendor controls it.\n"
+    )
+    assert amended.count(LEGAL_FOOTER) == 1
+    excepted = amended.replace(LEGAL_FOOTER, LEGAL_FOOTER + cookie)
+    d4 = _blocked_digest(_check(tmp_path, canon, excepted), CHANGED)
+    exception = f"- 2026-12-02: Amendment: exception Reason: the user approved it Canon: {d4}\n"
+    _assert_complete(_check(tmp_path, canon, excepted.replace(amendment, amendment + exception)))
 
 
 def _verdict(path: Path, payload: dict[str, Any]) -> Path:
@@ -239,7 +340,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     motion_rule = "- Motion rule. Rejected: Motion alternative. Reason: Motion reason.\n"
     assert canon_text.count(motion_rule) == 1
     canon = folder / "canon.md"
-    canon.write_text(
+    _logged(
+        project,
+        canon,
         canon_text.replace(context_rule, context_rule + "- Print rule. Rejected: Print alternative. Reason: Print reason.\n").replace(
             motion_rule,
             "- Panels slide in. Duration: `200ms` Delay: `0ms` Easing: `cubic-bezier(0.2, 0, 0, 1)` "
@@ -250,7 +353,6 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "- Panels settle. Easing: `cubic-bezier(0.333333333, 1.23456789, 0.1234567, 12.3456789)` "
             "Rejected: a bounce. Reason: Motion reason.\n",
         ),
-        encoding="utf-8",
     )
     (project / ".canon" / "slop-additions.md").write_text(
         "# Slop additions\n\n- 2026-11-29: **Hover glow**: a glow on every hover. Reason: the user's call.\n", encoding="utf-8"

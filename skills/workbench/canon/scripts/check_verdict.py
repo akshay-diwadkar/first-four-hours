@@ -106,6 +106,97 @@ def squash(value: str) -> str:
     return "".join(value.split()).lower()
 
 
+def same_time(left: float, right: float) -> bool:
+    return math.isclose(left, right, rel_tol=1e-5, abs_tol=1e-9)
+
+
+KEYWORDS = {
+    "ease": "cubic-bezier(0.25, 0.1, 0.25, 1)",
+    "ease-in": "cubic-bezier(0.42, 0, 1, 1)",
+    "ease-out": "cubic-bezier(0, 0, 0.58, 1)",
+    "ease-in-out": "cubic-bezier(0.42, 0, 0.58, 1)",
+    "linear": "linear(0, 1)",
+    "step-start": "steps(1, start)",
+    "step-end": "steps(1, end)",
+}
+STEP_POSITIONS = {
+    "end": "end",
+    "jump-end": "end",
+    "start": "start",
+    "jump-start": "start",
+    "jump-none": "jump-none",
+    "jump-both": "jump-both",
+}
+NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?"
+NUMBER_RE = re.compile(NUMBER)
+PERCENT_RE = re.compile(rf"({NUMBER})%")
+FUNCTION_RE = re.compile(r"(cubic-bezier|steps|linear)\s*\((.*)\)", re.DOTALL)
+
+
+def linear_points(stops: list[str]) -> list[float] | None:
+    """Return the filled (output, input) pairs of a linear() easing as one flat list, or None when malformed."""
+    points: list[list[float | None]] = []
+    for stop in stops:
+        parts = stop.split()
+        if not 1 <= len(parts) <= 3 or NUMBER_RE.fullmatch(parts[0]) is None:
+            return None
+        inputs = [PERCENT_RE.fullmatch(part) for part in parts[1:]]
+        if any(match is None for match in inputs):
+            return None
+        output = float(parts[0])
+        points.extend([output, float(match.group(1))] for match in inputs) if inputs else points.append([output, None])
+    if points[0][1] is None:
+        points[0][1] = 0.0
+    if points[-1][1] is None:
+        points[-1][1] = 100.0
+    largest = points[0][1]
+    for point in points:
+        if point[1] is not None:
+            point[1] = largest = max(point[1], largest)
+    start = 0
+    while start < len(points):
+        if points[start][1] is not None:
+            start += 1
+            continue
+        end = start
+        while points[end][1] is None:
+            end += 1
+        low, high = points[start - 1][1], points[end][1]
+        for k in range(start, end):
+            points[k][1] = low + (high - low) * (k - start + 1) / (end - start + 1)
+        start = end
+    return [value for point in points for value in point]
+
+
+def easing_form(text: str) -> tuple[str, str, list[float]] | None:
+    """Return an easing's (kind, step position, numbers), or None when it is none of the CSS forms."""
+    lowered = text.strip().lower()
+    match = FUNCTION_RE.fullmatch(KEYWORDS.get(lowered, lowered))
+    if match is None:
+        return None
+    name, inner = match.group(1), [part.strip() for part in match.group(2).split(",")]
+    if name == "linear":
+        numbers = linear_points(inner) if len(inner) >= 2 else None
+        return None if numbers is None else (name, "", numbers)
+    if any(NUMBER_RE.fullmatch(part) is None for part in inner[: 4 if name == "cubic-bezier" else 1]):
+        return None
+    if name == "cubic-bezier":
+        return (name, "", [float(part) for part in inner]) if len(inner) == 4 else None
+    if len(inner) == 1:
+        return (name, "end", [float(inner[0])])
+    return (name, STEP_POSITIONS[inner[1]], [float(inner[0])]) if len(inner) == 2 and inner[1] in STEP_POSITIONS else None
+
+
+def easing_agrees(measured: str, stated: str) -> bool:
+    left, right = easing_form(measured), easing_form(stated)
+    if left is None or right is None:
+        return left is None and right is None and squash(measured) == squash(stated)
+    if left[:2] != right[:2] or len(left[2]) != len(right[2]):
+        return False
+    close = (lambda a, b: a == b) if left[0] == "steps" else same_time
+    return all(close(a, b) for a, b in zip(left[2], right[2]))
+
+
 def capture_problems(
     label: str, result: dict[str, Any], n: int, counts: dict[str, int], timings: list[dict[str, str]], subjects: list[Any]
 ) -> list[str]:
@@ -132,7 +223,10 @@ def capture_problems(
                 len(frames) >= 6
                 and frames[0] == 0
                 and all(left < right for left, right in zip(frames, frames[1:]))
-                and frames[-1] >= motion["delay_ms"] + motion["duration_ms"]
+                and (
+                    frames[-1] >= motion["delay_ms"] + motion["duration_ms"]
+                    or same_time(frames[-1], motion["delay_ms"] + motion["duration_ms"])
+                )
             ):
                 problems.append(f"{label}: motion frames_ms must rise through six or more times from 0 to at least delay_ms + duration_ms")
             findings = result.get("findings")
@@ -147,9 +241,9 @@ def capture_problems(
                         continue
                     measured = motion[field]
                     if field == "easing":
-                        agrees = squash(measured) == squash(stated[name])
+                        agrees = easing_agrees(measured, stated[name])
                     else:
-                        agrees = float(measured) == float(stated[name].removesuffix("ms"))
+                        agrees = same_time(float(measured), float(stated[name].removesuffix("ms")))
                     if not agrees:
                         problems.append(
                             f"{label}: measured {field} {measured} contradicts {motion['rule']}'s {stated[name]}; "

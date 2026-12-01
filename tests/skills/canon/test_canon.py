@@ -244,7 +244,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             motion_rule,
             "- Panels slide in. Duration: `200ms` Delay: `0ms` Easing: `cubic-bezier(0.2, 0, 0, 1)` "
             "Rejected: a slow fade. Reason: Motion reason.\n"
-            "- Panels fade out. Easing: `ease-out` Rejected: a snap. Reason: Motion reason.\n",
+            "- Panels fade out. Easing: `ease-out` Rejected: a snap. Reason: Motion reason.\n"
+            "- Panels tick. Easing: `step-end` Rejected: a slide. Reason: Motion reason.\n"
+            "- Panels ramp. Easing: `linear(0, 0.2, 0.4 60%, 0.5 50% 70%, 1)` Rejected: a curve. Reason: Motion reason.\n"
+            "- Panels settle. Easing: `cubic-bezier(0.333333333, 1.23456789, 0.1234567, 12.3456789)` "
+            "Rejected: a bounce. Reason: Motion reason.\n",
         ),
         encoding="utf-8",
     )
@@ -268,7 +272,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
 
     def motion(**changes: Any) -> dict[str, Any]:
         delay, duration = changes.get("delay_ms", 0), changes.get("duration_ms", 200)
-        frames = [round((delay + duration) * step / 5) for step in range(6)]
+        frames = changes.get("frames_ms") or [round((delay + duration) * step / 5) for step in range(6)]
         return {
             "rule": "System > Motion #1",
             "frames_ms": frames,
@@ -335,6 +339,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         ["a pass must cover every viewing context; missing: Viewing contexts #2"],
     )
 
+    filled = "linear(0 0%, 0.2 30%, 0.4 60%, 0.5 60%, 0.5 70%, 1 100%)"
     first = capture("first.png", motion=motion(duration_ms=300))
     motions = _verdict(
         tmp_path / "motions.json",
@@ -362,6 +367,31 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                     ),
                 ),
                 capture("late.png", motion=motion(delay_ms=50, frames_ms=[0, 50, 100, 150, 200, 250])),
+                capture("spelled.png", motion=motion(easing="cubic-bezier(.2, 0.0, 0, 1.000001)")),
+                capture("noisy.png", motion=motion(duration_ms=200.00000000000003, frames_ms=[0, 40, 80, 120, 160, 200])),
+                capture("keyword.png", motion=motion(rule="System > Motion #2", easing="cubic-bezier(0, 0, 0.58, 1)")),
+                capture("steps-default.png", motion=motion(rule="System > Motion #3", easing="steps(1)")),
+                capture("filled.png", motion=motion(rule="System > Motion #4", easing=filled)),
+                capture(
+                    "rounded.png",
+                    motion=motion(rule="System > Motion #5", easing="cubic-bezier(0.333333, 1.23457, 0.123457, 12.3457)"),
+                ),
+                capture("steps-start.png", motion=motion(rule="System > Motion #3", easing="steps(1, start)")),
+                capture("steps-both.png", motion=motion(rule="System > Motion #3", easing="steps(1, jump-both)")),
+                capture("off-time.png", motion=motion(duration_ms=200.02, frames_ms=[0, 41, 82, 123, 164, 205])),
+                capture("off-curve.png", motion=motion(easing="cubic-bezier(0.2, 0, 0, 0.9999)")),
+                capture("extra-point.png", motion=motion(rule="System > Motion #4", easing=filled[:-1] + ", 1 100%)")),
+                capture("moved-point.png", motion=motion(rule="System > Motion #4", easing=filled.replace("0.2 30%", "0.2 40%"))),
+                capture("late-start.png", motion=motion(frames_ms=[10, 50, 90, 130, 170, 210])),
+                capture("flat.png", motion=motion(frames_ms=[0, 40, 40, 120, 160, 200])),
+                capture("short.png", motion=motion(frames_ms=[0, 30, 60, 90, 120, 150])),
+                capture("endless.png", motion=motion(duration_ms=float("inf"), frames_ms=[0, 40, 80, 120, 160, 200])),
+                capture("early.png", motion=motion(delay_ms=-1, frames_ms=[0, 40, 80, 120, 160, 200])),
+                capture("unbounded.png", motion=motion(frames_ms=[0, 40, 80, 120, 160, float("inf")])),
+                capture("extra-key.png", motion=motion(fps=60)),
+                capture("no-easing.png", motion={key: value for key, value in motion().items() if key != "easing"}),
+                capture("blank-easing.png", motion=motion(easing="  ")),
+                capture("plain.png", captures=[str(home)]),
             ],
         },
     )
@@ -380,6 +410,27 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "times in ms of 0 or more and easing not blank",
             "result 9: state must name the state captured",
             "result 11: measured delay_ms 50 contradicts System > Motion #1's 0ms; record a drift naming System > Motion #1",
+            "result 18: measured easing steps(1, start) contradicts System > Motion #3's step-end; "
+            "record a drift naming System > Motion #3",
+            "result 19: measured easing steps(1, jump-both) contradicts System > Motion #3's step-end; "
+            "record a drift naming System > Motion #3",
+            "result 20: measured duration_ms 200.02 contradicts System > Motion #1's 200ms; record a drift naming System > Motion #1",
+            "result 21: measured easing cubic-bezier(0.2, 0, 0, 0.9999) contradicts System > Motion #1's cubic-bezier(0.2, 0, 0, 1); "
+            "record a drift naming System > Motion #1",
+            f"result 22: measured easing {filled[:-1] + ', 1 100%)'} contradicts System > Motion #4's "
+            "linear(0, 0.2, 0.4 60%, 0.5 50% 70%, 1); record a drift naming System > Motion #4",
+            f"result 23: measured easing {filled.replace('0.2 30%', '0.2 40%')} contradicts System > Motion #4's "
+            "linear(0, 0.2, 0.4 60%, 0.5 50% 70%, 1); record a drift naming System > Motion #4",
+            *[
+                f"result {n}: motion frames_ms must rise through six or more times from 0 to at least delay_ms + duration_ms"
+                for n in (24, 25, 26)
+            ],
+            *[
+                f"result {n}: motion must hold exactly rule, frames_ms, duration_ms, delay_ms, and easing, "
+                "times in ms of 0 or more and easing not blank"
+                for n in (27, 28, 29, 30, 31, 32)
+            ],
+            "result 33: unknown field: captures",
         ],
     )
 
@@ -488,10 +539,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 {**entry(tmp_path / "listless.png", "pass", []), "captures": "x"},
                 {**entry(tmp_path / "left.png", "pass", []), "captures": [str(tmp_path / "shared.png")]},
                 {**entry(tmp_path / "right.png", "pass", []), "captures": [str(tmp_path / "shared.png")]},
+                {**entry(tmp_path / "moving.png", "pass", []), "state": "hover", "motion": motion()},
             ],
         },
     )
-    for name in ("own.png", "listless.png", "left.png", "right.png", "shared.png"):
+    for name in ("own.png", "listless.png", "left.png", "right.png", "shared.png", "moving.png"):
         (tmp_path / name).write_bytes(name.encode())
     _assert_blocked(
         _run(project, "verdict", verdict=bad_set),
@@ -516,6 +568,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 11: captures must be a list",
             "result 12: capture 1 must be its own existing file, apart from every subject, sibling, and other capture",
             "result 13: capture 1 must be its own existing file, apart from every subject, sibling, and other capture",
+            "result 14: unknown field: state",
+            "result 14: unknown field: motion",
         ],
     )
 

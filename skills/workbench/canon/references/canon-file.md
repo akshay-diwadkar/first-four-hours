@@ -1,6 +1,6 @@
 # Canon file
 
-`canon.md` is the whole canon, and `check` rejects one missing any part below. Headings match exactly, each required heading appears once, sections may come in any order, and other sections may be added. `check` ignores everything inside fenced code blocks.
+`canon.md` is the whole canon, and `check` rejects one missing any part below. Headings match exactly, each required heading appears once, sections may come in any order, and other sections may be added. `check`'s shape checks ignore everything inside fenced code blocks, but fenced lines still count toward the canon's digest.
 
 A **rule** is a top-level `- ` bullet, with any indented continuation lines, that states the rule, then `Rejected:` and the alternative it turns down, then `Reason:` and what about this product rules that alternative out, so a later change can weigh what it gives up. `Reason:` never comes before `Rejected:`.
 
@@ -17,4 +17,8 @@ A `### Motion` rule may state its timing before `Rejected:` as `Duration:`, `Del
 - `## Banned`: rules naming what this product never uses, separate from the generic slop check.
 - `## Samples`: one bullet per approved sample render, holding one Markdown link whose target is a relative path to a file inside the canon's folder. The written canon is the authority; samples illustrate it.
 - `## Governs`: one bullet per repository-relative path or glob in backticks, using `/` between segments, where `*` matches within one segment and `**` matches any number of segments, as in `` `site/**` ``. Outside a repository the list is recorded but unused.
-- `## Change log`: one bullet per change the user approved, oldest first, as `- YYYY-MM-DD: what changed Reason: why`.
+- `## Change log`: one bullet per change the user approved, oldest first, as `- YYYY-MM-DD: what changed Reason: why`. The latest entry ends with ` Canon: ` and the 12-character digest `check` names, covering everything outside this section and each linked sample's bytes, and `check` fails a canon that no longer matches it.
+
+## Optional section
+
+`## Exceptions`, at most once: one bullet per named exception, starting with its name in bold, as `**Footer type**: `, then where it applies and what it permits, then `Rejected:` and `Reason:` as in a rule.

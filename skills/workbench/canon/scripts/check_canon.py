@@ -31,6 +31,13 @@ SAMPLES_MESSAGE = "Samples: entry {n} must be one relative link to a file inside
 GOVERNS_MESSAGE = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGE_MESSAGE = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
 RULE_MESSAGE = '{path}: entry {n} must state a rule, then "Rejected: alternative", then "Reason: why"'
+MOTION_MESSAGE = (
+    "System > Motion: entry {n} may state Duration:, Delay:, and Easing: only once each, "
+    "each followed by its value in backticks, Duration and Delay as <number>ms"
+)
+TIMING_LABEL_RE = re.compile(r"(Duration|Delay|Easing):")
+TIMING_VALUE_RE = re.compile(r" *`([^`]*)`")
+TIMING_MS_RE = re.compile(r"\d+(?:\.\d+)?ms")
 
 Line = tuple[str | None, str | None, str]
 
@@ -83,6 +90,24 @@ def entries(lines: list[str]) -> list[str]:
     return found
 
 
+def motion_timing(rule_text: str) -> dict[str, str] | None:
+    """Return the Duration, Delay, and Easing a Motion rule states before its first Rejected:, or None when malformed."""
+    text = rule_text.partition("Rejected:")[0]
+    found: dict[str, str] = {}
+    position = 0
+    while (label := TIMING_LABEL_RE.search(text, position)) is not None:
+        value = TIMING_VALUE_RE.match(text, label.end())
+        name = label.group(1)
+        if value is None or name in found:
+            return None
+        stated = value.group(1)
+        if (name == "Easing" and not stated.strip()) or (name != "Easing" and not TIMING_MS_RE.fullmatch(stated)):
+            return None
+        found[name] = stated
+        position = value.end()
+    return found
+
+
 def _safe_relative(target: str) -> bool:
     return bool(target) and not target.startswith("/") and "\\" not in target and ":" not in target and ".." not in target.split("/")
 
@@ -110,6 +135,8 @@ def check_content(path: str, kind: str, lines: list[str], canon_dir: Path) -> li
                 or not reason.strip()
             ):
                 problems.append(RULE_MESSAGE.format(path=path, n=number))
+            elif path == "System > Motion" and motion_timing(rule) is None:
+                problems.append(MOTION_MESSAGE.format(n=number))
         elif kind == "samples":
             links = LINK_RE.findall(text)
             ok = len(links) == 1 and _safe_relative(links[0])

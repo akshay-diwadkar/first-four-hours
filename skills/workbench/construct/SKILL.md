@@ -2,7 +2,7 @@
 name: construct
 description: "Implement an existing sealed `blueprint.md`; run its Verification; report completion, incomplete verification, or contradiction; skip planning-required work."
 metadata:
-  version: "2.2.3"
+  version: "2.2.4"
   implicit-authority: sealed-blueprint
 ---
 

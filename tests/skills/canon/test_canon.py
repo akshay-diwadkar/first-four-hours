@@ -72,7 +72,7 @@ def _body(path: str, mode: str) -> str:
         return LEAF_BODIES[name]
     body = f"- {name} rule. Rejected: {name} alternative. Reason: {name} reason.\n"
     if name == "Components":
-        body += "\n```text\n## Banned\n- no reason here\n```\n"
+        body += "\n```text\n## Change log\n- no reason here\n```\n"
     return body
 
 
@@ -184,7 +184,8 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             "- 20261128: compact date Reason: approved\n"
             "- 2026-02-30: impossible date Reason: approved\n"
             "- 2026-11-28:  Reason: approved\n"
-            "- 2026-11-28: blank reason Reason:\n",
+            "- 2026-11-28: blank reason Reason:\n"
+            "- 2026-11-28: digest only Reason: Canon: 0123456789ab\n",
         ),
         (
             LEGAL_FOOTER,
@@ -223,7 +224,7 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             SAMPLES.format(n=1),
             SAMPLES.format(n=2),
             *[GOVERNS.format(n=n) for n in range(1, 7)],
-            *[CHANGES.format(n=n) for n in range(1, 6)],
+            *[CHANGES.format(n=n) for n in range(1, 7)],
             "duplicate section: Banned",
             EXCEPTION_NAME.format(n=1),
             RULE_MESSAGE.format(path="Exceptions", n=2),
@@ -231,6 +232,12 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             RULE_MESSAGE.format(path="Exceptions", n=4),
         ],
     )
+    _assert_blocked(
+        _check(tmp_path, canon, complete + "\n## Exceptions\n\n" + LEGAL_FOOTER),
+        ["duplicate section: Exceptions"],
+    )
+    assert complete.count(LEGAL_FOOTER) == 1
+    _assert_blocked(_check(tmp_path, canon, complete.replace(LEGAL_FOOTER, "")), ["Exceptions: has no entries"])
     motion_line = "- Motion rule. Rejected: Motion alternative. Reason: Motion reason.\n"
     assert complete.count(motion_line) == 1
     stated = (
@@ -285,11 +292,16 @@ def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -
     rewritten = logged.replace(type_rule, type_rule.rstrip("\n") + "   \n").replace("\n", "\r\n")
     _assert_complete(_check(tmp_path, canon, rewritten.encode()))
     sample.write_bytes(b"one\ntwo")
+    _assert_complete(_check(tmp_path, canon, logged.replace("\n", "\r").encode()))
+    _assert_complete(_check(tmp_path, canon, "\n\n" + logged + "\n\n\n"))
+    assert logged.count(first_logged) == 1
+    _assert_complete(_check(tmp_path, canon, logged.replace(first_logged, "### History\n\n" + first_logged)))
 
     edits = (
         ("- Colour rule.", "- Colour rule, amended."),
         ("Free text.", "Other text."),
         ("\n- no reason here\n```", "\n- still no reason here\n```"),
+        ("\n## Notes\n", "\n# Appendix\n\nAppendix text.\n\n## Notes\n"),
     )
     colour = ""
     d2 = ""
@@ -305,9 +317,16 @@ def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -
     amended = colour.replace(first_logged, first_logged + amendment)
     _assert_complete(_check(tmp_path, canon, amended))
     assert f"approved direction Canon: {d1}\n" in amended
+    assert amended.count("- Colour rule, amended.") == 1
+    assert _blocked_digest(_check(tmp_path, canon, amended.replace("- Colour rule, amended.", "- Colour rule.")), CHANGED) == d1
 
     sample.write_bytes(b"one\nthree")
     assert _blocked_digest(_check(tmp_path, canon, amended), CHANGED) != d2
+    sample.write_bytes(b"\0one\r\ntwo")
+    nul = _blocked_digest(_check(tmp_path, canon, amended), CHANGED)
+    assert nul != d2
+    sample.write_bytes(b"\0one\ntwo")
+    assert _blocked_digest(_check(tmp_path, canon, amended), CHANGED) not in (d2, nul)
     sample.write_bytes(b"one\ntwo")
 
     cookie = (
@@ -681,9 +700,17 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         ],
     )
 
+    sealed = project.resolve() / ".first-four-hours" / "canon-verdicts" / "home" / "verdict.json"
+    saved = canon.read_bytes()
+    assert saved.count(b"- Colour rule.") == 1
+    canon.write_bytes(saved.replace(b"- Colour rule.", b"- Colour rule, amended."))
+    _assert_blocked(_run(project, "verdict", verdict=drift, canon=canon), ["canon fails check: run check on it"])
+    _assert_blocked(_run(project, "seal", verdict=drift, canon=canon, slug="home"), ["canon fails check: run check on it"])
+    assert not sealed.exists()
+    canon.write_bytes(saved)
+
     code, envelope = _run(project, "seal", verdict=drift, canon=canon, slug="home")
     assert code == 0 and envelope["status"] == "complete", envelope
-    sealed = project.resolve() / ".first-four-hours" / "canon-verdicts" / "home" / "verdict.json"
     assert Path(envelope["result"]["path"]) == sealed
     assert {name for name in _files(project) if not name.startswith(".git/")} - {name for name in before if not name.startswith(".git/")} == {
         ".first-four-hours/canon-verdicts/home/verdict.json"

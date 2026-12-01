@@ -9,7 +9,7 @@ A canon changes only through an amendment, an override, or a redirection the use
 
 ## Override
 
-When the user overrides a drift call, record it, with their approval of the wording, as an amendment to the canon rule the finding named. Record it instead as a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case may differ, or when the finding named a slop entry or a craft defect. Log it as in Amendment step 2, so the same call does not recur.
+When the user overrides a drift call, make it an amendment to the canon rule the finding named. Make it instead a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case may differ, or when the finding named a slop entry or a craft defect. Take either through both Amendment steps, so the same call does not recur.
 
 ## Redirection
 

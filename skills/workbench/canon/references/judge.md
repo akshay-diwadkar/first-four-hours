@@ -1,6 +1,6 @@
 # Judge
 
-The judge returns pass or drift, or incomplete when a viewing context has no render, never a score. It sees only renders and, for a surface, the canon with its samples: never code, plans, transcripts, theses, intake, a candidate pool, or a builder's narrative, so no explanation rescues a render. It opens source itself only to locate the cause of a finding a render shows; no caller hands it source. A session that built, planned, or read the code of what it is asked to judge does not judge it: it passes the canon and render paths to a fresh session, or to the fresh-context subagent the owner holding the gate starts. The judge never overrules or writes the canon, and never writes the catalogue.
+The judge returns pass or drift, or incomplete when a viewing context has no render, never a score. It sees only renders and, for a surface, the canon with its samples: never code, plans, transcripts, theses, intake, a candidate pool, or a builder's narrative, so no explanation rescues a render. It opens source itself only to locate the cause of a finding a render shows; no caller hands it source. A session that built, planned, or read the code of what it is asked to judge does not judge it: it passes the canon and render paths to a fresh session, or to the fresh-context subagent that the owner holding the gate, or Construct or its launcher during Construct's run, starts; such an in-run verdict is checked, never sealed. The judge never overrules or writes the canon, and never writes the catalogue.
 
 ## Surface mode
 

@@ -2,7 +2,7 @@
 name: canon
 description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.9.0"
+  version: "0.10.0"
 ---
 
 # Canon
@@ -15,7 +15,7 @@ Each canon is a committed folder `.canon/<slug>/` at the repository root, or, ou
 
 ## Slop catalogue
 
-Slop is generic sameness, kept as one catalogue in two layers: the shipped [Slop catalogue](references/slop-catalogue.md), and the project's committed `.canon/slop-additions.md` beside the canon folders (outside a repository, in the `.canon/` folder where `canon` is invoked), never under `.first-four-hours/` or an ignore rule. Only the judge reads the catalogue, both layers as one, and it never writes either; the step that offers directions never reads either layer or passes its text on. When the user calls slop, append it, without reading either layer, to `.canon/slop-additions.md`, creating the file with the heading `# Slop additions` if absent, as one bullet per call on its own line, `- YYYY-MM-DD: **Name**: the pattern. Reason: the user's call, in their words.`; add nothing they did not call. A call naming a craft defect, or a ban for one product, is not an entry: it stays a craft finding, or becomes an approved amendment to that canon's `## Banned`. Never edit the installed skill or promote an addition yourself: an addition joins the shipped catalogue only through a reviewed, versioned change to the canon skill in the First Four Hours repository.
+Slop is a choice filled by a default where no reason specific to this product exists. The anchoring test finds it: a choice passes only when a reason specific to this product rules out its alternative, and a reason that would defend the opposite choice equally well marks a default. A conventional choice made for such a reason passes; never demand novelty for its own sake. The catalogue lists defaults already seen, as evidence only: a match is a signal, and a non-match is never a pass, save in the judge's catalogue-only check of direction samples. It has two layers: the shipped [Slop catalogue](references/slop-catalogue.md), and the project's committed `.canon/slop-additions.md` beside the canon folders (outside a repository, in the `.canon/` folder where `canon` is invoked), never under `.first-four-hours/` or an ignore rule. Only the judge reads the catalogue, both layers as one, and it never writes either; the step that offers directions never reads either layer or passes its text on. When the user calls slop, append it, without reading either layer, to `.canon/slop-additions.md`, creating the file with the heading `# Slop additions` if absent, as one bullet per call on its own line, `- YYYY-MM-DD: **Name**: the pattern. Reason: the user's call, in their words.`; add nothing they did not call. A call naming a craft defect, or a ban for one product, is not an entry: it stays a craft finding, or becomes an approved amendment to that canon's `## Banned`. Never edit the installed skill or promote an addition yourself: an addition joins the shipped catalogue only through a reviewed, versioned change to the canon skill in the First Four Hours repository.
 
 ## Check a canon
 

@@ -368,7 +368,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     _logged(
         project,
         canon,
-        canon_text.replace(context_rule, context_rule + "- Print rule. Rejected: Print alternative. Reason: Print reason.\n").replace(
+        canon_text.replace(
+            context_rule,
+            "- Viewing contexts rule. Convention: none. Rejected: Viewing contexts alternative. Reason: Viewing contexts reason.\n"
+            "- Print rule. Rejected: Print alternative. Reason: Convention: the user keeps print as is.\n",
+        ).replace(
             motion_rule,
             "- Panels slide in. Duration: `200ms` Delay: `0ms` Easing: `cubic-bezier(0.2, 0, 0, 1)` "
             "Rejected: a slow fade. Reason: Motion reason.\n"
@@ -393,6 +397,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
 
     def finding(kind: str, rule: str) -> dict[str, str]:
         return {"kind": kind, "rule": rule, "where": str(crop), "fix": "Fix it."}
+
+    def raised(rule: str, **changes: Any) -> dict[str, Any]:
+        return {"rule": rule, "where": str(crop), "fix": "Give the rule a reason specific to this product.", **changes}
 
     def result(verdict: Any, findings: list[dict[str, str]], context: str = "Viewing contexts #1") -> dict[str, Any]:
         return {"subject": str(home), "context": context, "verdict": verdict, "findings": findings}
@@ -423,6 +430,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 result(
                     "drift",
                     [
+                        finding("slop", "Anchoring test"),
                         finding("canon", "System > Colour #1"),
                         finding("canon", "Banned #1"),
                         finding("slop", "Card soup"),
@@ -430,7 +438,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                         finding("craft", "uneven gutters"),
                     ],
                 ),
-                capture("hover.png", state="hover"),
+                capture("hover.png", state="hover", canon_findings=[raised("Viewing contexts #1")]),
                 capture("slide.png", motion=motion()),
             ],
         },
@@ -443,11 +451,32 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         "verdict": "drift",
         "results": [
             {"subject": str(home), "verdict": "drift"},
-            {"subject": str(tmp_path / "hover.png"), "verdict": "pass"},
+            {"subject": str(tmp_path / "hover.png"), "verdict": "pass", "canon_findings": ["Viewing contexts #1"]},
             {"subject": str(tmp_path / "slide.png"), "verdict": "pass"},
         ],
     }
     assert _files(project) == before
+    kept = _verdict(
+        tmp_path / "kept.json",
+        {
+            "mode": "surface",
+            "siblings": [],
+            "results": [
+                {**result("pass", []), "canon_findings": [raised("Viewing contexts #1")]},
+                {**result("pass", [], "Viewing contexts #2"), "subject": str(about)},
+            ],
+        },
+    )
+    code, envelope = _run(project, "verdict", verdict=kept, canon=canon)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert envelope["result"] == {
+        "mode": "surface",
+        "verdict": "pass",
+        "results": [
+            {"subject": str(home), "verdict": "pass", "canon_findings": ["Viewing contexts #1"]},
+            {"subject": str(about), "verdict": "pass"},
+        ],
+    }
     short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [str(home)], "results": [result("pass", [])]})
     _assert_blocked(
         _run(project, "verdict", verdict=short, canon=canon),
@@ -567,18 +596,27 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "mode": "surface",
             "siblings": [],
             "results": [
-                {**result(0.8, []), "score": 0.8},
-                result(
-                    "drift",
-                    [
-                        finding("craft", ""),
-                        finding("canon", "System > Colour #9"),
-                        finding("slop", "Rainbow borders"),
-                        finding("same", str(about)),
+                {**result(0.8, []), "score": 0.8, "canon_findings": "x"},
+                {
+                    **result(
+                        "drift",
+                        [
+                            finding("craft", ""),
+                            finding("canon", "System > Colour #9"),
+                            finding("slop", "Rainbow borders"),
+                            finding("same", str(about)),
+                        ],
+                        "Viewing contexts #2",
+                    ),
+                    "canon_findings": [
+                        raised("Viewing contexts #1"),
+                        raised("Viewing contexts #02"),
+                        raised("System > Type #9", where=str(tmp_path / "missing.png"), fix=" ", kind="canon"),
+                        {"where": str(crop), "fix": "Fix it."},
+                        "x",
                     ],
-                    "Viewing contexts #2",
-                ),
-                result("drift", []),
+                },
+                {**result("drift", []), "canon_findings": [raised("Viewing contexts #01")]},
             ],
         },
     )
@@ -589,8 +627,17 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 1: verdict must be pass or drift",
             "result 2 finding 1: rule names nothing",
             'result 2 finding 2: rule must name an entry of the canon, as "System > Colour #2"',
-            "result 2 finding 3: rule must name a slop catalogue entry",
+            'result 2 finding 3: rule must name a slop catalogue entry or "Anchoring test"',
             "result 2 finding 4: kind must be canon, slop or craft",
+            "result 1: canon_findings must be a list",
+            "result 2 canon finding 2: rule names a kept convention; never raise it again",
+            'result 2 canon finding 3: rule must name an entry of the canon, as "System > Colour #2"',
+            "result 2 canon finding 3: where must be an absolute path to an existing file",
+            "result 2 canon finding 3: fix must not be blank",
+            "result 2 canon finding 3: unknown field: kind",
+            "result 2 canon finding 4: missing field: rule",
+            "result 2 canon finding 5 must be an object",
+            "result 3 canon finding 1: rule repeats result 2 canon finding 1",
             "result 3: a drift needs at least one finding",
         ],
     )
@@ -645,7 +692,14 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 entry(about, "pass", []),
                 entry(home, "drift", [finding("same", str(home))]),
                 entry(third, "drift", [finding("same", str(crop)), finding("same", str(home))]),
-                entry(sib, "drift", [finding("same", str(third)), finding("canon", "Banned #1")]),
+                {
+                    **entry(
+                        sib,
+                        "drift",
+                        [finding("same", str(third)), finding("canon", "Banned #1"), finding("slop", "Anchoring test")],
+                    ),
+                    "canon_findings": [],
+                },
                 entry(tmp_path / "gone.png", "pass", []),
                 entry(tmp_path / "sub" / ".." / "about.png", "drift", [finding("same", str(home))]),
                 entry(
@@ -680,6 +734,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 3 finding 1: rule must name another passing sample or a sibling",
             "result 4 finding 1: rule must name another passing sample or a sibling",
             "result 4 finding 2: kind must be slop or same",
+            "result 4 finding 3: rule must name a slop catalogue entry",
+            "result 4: unknown field: canon_findings",
             "result 5: subject must be an absolute path to an existing file",
             "sibling 3 repeats sibling 1",
             "result 2: subject must not be a sibling",
@@ -723,3 +779,5 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert "state" not in written["results"][0] and "motion" not in written["results"][0]
     assert written["results"][1]["state"] == "hover"
     assert written["results"][2]["motion"] == motion()
+    assert written["results"][1]["canon_findings"] == [raised("Viewing contexts #1")]
+    assert written["results"][0]["canon_findings"] == []

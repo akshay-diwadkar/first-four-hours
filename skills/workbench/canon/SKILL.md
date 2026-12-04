@@ -2,12 +2,12 @@
 name: canon
 description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.12.0"
+  version: "0.13.0"
 ---
 
 # Canon
 
-A canon is the one design direction the user approved for a product, held across every surface: website, app, document, and slide deck. To take a user from a brief to an approved canon, follow [Direction](references/direction.md). Nothing becomes canon without the user's explicit approval.
+A canon is the one design direction the user approved for a product, held across every surface: website, app, document, and slide deck. To take a user from a brief to an approved canon, follow [Direction](references/direction.md), or [Adoption](references/adoption.md) when the code already holds a direction or surfaces built without one. Nothing becomes canon without the user's explicit approval.
 
 ## Where a canon lives
 

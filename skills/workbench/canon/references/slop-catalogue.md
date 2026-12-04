@@ -1,6 +1,6 @@
 # Slop catalogue
 
-Slop is generic sameness: design or copy that reads as a model's default output rather than a decision made for this product. Each entry names one pattern. A pattern is slop when it stands in for a decision; when a canon chose it deliberately, the canon records that as a named exception or amendment, and the entry stays. Craft defects such as broken spacing, misalignment, or uneven finish are never entries, and a product's own bans belong in its canon's `## Banned` list.
+Slop is a choice filled by a default where no reason specific to this product exists, which the anchoring test finds. Each entry names one default already seen in design or copy, as evidence for that test: a match is a signal, and a non-match is never a pass. When a canon chose an entry's pattern deliberately, the canon records that as a named exception or amendment, and the entry stays. Craft defects such as broken spacing, misalignment, or uneven finish are never entries, and a product's own bans belong in its canon's `## Banned` list.
 
 ## Design
 

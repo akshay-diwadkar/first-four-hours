@@ -24,6 +24,7 @@ RULE_RE = re.compile(r"^(.+) #(\d+)$")
 CONTEXT_RE = re.compile(r"^Viewing contexts #(\d+)$")
 MOTION = "System > Motion"
 MOTION_KEYS = {"rule", "frames_ms", "duration_ms", "delay_ms", "easing"}
+ANCHORING = "Anchoring test"
 CATALOGUE_RE = re.compile(r"^- \*\*(.+?)\*\*:")
 ADDITION_RE = re.compile(r"^- \d{4}-\d{2}-\d{2}: \*\*(.+?)\*\*:")
 
@@ -32,17 +33,40 @@ def read_text(path: Path) -> str:
     return path.read_bytes().decode("utf-8").removeprefix("﻿")
 
 
-def rule_counts(text: str) -> dict[str, int]:
-    """Return the entry count of every rule part of a canon, keyed by its section path."""
+def rule_entries(text: str) -> dict[str, list[str]]:
+    """Return the entries of every rule part of a canon, keyed by its section path."""
     content = [row for row in visible_lines(text) if row[0] not in ("#2", "#3")]
-    counts: dict[str, int] = {}
+    found: dict[str, list[str]] = {}
     for section, children in REQUIRED:
         for child in children or [None]:
             if kind_of(section, child) != "rule":
                 continue
             lines = [line for owner, sub, line in content if owner == section and (child is None or sub == child)]
-            counts[section if child is None else f"{section} > {child}"] = len(entries(lines))
-    return counts
+            found[section if child is None else f"{section} > {child}"] = entries(lines)
+    return found
+
+
+def rule_counts(text: str) -> dict[str, int]:
+    """Return the entry count of every rule part of a canon, keyed by its section path."""
+    return {path: len(found) for path, found in rule_entries(text).items()}
+
+
+def kept_conventions(text: str) -> set[str]:
+    """Return the name of every rule entry whose reason opens with Convention:, as "Viewing contexts #2"."""
+    return {
+        f"{path} #{n}"
+        for path, found in rule_entries(text).items()
+        for n, entry in enumerate(found, start=1)
+        if entry.partition("Rejected:")[2].partition("Reason:")[2].lstrip().startswith("Convention:")
+    }
+
+
+def named_rule(rule: Any, counts: dict[str, int]) -> str | None:
+    """Return the canonical name of the rule entry a rule names, or None when it names none."""
+    match = RULE_RE.match(rule) if isinstance(rule, str) else None
+    if match is None or match.group(1) not in counts or not 1 <= int(match.group(2)) <= counts[match.group(1)]:
+        return None
+    return f"{match.group(1)} #{int(match.group(2))}"
 
 
 def motion_timings(text: str) -> list[dict[str, str]]:
@@ -279,11 +303,14 @@ def finding_problems(
         if blank(rule):
             problems.append(f"{label}: rule names nothing")
         elif kind == "canon" and surface:
-            match = RULE_RE.match(rule)
-            if match is None or match.group(1) not in counts or not 1 <= int(match.group(2)) <= counts[match.group(1)]:
+            if named_rule(rule, counts) is None:
                 problems.append(f'{label}: rule must name an entry of the canon, as "System > Colour #2"')
-        elif kind == "slop" and rule not in slop:
-            problems.append(f"{label}: rule must name a slop catalogue entry")
+        elif kind == "slop" and rule not in slop and not (surface and rule == ANCHORING):
+            problems.append(
+                f'{label}: rule must name a slop catalogue entry or "{ANCHORING}"'
+                if surface
+                else f"{label}: rule must name a slop catalogue entry"
+            )
         elif kind == "same" and not surface:
             if same_file(rule, own) or not any(same_file(rule, path) for path in known):
                 problems.append(f"{label}: rule must name another passing sample or a sibling")
@@ -298,11 +325,38 @@ def finding_problems(
     return problems
 
 
+def canon_finding_problems(
+    label: str, item: Any, counts: dict[str, int], kept: set[str], raised: dict[str, str]
+) -> list[str]:
+    if not isinstance(item, dict):
+        return [f"{label} must be an object"]
+    fields = ("rule", "where", "fix")
+    problems = [f"{label}: unknown field: {key}" for key in item if key not in fields]
+    problems.extend(f"{label}: missing field: {key}" for key in fields if key not in item)
+    if "rule" in item:
+        name = named_rule(item["rule"], counts)
+        if name is None:
+            problems.append(f'{label}: rule must name an entry of the canon, as "System > Colour #2"')
+        elif name in kept:
+            problems.append(f"{label}: rule names a kept convention; never raise it again")
+        elif name in raised:
+            problems.append(f"{label}: rule repeats {raised[name]}")
+        else:
+            raised[name] = label
+    if "where" in item and not existing_file(item["where"]):
+        problems.append(f"{label}: where must be an absolute path to an existing file")
+    if "fix" in item and blank(item["fix"]):
+        problems.append(f"{label}: fix must not be blank")
+    return problems
+
+
 def result_problems(
     n: int,
     result: Any,
     surface: bool,
     counts: dict[str, int],
+    kept: set[str],
+    raised: dict[str, str],
     slop: set[str],
     known: list[str],
     siblings: list[str],
@@ -315,7 +369,7 @@ def result_problems(
     if not isinstance(result, dict):
         return [f"{label} must be an object"]
     fields = ("subject", "verdict", "findings", "context") if surface else ("subject", "verdict", "findings")
-    optional = ("state", "motion") if surface else ("captures",)
+    optional = ("state", "motion", "canon_findings") if surface else ("captures",)
     problems = [f"{label}: unknown field: {key}" for key in result if key not in (*fields, *optional)]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in result)
     if "subject" in result:
@@ -349,6 +403,13 @@ def result_problems(
             problems.append(f"{label}: a pass has no findings")
         if valid and verdict == "drift" and not findings:
             problems.append(f"{label}: a drift needs at least one finding")
+    if surface and "canon_findings" in result:
+        canon_findings = result["canon_findings"]
+        if not isinstance(canon_findings, list):
+            problems.append(f"{label}: canon_findings must be a list")
+        else:
+            for m, item in enumerate(canon_findings, start=1):
+                problems.extend(canon_finding_problems(f"{label} canon finding {m}", item, counts, kept, raised))
     if surface:
         problems.extend(capture_problems(label, result, n, counts, timings, subjects))
     elif "captures" in result:
@@ -369,7 +430,7 @@ def result_problems(
 
 
 def shape_problems(
-    data: Any, has_canon: bool, counts: dict[str, int], slop: set[str], timings: list[dict[str, str]]
+    data: Any, has_canon: bool, counts: dict[str, int], kept: set[str], slop: set[str], timings: list[dict[str, str]]
 ) -> list[str]:
     if not isinstance(data, dict):
         return ["verdict must be a JSON object"]
@@ -412,6 +473,7 @@ def shape_problems(
         if isinstance(result, dict) and isinstance(result.get("captures"), list)
         for i, path in enumerate(result["captures"], start=1)
     ]
+    raised: dict[str, str] = {}
     for n, result in enumerate(results, start=1):
         problems.extend(
             result_problems(
@@ -419,6 +481,8 @@ def shape_problems(
                 result,
                 surface,
                 counts,
+                kept,
+                raised,
                 slop,
                 known,
                 [path for path in siblings if existing_file(path)] if isinstance(siblings, list) else [],
@@ -476,6 +540,7 @@ def main() -> int:
     except (OSError, ValueError):
         return fail(f"verdict must be UTF-8 JSON: {args.verdict}")
     counts: dict[str, int] = {}
+    kept: set[str] = set()
     timings: list[dict[str, str]] = []
     if args.canon is not None:
         if not args.canon.is_file():
@@ -488,6 +553,7 @@ def main() -> int:
         if check(canon_text, canon_path.parent):
             return fail("canon fails check: run check on it")
         counts = rule_counts(canon_text)
+        kept = kept_conventions(canon_text)
         timings = motion_timings(canon_text)
     if args.slug is not None and args.canon is None:
         return fail("--slug seals a surface verdict and needs --canon")
@@ -497,14 +563,21 @@ def main() -> int:
         slop = slop_names(repo_root)
     except (OSError, ValueError):
         return fail("slop catalogue must be UTF-8 text: the shipped catalogue and .canon/slop-additions.md")
-    problems = shape_problems(data, args.canon is not None, counts, slop, timings)
+    problems = shape_problems(data, args.canon is not None, counts, kept, slop, timings)
     if problems:
         print("\n".join(problems))
         return 1
     results = data["results"]
     overall = "drift" if any(result["verdict"] == "drift" for result in results) else "pass"
     if args.slug is None:
-        summary = [{"subject": result["subject"], "verdict": result["verdict"]} for result in results]
+        summary = [
+            {
+                "subject": result["subject"],
+                "verdict": result["verdict"],
+                **({"canon_findings": [item["rule"] for item in result["canon_findings"]]} if result.get("canon_findings") else {}),
+            }
+            for result in results
+        ]
         print(json.dumps({"mode": data["mode"], "verdict": overall, "results": summary}))
         return 0
     try:
@@ -526,6 +599,7 @@ def main() -> int:
                     "context": result["context"],
                     "verdict": result["verdict"],
                     "findings": result["findings"],
+                    "canon_findings": result.get("canon_findings", []),
                     **{key: result[key] for key in ("state", "motion") if key in result},
                 }
                 for result in results

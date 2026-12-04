@@ -429,6 +429,30 @@ def result_problems(
     return problems
 
 
+def unrendered_problems(unrendered: Any, results: list[Any], counts: dict[str, int]) -> list[str]:
+    if not isinstance(unrendered, list) or not unrendered:
+        return ["unrendered must be a non-empty list of viewing contexts"]
+    rendered: dict[int, int] = {}
+    for m, result in enumerate(results, start=1):
+        context = result.get("context") if isinstance(result, dict) else None
+        match = CONTEXT_RE.match(context) if isinstance(context, str) else None
+        if match is not None:
+            rendered.setdefault(int(match.group(1)), m)
+    problems: list[str] = []
+    for k, name in enumerate(unrendered, start=1):
+        match = CONTEXT_RE.match(name) if isinstance(name, str) else None
+        context = int(match.group(1)) if match is not None else 0
+        if match is None or not 1 <= context <= counts.get(CONTEXTS, 0) or name != f"{CONTEXTS} #{context}":
+            problems.append(f'unrendered {k} must name a viewing context, as "Viewing contexts #2"')
+            continue
+        j = next((j for j, earlier in enumerate(unrendered[: k - 1], start=1) if earlier == name), None)
+        if j is not None:
+            problems.append(f"unrendered {k} repeats unrendered {j}")
+        elif context in rendered:
+            problems.append(f"unrendered {k} names the context of result {rendered[context]}")
+    return problems
+
+
 def shape_problems(
     data: Any, has_canon: bool, counts: dict[str, int], kept: set[str], slop: set[str], timings: list[dict[str, str]]
 ) -> list[str]:
@@ -443,7 +467,7 @@ def shape_problems(
     if not surface and has_canon:
         return ["a fork verdict takes no --canon"]
     fields = ("mode", "results", "siblings")
-    problems = [f"unknown field: {key}" for key in data if key not in fields]
+    problems = [f"unknown field: {key}" for key in data if key not in (*fields, *(("unrendered",) if surface else ()))]
     problems.extend(f"missing field: {key}" for key in (fields if surface else fields[:2]) if key not in data)
     siblings = data.get("siblings")
     if "siblings" in data:
@@ -491,14 +515,19 @@ def shape_problems(
                 captures,
             )
         )
+    unrendered = data.get("unrendered")
+    if surface and "unrendered" in data:
+        problems.extend(unrendered_problems(unrendered, results, counts))
     if not problems and surface and all(result["verdict"] == "pass" for result in results):
         covered = {
             int(result["context"].rpartition("#")[2]) for result in results if "state" not in result and "motion" not in result
         }
+        covered.update(int(name.rpartition("#")[2]) for name in unrendered or [])
         missing = [n for n in range(1, counts[CONTEXTS] + 1) if n not in covered]
         if missing:
             problems.append(
-                "a pass must cover every viewing context; missing: " + ", ".join(f"{CONTEXTS} #{n}" for n in missing)
+                "a verdict without drift must render or list as unrendered every viewing context; missing: "
+                + ", ".join(f"{CONTEXTS} #{n}" for n in missing)
             )
     return problems
 
@@ -568,7 +597,8 @@ def main() -> int:
         print("\n".join(problems))
         return 1
     results = data["results"]
-    overall = "drift" if any(result["verdict"] == "drift" for result in results) else "pass"
+    unrendered = data.get("unrendered")
+    overall = "drift" if any(result["verdict"] == "drift" for result in results) else "incomplete" if unrendered else "pass"
     if args.slug is None:
         summary = [
             {
@@ -578,7 +608,8 @@ def main() -> int:
             }
             for result in results
         ]
-        print(json.dumps({"mode": data["mode"], "verdict": overall, "results": summary}))
+        extra = {"unrendered": unrendered} if "unrendered" in data else {}
+        print(json.dumps({"mode": data["mode"], "verdict": overall, **extra, "results": summary}))
         return 0
     try:
         destination, git_ignored = prepare_workspace(repo_root, args.slug)
@@ -592,6 +623,7 @@ def main() -> int:
             "mode": "surface",
             "verdict": overall,
             "canon": digest(str(args.canon)),
+            "unrendered": unrendered or [],
             "siblings": [digest(sibling) for sibling in data["siblings"]],
             "results": [
                 {

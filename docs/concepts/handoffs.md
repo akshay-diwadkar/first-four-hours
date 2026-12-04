@@ -39,8 +39,9 @@ Deliverables you asked for are not handoffs and stay committable: `/scribe`'s do
 
 ## Inputs to planning
 
-Five skills produce work that `/blueprint` can plan from, and you decide whether to start it:
+Six skills produce work that `/blueprint` can plan from, and you decide whether to start it:
 
+- [`/canon`](../skills/canon.md) judges a built surface against its canon. When the verdict sealed for the owner gate finds drift, `/blueprint` plans the repair from it in a fresh task folder.
 - [`/diagnose`](../skills/diagnose.md) finds causes. Name one finding when you ask `/blueprint` to plan a fix, or ask `/architect` first when that fix needs a structural decision. `/diagnose`'s advisory directions are leads, not a chosen design.
 - [`/architect`](../skills/architect.md) decides structure. `/blueprint` plans around that decision instead of reopening it.
 - [`/ticket`](../skills/ticket.md) `select` narrows one ready ticket into a `plan-ready` scope.

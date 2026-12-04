@@ -102,6 +102,7 @@ A sealed `blueprint.md` next to a frozen copy of your request, `request.md`, in 
 ## When it stops
 
 - It does not seal while a question only you can answer is open.
+- For visual work, it stops without sealing and sends you to [`/canon`](canon.md) when no canon governs a new artifact or surface or a change beyond a narrow one, when the governing canon fails `/canon`'s check, or when the plan needs something that canon does not settle; once you approve the canon or its amendment, it plans under it. When several canons govern one path, it asks you which.
 - It does not seal with a known gap in what you asked for or in a rule the change must never break unless you accepted that gap, which your request then records.
 - If `/ideate` can only report a research limit for the direction the plan needs, `/blueprint` reports that limit to you instead of sealing.
 - If a risky plan's challenge cannot run because no separate subagent can launch, it stops without sealing.
@@ -127,7 +128,7 @@ The repository's tests prove the planning and execution mechanics with determini
 
 ## Related skills
 
-`/blueprint` can plan from a [`/diagnose`](diagnose.md) finding, an [`/architect`](architect.md) decision, a [`/ticket`](ticket.md) scope, or the findings of a sealed [`/assess`](assess.md) review or [`/temper`](temper.md) test audit, all of them or the ones you name. When it plans tests, it shapes them by `/temper`'s test design rules if `/temper` is installed. `/construct` carries out the result. See [How skills hand work to each other](../concepts/handoffs.md).
+`/blueprint` can plan from a [`/diagnose`](diagnose.md) finding, an [`/architect`](architect.md) decision, a [`/ticket`](ticket.md) scope, or the findings of a sealed [`/assess`](assess.md) review or [`/temper`](temper.md) test audit, all of them or the ones you name, or from a sealed [`/canon`](canon.md) verdict that found drift. For visual work it follows the canon that governs each artifact: the canon is the source of its design decisions, and canon's judge is the owner gate that accepts the built result. When it plans tests, it shapes them by `/temper`'s test design rules if `/temper` is installed. `/construct` carries out the result. See [How skills hand work to each other](../concepts/handoffs.md).
 
 ## Source
 

@@ -2,7 +2,7 @@
 name: blueprint
 description: "Plan a repository change before anyone implements it, sealing an implementation-complete `blueprint.md` that leaves the executor no design decision; skip implementation."
 metadata:
-  version: "2.6.0"
+  version: "2.7.0"
 ---
 
 Plan in this session.
@@ -19,7 +19,7 @@ Pick a provisional tier at intake and re-derive it from your decisions; it can r
 
 ## Workflow
 
-1. **Intake.** Read the request and any handoff in one batched read; with supplied or referenced architecture, or an Assess or Temper handoff, read [Architecture intake](references/architecture-intake.md) first. Give each request clause an ID: `R1`… in a request you write, a handoff's own finding numbers, else clause order. Done when every clause has one.
+1. **Intake.** Read the request and any handoff in one batched read; with supplied or referenced architecture, or an Assess or Temper handoff, read [Architecture intake](references/architecture-intake.md) first; for visual work or a canon verdict, read [Canon](references/observed-decisions.md#canon) first. Give each request clause an ID: `R1`… in a request you write, a handoff's own finding numbers, else clause order. Done when every clause has one.
 2. **Intent, first batch.** Ask every user-owned question already visible, at once: desired outcome, compatibility, product tradeoffs, change boundary, non-derivable priorities, and ambiguous acceptance. Ask only when different answers yield materially different correct solutions and no source or supplied answer settles the choice. Never ask the user to choose a repository-derived engineering detail.
 3. **Explore by question.** Read [Bounded exploration](references/delegation-protocol.md) and the [Planning contract](references/planning-contract.md), and [Earlier plans](references/earlier-plans.md) before reusing or amending a plan or request. First list the open questions: only facts that could change a decision, preservation, propagation, or verification. Close them in one or two batched rounds of reads and safe probes, including the repository's planning traps and a probe of each Run you will author. Done when each is answered, a labelled prediction, or a user question.
 4. **Decide.** Settle every choice the hidden-choice test exposes, walk each through the [desk check](references/challenge-and-rehearsal.md#desk-check)'s Design list, and apply the [rent rule](references/planning-contract.md#the-rent-rule). Trace [command dispatch](references/executable-contracts.md) when it can change correctness. When viable solutions must first be found, invoke `ideate` per [Ideate in planning](references/ideate-in-planning.md). When a decision's correctness shows only in the built result, settle it per [Observed decisions](references/observed-decisions.md). Done when two faithful executors would build the same thing.

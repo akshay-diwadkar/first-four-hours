@@ -4,7 +4,7 @@
 
 ## When to use it
 
-Use it to choose a product's design direction, or when you write or review a product's `canon.md` and want to know it holds every agreed part. To plan or build interface code, use [`/blueprint`](blueprint.md) and [`/construct`](construct.md); in this version neither reads a canon.
+Use it to choose a product's design direction, or when you write or review a product's `canon.md` and want to know it holds every agreed part. To plan or build interface code, use [`/blueprint`](blueprint.md) and [`/construct`](construct.md): `/blueprint` plans visual work under the canon that governs it and names canon's judge as the gate that accepts the build.
 
 ## What you get
 

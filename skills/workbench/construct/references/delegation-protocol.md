@@ -1,6 +1,6 @@
 # Earned Conformance Review
 
-When this review is earned and the harness has an `ffh-conformance` agent (or `ffh_conformance`) that launches, launch the reviewer as that agent; otherwise launch a generic subagent. When you run as `ffh-constructor` (or `ffh_constructor`), the First Four Hours constructor, or otherwise cannot launch a subagent, launch none: report the review as earned and not run, so your caller launches it after you return or reports it as not run.
+When this review is earned and the harness has an `ffh-conformance` agent (or `ffh_conformance`) that launches, launch the reviewer as that agent; otherwise launch a generic subagent. When you run as `ffh-constructor` (or `ffh_constructor`), the First Four Hours constructor, launch only this reviewer and canon's judge. When you cannot launch a subagent, launch none: report the review as earned and not run, so your caller launches it after you return or reports it as not run.
 
 When an orchestrated handoff invokes Construct, it owns the execution stage and the completion report. The primary agent remains the owner of edits, delta acceptance, repair, attribution, and completion judgment. A Construct run is normally verified by the authored verification and the bounded direct conformance pass. A change meeting any risk clause in SKILL.md's Reconcile and report step earns one fresh, read-only, material-only conformance reviewer; work meeting none earns no reviewer.
 
@@ -21,3 +21,14 @@ Each turn re-reads your context, so issue every independent read, search, and pr
 
 Keep this subsection as the shared source of truth. A standalone package that needs it must receive a mechanically derived local projection plus only its skill-specific trigger, scope, return or proof, and consumption rules; do not hand-copy the doctrine. A direct or no-delegation skill needs no projection.
 <!-- delegation-projection:end -->
+
+## Judge loop
+
+A numbered Decision opening `Judged-render branch:` earns this loop. Its renders are the files that the `Expect:` of each Run a Trace item cites beside an `Owner gate:` naming canon's judge names, each with its viewing context, siblings marked; renders you cannot so identify are a `plan-contradiction`. When a render Run did not run, report the loop not run, with why. Once Verify has run and every render Run passed, launch a fresh-context subagent as canon's judge, told to follow canon's `references/judge.md` in surface mode, to write only its verdict and crops, outside the repository, and to start no agent. Give it only the branch's canon path, the renders with their contexts and siblings, and an absolute verdict path outside the repository: never code, the plan, your narrative, or catalogue text. Never open the slop catalogue or `.canon/slop-additions.md`. Check the verdict with canon's `verdict` command and that canon. The judge did not run unless the verdict passes that check, gives every changed render a result, and lists every sibling. From each finding read only its `kind`, `where`, `fix`, and a `canon` finding's `rule`; leave a slop finding's `rule` out of every repair, report, and stop evidence.
+
+- Pass or incomplete: the loop ends.
+- Drift: when a rule, named exception, or sample of that canon settles every finding's fix within the branch's Locations and off every line a declared block wrote or borders, apply it with values the canon defines, `reverify` from the earliest Run the repair invalidates, and judge again; each repair, rerun, and judgment is one round. Any other finding, such as one outside the branch, a need the canon does not cover, or drift once the branch's rounds are spent stops as `plan-contradiction` with the last verdict as evidence.
+
+The branch authorizes these repairs for Reconcile and the conformance review; report each with the finding it answers, and each `canon_findings` entry, unrepaired, for the user. The loop ends before the earned conformance review. Its round count binds this invocation, continued or not; its verdict stays unsealed outside the repository and never meets the owner gate.
+
+When you cannot launch the judge, report the loop as earned and not run, with the render paths and rounds used. When your caller continues this run with a verdict path, that is this round's verdict: check and read it as above, go on, then reconcile and report afresh.

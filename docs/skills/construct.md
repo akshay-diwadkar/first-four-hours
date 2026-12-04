@@ -13,7 +13,7 @@ You have a sealed `blueprint.md` and want it implemented faithfully, possibly by
 
 ## How to start it
 
-Start it yourself with `/construct`, or the agent may start it when your request matches. It needs a Git worktree. Start it in a fresh session, or let the agent run it as a subagent: the sealed plan carries every decision, and a fresh context keeps `/construct` from re-reading the whole planning conversation on each of its steps. That subagent is `ffh-constructor`, on the model you chose, when [`/provision`](provision.md) set one up, otherwise a generic subagent on the session's model. When `/blueprint`'s handoff starts that subagent, the agent rechecks its outcome in your repository before reporting and runs any conformance review the subagent could not start. For example:
+Start it yourself with `/construct`, or the agent may start it when your request matches. It needs a Git worktree. Start it in a fresh session, or let the agent run it as a subagent: the sealed plan carries every decision, and a fresh context keeps `/construct` from re-reading the whole planning conversation on each of its steps. That subagent is `ffh-constructor`, on the model you chose, when [`/provision`](provision.md) set one up, otherwise a generic subagent on the session's model. When `/blueprint`'s handoff starts that subagent, the agent rechecks its outcome in your repository before reporting and runs any canon judge or conformance review the subagent could not start. For example:
 
 ```text
 /construct : Implement the sealed blueprint in .first-four-hours/blueprints/<task-slug>/blueprint.md.
@@ -23,11 +23,11 @@ The request is one line because the plan already made every decision.
 
 ## What happens
 
-`/construct` checks the plan's seal and that the files it was planned against have not changed. It then implements each instruction in order, writing any text the plan fixes exactly as declared, and proves each step that declares proof, with at most three attempts per step. It may repair its own coding mistakes, but it never changes the plan's method, scope, or decisions. After the last instruction it runs the plan's verification and compares the final diff with the plan once. It writes no state of its own, so a resumed run rereads progress from the worktree. It never edits the plan and never commits.
+`/construct` checks the plan's seal and that the files it was planned against have not changed. It then implements each instruction in order, writing any text the plan fixes exactly as declared, and proves each step that declares proof, with at most three attempts per step. It may repair its own coding mistakes, but it never changes the plan's method, scope, or decisions. After the last instruction it runs the plan's verification. When the plan lets it repair what canon's judge finds on its renders, it starts a fresh judge and repairs only drift the canon settles, within the files and rounds the plan allows. Then it compares the final diff with the plan once. It writes no state of its own, so a resumed run rereads progress from the worktree. It never edits the plan and never commits.
 
 ## What you get
 
-Your worktree with the change applied, and a report of the instructions, proof results, checks run before the change, each final verification command with its expected result and whether the output met it, any repair it made to lines a plan's declared text wrote or bordered, flagged as a plan defect, and whether protected paths and HEAD are unchanged. Conditions marked `Owner gate:` are listed as pending for their owner.
+Your worktree with the change applied, and a report of the instructions, proof results, checks run before the change, each final verification command with its expected result and whether the output met it, any repair it made to lines a plan's declared text wrote or bordered, flagged as a plan defect, whether protected paths and HEAD are unchanged, and the canon judge's rounds and last verdict, or that it could not start the judge. Conditions marked `Owner gate:` are listed as pending for their owner.
 
 ## When it stops
 
@@ -35,7 +35,7 @@ Your worktree with the change applied, and a report of the instructions, proof r
 | :--- | :--- | :--- |
 | Completion report | Every instruction is applied, verification passed, and the diff matches the plan. | Review the result, settle the owner gates, then commit and open a pull request. |
 | `verification-incomplete` | A check the plan declared environmental did not finish. | Run `/construct` again when the environment is healthy. An incomplete check is never a pass. |
-| `plan-contradiction` | The plan is stale, wrong, or incomplete against the actual code, or a prediction it declared failed and the plan says to stop. | Run a new `/blueprint` with the original request and `/construct`'s evidence, then a fresh `/construct`. |
+| `plan-contradiction` | The plan is stale, wrong, or incomplete against the actual code, a prediction it declared failed and the plan says to stop, or canon's judge found drift the plan does not let it repair. | Run a new `/blueprint` with the original request and `/construct`'s evidence, then a fresh `/construct`. |
 | `protected-work-conflict` | Continuing would overwrite unrelated uncommitted work. | That work's owner resolves it, then run a fresh `/construct`. |
 | `safety-contradiction` | A safety check failed or the baseline moved, for example HEAD changed. | Restore a trusted state, then run a fresh `/construct`. If a verification command changed the worktree, restore a trusted state, then run a new `/blueprint` with the original request and `/construct`'s evidence before a fresh `/construct`. |
 | Stopped with evidence | A step failed its third attempt, or a resume cannot verify earlier progress. | Judge the diff, then run a fresh `/construct` from a trustworthy worktree, or take the evidence back to `/blueprint` when the plan is at fault. |

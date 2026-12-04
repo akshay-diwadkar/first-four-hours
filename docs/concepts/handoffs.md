@@ -35,7 +35,7 @@ Deliverables you asked for are not handoffs and stay committable: `/scribe`'s do
 
 ## Planning and execution
 
-[`/blueprint`](../skills/blueprint.md) owns every planning decision; [`/construct`](../skills/construct.md) owns carrying them out. `/construct` may fix its own coding mistakes inside a valid plan, but when the plan is stale, wrong, or incomplete against the actual code it stops with `plan-contradiction` instead of redesigning. The fix is a new `/blueprint` run in a fresh task folder, followed by a fresh `/construct` run. Review findings from [`/assess`](../skills/assess.md) go the same way, so the planner keeps every decision.
+[`/blueprint`](../skills/blueprint.md) owns every planning decision; [`/construct`](../skills/construct.md) owns carrying them out. `/construct` may fix its own coding mistakes inside a valid plan, and drift canon's judge finds on its renders when the plan and the canon settle the fix, but when the plan is stale, wrong, or incomplete against the actual code it stops with `plan-contradiction` instead of redesigning. The fix is a new `/blueprint` run in a fresh task folder, followed by a fresh `/construct` run. Review findings from [`/assess`](../skills/assess.md) go the same way, so the planner keeps every decision.
 
 ## Inputs to planning
 

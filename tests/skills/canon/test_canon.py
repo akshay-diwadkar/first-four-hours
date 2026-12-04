@@ -370,7 +370,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         canon,
         canon_text.replace(
             context_rule,
-            "- Viewing contexts rule. Convention: none. Rejected: Viewing contexts alternative. Reason: Viewing contexts reason.\n"
+            "- Viewing contexts rule. Convention: none. Rejected: Convention: a print layout. Reason: Viewing contexts reason. Convention: none.\n"
             "- Print rule. Rejected: Print alternative. Reason: Convention: the user keeps print as is.\n",
         ).replace(
             motion_rule,

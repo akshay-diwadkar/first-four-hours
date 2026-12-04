@@ -478,10 +478,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         ],
     }
     short = _verdict(tmp_path / "short.json", {"mode": "surface", "siblings": [str(home)], "results": [result("pass", [])]})
-    _assert_blocked(
-        _run(project, "verdict", verdict=short, canon=canon),
-        ["a pass must cover every viewing context; missing: Viewing contexts #2"],
-    )
+    coverage = "a verdict without drift must render or list as unrendered every viewing context; missing: Viewing contexts #2"
+    _assert_blocked(_run(project, "verdict", verdict=short, canon=canon), [coverage])
     capture_only = _verdict(
         tmp_path / "capture-only.json",
         {
@@ -492,7 +490,57 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     )
     _assert_blocked(
         _run(project, "verdict", verdict=capture_only, canon=canon),
-        ["a pass must cover every viewing context; missing: Viewing contexts #2"],
+        [coverage],
+    )
+
+    def unrendered_verdict(name: str, results: list[dict[str, Any]], listed: Any) -> Path:
+        return _verdict(tmp_path / name, {"mode": "surface", "siblings": [str(home)], "results": results, "unrendered": listed})
+
+    two = "Viewing contexts #2"
+    incomplete = unrendered_verdict("incomplete.json", [result("pass", [])], [two])
+    code, envelope = _run(project, "verdict", verdict=incomplete, canon=canon)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert envelope["result"] == {
+        "mode": "surface",
+        "verdict": "incomplete",
+        "unrendered": [two],
+        "results": [{"subject": str(home), "verdict": "pass"}],
+    }
+    drifting = unrendered_verdict("drifting.json", [result("drift", [finding("canon", "System > Colour #1")])], [two])
+    code, envelope = _run(project, "verdict", verdict=drifting, canon=canon)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert envelope["result"]["verdict"] == "drift", envelope
+    slid = capture("slid.png", context=two, motion=motion())
+    _assert_blocked(
+        _run(project, "verdict", verdict=unrendered_verdict("waived.json", [slid], ["Viewing contexts #1"]), canon=canon),
+        ["a verdict without drift must render or list as unrendered every viewing context; missing: Viewing contexts #2"],
+    )
+    _assert_blocked(
+        _run(project, "verdict", verdict=unrendered_verdict("hidden.json", [slid], ["Viewing contexts #1", two]), canon=canon),
+        ["unrendered 2 names the context of result 1"],
+    )
+    named = 'must name a viewing context, as "Viewing contexts #2"'
+    _assert_blocked(
+        _run(
+            project,
+            "verdict",
+            verdict=unrendered_verdict(
+                "bad-list.json",
+                [result("pass", [])],
+                ["Viewing contexts #1", two, two, "Viewing contexts #9", "Viewing contexts #02"],
+            ),
+            canon=canon,
+        ),
+        [
+            "unrendered 1 names the context of result 1",
+            "unrendered 3 repeats unrendered 2",
+            f"unrendered 4 {named}",
+            f"unrendered 5 {named}",
+        ],
+    )
+    _assert_blocked(
+        _run(project, "verdict", verdict=unrendered_verdict("empty.json", [result("pass", [])], []), canon=canon),
+        ["unrendered must be a non-empty list of viewing contexts"],
     )
 
     filled = "linear(0 0%, 0.2 30%, 0.4 60%, 0.5 60%, 0.5 70%, 1 100%)"
@@ -781,3 +829,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert written["results"][2]["motion"] == motion()
     assert written["results"][1]["canon_findings"] == [raised("Viewing contexts #1")]
     assert written["results"][0]["canon_findings"] == []
+    assert written["unrendered"] == []
+    code, envelope = _run(project, "seal", verdict=incomplete, canon=canon, slug="partial")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    partial = json.loads((sealed.parent.parent / "partial" / "verdict.json").read_text(encoding="utf-8"))
+    assert partial["verdict"] == "incomplete" and partial["unrendered"] == [two]

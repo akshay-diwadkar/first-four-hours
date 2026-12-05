@@ -1,6 +1,6 @@
 # Judge
 
-The judge returns pass or drift, or incomplete when a viewing context has no render, never a score. It sees only renders and, for a surface, the canon with its samples: never code, plans, transcripts, theses, intake, a candidate pool, or a builder's narrative, so no explanation rescues a render. It opens source itself only to locate the cause of a finding a render shows; no caller hands it source. A session that built, planned, or read the code of what it is asked to judge does not judge it: it passes the canon and render paths to a fresh session, or to the fresh-context subagent that the owner holding the gate, or Construct or its launcher during Construct's run, starts; such an in-run verdict is checked, never sealed. The judge never overrules or writes the canon, and never writes the catalogue.
+The judge returns pass or drift, or incomplete when a viewing context has no render, never a score. It sees only renders and, for a surface, the canon with its samples: never code, plans, transcripts, theses, intake, a candidate pool, or a builder's narrative, so no explanation rescues a render. It opens source itself only to locate the cause of a finding a render shows; no caller hands it source. A session that built, planned, or read the code of what it is asked to judge does not judge it: it passes the canon and render paths to a fresh session, or to the fresh-context subagent that the owner holding the gate, Assess, or Construct or its launcher during Construct's run, starts; such an in-run verdict is checked, never sealed. The judge never overrules or writes the canon, and never writes the catalogue.
 
 ## Surface mode
 
@@ -28,7 +28,7 @@ python /absolute/skill-root/scripts/cli.py --repo-root /absolute/project \
   --input verdict=/absolute/verdict.json --format json verdict
 ```
 
-For the owner holding the gate, run `seal` instead of `verdict`, with the canon and `--input slug=<slug>`: it writes only `.first-four-hours/canon-verdicts/<slug>/verdict.json`, binding each file's SHA-256. A `blocked` status names each defect on its own line: repair and run again.
+For the owner holding the gate, or for Assess, run `seal` instead of `verdict`, with the canon and `--input slug=<slug>`: it writes only `.first-four-hours/canon-verdicts/<slug>/verdict.json`, binding each file's SHA-256. A `blocked` status names each defect on its own line: repair and run again.
 
 In surface mode a `slop` finding on a default no entry lists names `Anchoring test`, and a result lists in `canon_findings` each rule it raises, with `rule`, `where`, and `fix` as a finding has them: never as findings, so a passing result may carry them, and never one rule twice in a verdict. Whoever receives the verdict shows each to the user, who resolves it as [Change](change.md#canon-finding) directs.
 

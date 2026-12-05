@@ -2,7 +2,7 @@
 name: canon
 description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.14.0"
+  version: "0.14.1"
 ---
 
 # Canon
@@ -11,7 +11,7 @@ A canon is the one design direction the user approved for a product, held across
 
 ## Where a canon lives
 
-Each canon is a committed folder `.canon/<slug>/` at the repository root, or, outside a repository, in the folder where `canon` is invoked. The folder holds one `canon.md` and the approved sample renders it links by relative path. `canon.md` alone is the authority: the file by itself is a usable canon, and its samples only illustrate it. Keep the folder outside `.first-four-hours/` and every ignore rule. A project may hold several canons; each artifact follows the one canon whose `Governs` list matches its path.
+Each canon is a committed folder `.canon/<slug>/` at the repository root, or, outside a repository, in the folder where `canon` is invoked. The folder holds one `canon.md`, the sample renders it links, and their unlinked state and motion captures. `canon.md` alone is the authority: the file by itself is a usable canon, and its samples only illustrate it. Keep the folder outside `.first-four-hours/` and every ignore rule. A project may hold several canons; each artifact follows the one canon whose `Governs` list matches its path.
 
 ## Slop catalogue
 

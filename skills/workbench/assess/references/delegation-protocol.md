@@ -6,7 +6,7 @@ When another orchestrated handoff invokes Assess, it owns the independent assess
 
 When the harness has the matching agent and it launches, launch a falsification slice as `ffh-reviewer` (or `ffh_reviewer`) and a clear challenge as `ffh-challenger` (or `ffh_challenger`); otherwise, and for any other delegate, launch a generic subagent.
 
-Two delegated subagents per Assess invocation is a ceiling, not a default. Every subagent counts: falsification slices, a clear challenge, a replacement for an unusable delegate, a risk specialist, and any subagent a Reason consultation uses. The fresh-context Assess owner of a self-authored handoff is not a delegate: it counts toward no ceiling here and keeps its own.
+Two delegated subagents per Assess invocation is a ceiling, not a default; canon's judge, per [canon judge](canon-judge.md), is extra. Every other subagent counts: falsification slices, a clear challenge, a replacement for an unusable delegate, a risk specialist, and any subagent a Reason consultation uses. The fresh-context Assess owner of a self-authored handoff is not a delegate: it counts toward no ceiling here and keeps its own.
 
 - **Independent session:** an owner that did not write or plan the change in its current context is already fresh-context and needs no independence delegate.
 - **Self-authored change:** an Assess owner that wrote or planned the change in its current context does not assess it there: the author's reasoning cannot vouch for itself, and the review would re-read the authoring context every turn. First tell the user once that a fresh session avoids even this handoff. Then launch one generic subagent with the owner's own capability, never a cheap worker, as the fresh-context Assess owner. Its brief holds:
@@ -33,7 +33,7 @@ Axes are lenses, not work units: never one subagent per axis, panels, voting, re
 
 ## Brief and return
 
-Each subagent receives only a curated packet:
+Each subagent but canon's judge, whose brief and return [canon judge](canon-judge.md) sets, receives only a curated packet:
 - the exact target, base, and head, or the bounded source;
 - snapshots of, or pointers to, the original request, the authoritative requirements, and any available Blueprint, which is authority evidence, never proof, so the delegate checks the diff against the original request as well as the plan;
 - the base-to-head diff, or on a delta re-review the diff and authority [delta review](delta-review.md) scopes for that subagent, with that assessment's `Base revision`;

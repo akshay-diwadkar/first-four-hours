@@ -17,7 +17,7 @@ from urllib.parse import quote
 from _diagnostic_contract import normalize_diagnostic
 from _skill_protocol_runtime import compatible_version, compatible_version_pattern
 
-CONTRACT_VERSION = "1.13.0"
+CONTRACT_VERSION = "1.14.0"
 RESULT_FILENAME = "assessment.md"
 ASSESSMENT_ARTIFACT_ROOT = ".first-four-hours"
 ASSESSMENT_WORKSPACE_PARTS = (ASSESSMENT_ARTIFACT_ROOT, "assessments")
@@ -998,6 +998,14 @@ def _changed_paths(binding: GitBinding) -> list[str]:
     return sorted({item for item in diff.stdout.decode("utf-8", errors="replace").split("\0") if item})
 
 
+def _is_canon_verdict(binding: SourceBinding) -> bool:
+    try:
+        payload = json.loads(Path(binding.path).read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(payload, dict) and payload.get("mode") == "surface" and "canon" in payload
+
+
 def slice_directories(changed: list[str]) -> list[str]:
     directories: set[str] = set()
     for path in changed:
@@ -1868,7 +1876,7 @@ def seal_result(repo_root: Path, bundle_path: Path, output: Path) -> dict[str, A
             evidence=tuple(unnamed),
         )
     directories = slice_directories(changed)
-    disclosed = any(source["role"] == "slice" for source in bundle["assessed_sources"]) or any(
+    disclosed = any(source.role == "slice" and not _is_canon_verdict(source) for source in source_bindings) or any(
         "Behavior/Proof" in limitation for limitation in bundle["limitations"]
     )
     if len(directories) > 1 and not disclosed:
@@ -1876,7 +1884,7 @@ def seal_result(repo_root: Path, bundle_path: Path, output: Path) -> dict[str, A
             "result.slice_undisclosed",
             "the change spans more than one directory once test, docs, and root changelog or version files are "
             "set aside (" + ", ".join(directories) + "); add the Behavior/Proof slice's return as an assessed "
-            "source with role slice; only when no subagent can launch, name the unrun Behavior/Proof slice and that launch failure in limitations",
+            "source with role slice (a canon judge verdict is not that slice); only when no subagent can launch, name the unrun Behavior/Proof slice and that launch failure in limitations",
             category="contract_contradiction",
             evidence=tuple(directories),
         )

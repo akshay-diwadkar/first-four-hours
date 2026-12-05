@@ -514,6 +514,34 @@ def test_unsupported_coverage_claims_are_rejected(tmp_path: Path, assessment_see
     assert sliced.returncode == 0, sliced.stdout + sliced.stderr
     sources = parse_result(slice_output.read_text(encoding="utf-8"))["assessed_sources"]
     assert [(source["id"], source["role"]) for source in sources] == [("slice-1", "slice")]
+    verdict_text = json.dumps(
+        {
+            "mode": "surface",
+            "verdict": "pass",
+            "canon": {"path": "/abs/canon.md", "sha256": "0" * 64},
+            "unrendered": [],
+            "siblings": [],
+            "results": [],
+        }
+    )
+    verdict_source = {
+        "id": "canon-judge",
+        "role": "slice",
+        "locator": "canon judge verdict",
+        "path": str(_snapshot(tmp_path, "canon-verdict.json", verdict_text)),
+    }
+    judge_output = prepare_assessment_workspace(repo, "case-judge").output_path
+    verdict_only, _ = _seal(repo, tmp_path, {**covered, "assessed_sources": [verdict_source]}, judge_output)
+    assert verdict_only.returncode != 0
+    diagnostic = json.loads(verdict_only.stdout)["diagnostics"][0]
+    assert diagnostic["code"] == "result.slice_undisclosed"
+    assert diagnostic["supporting_evidence"] == [".", "gen"]
+    assert not judge_output.exists()
+    both_output = prepare_assessment_workspace(repo, "case-judge-slice").output_path
+    both, _ = _seal(repo, tmp_path, {**covered, "assessed_sources": [verdict_source, slice_source]}, both_output)
+    assert both.returncode == 0, both.stdout + both.stderr
+    both_sources = parse_result(both_output.read_text(encoding="utf-8"))["assessed_sources"]
+    assert [(source["id"], source["role"]) for source in both_sources] == [("canon-judge", "slice"), ("slice-1", "slice")]
 
     def seal_in_process(payload: dict[str, object], slug: str) -> Path:
         bundle_path = tmp_path / f"{slug}-bundle.json"

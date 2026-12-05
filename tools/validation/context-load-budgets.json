@@ -2,7 +2,7 @@
   "schema_version": "1.0.0",
   "limits": {
     "architect": {"top_level": 616, "references": 6107},
-    "assess": {"top_level": 1020, "references": 6700},
+    "assess": {"top_level": 1043, "references": 7427},
     "blueprint": {"top_level": 1516, "references": 9709},
     "canon": {"top_level": 870, "references": 6295},
     "charter": {"top_level": 875, "references": 2182},

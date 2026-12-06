@@ -105,6 +105,21 @@ PAGE_O = (
 )
 
 
+def range_page(title: str, unicode_range: str, text: str) -> str:
+    return (
+        f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n'
+        f'@font-face{{font-family:"Exercise Range";src:url("face.ttf");unicode-range:{unicode_range}}}\n'
+        "html,body{margin:0}body{background:#fff}\n"
+        "@page{size:640px 400px;margin:48px;"
+        f'@top-left{{content:"{text}";font-family:"Exercise Range"}}}}\n'
+        "</style></head>\n<body></body></html>\n"
+    )
+
+
+PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
+PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
+
+
 class ExerciseError(Exception):
     """A check failure."""
 
@@ -153,7 +168,7 @@ def write_pages(temp: Path, font: Path) -> Path:
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
-                       ("k", PAGE_K), ("o", PAGE_O)):
+                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -419,7 +434,7 @@ def scenario_e(temp: Path, browser: str | None) -> None:
 
 def scenario_f(temp: Path, browser: str | None) -> None:
     out = temp / "out-f"
-    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l"), entry_of("o", pdf=True)]
+    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l"), entry_of("o", pdf=True), entry_of("u", pdf=True), entry_of("v", pdf=True)]
     code, envelope = run_capture(write_spec(temp, "f", pages), out, browser)
     require(code == 0 and envelope.get("status") == "complete", f"F: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
     blink: dict[str, Any] = next((item for item in envelope["result"]["captures"] if item.get("motion") == "blink"), {})
@@ -429,7 +444,7 @@ def scenario_f(temp: Path, browser: str | None) -> None:
     ihdr = struct.unpack(">II", (out / "l.png").read_bytes()[16:24])
     require(ihdr == (640, 16384), f"F: l.png is {ihdr}")
     pdfs = [item for item in envelope["result"]["captures"] if item["kind"] == "pdf"]
-    require([item["id"] for item in pdfs] == ["o"] and (out / "o.pdf").is_file(), f"F: the pdf captures are {pdfs}")
+    require([item["id"] for item in pdfs] == ["o", "u", "v"] and all((out / f"{name}.pdf").is_file() for name in "ouv"), f"F: the pdf captures are {pdfs}")
 
 
 def scenario_g(temp: Path, browser: str | None) -> None:

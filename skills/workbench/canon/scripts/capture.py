@@ -36,6 +36,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
@@ -65,27 +66,68 @@ SHOT_TIMEOUT = 30
 # Load every declared face, ignoring the ones that fail to load; a face used only in page margins loads no other way.
 LOAD_FACES = "Promise.allSettled([...document.fonts].map((face) => face.load())).then(() => true)"
 # One probe per loaded face, so the platform-font report names the font file each face comes from.
+# The probe is a span set in that face, with the face's own weight, style and stretch.
+PROBE_HELPERS = r"""
+const first = (value) => String(value).trim().split(/\s+/)[0];
+const host = document.body || document.documentElement;
+const probeIn = (face, text) => {
+  const probe = document.createElement("span");
+  const set = (name, value) => probe.style.setProperty(name, value, "important");
+  set("font-family", '"' + String(face.family).replace(/["'\\]/g, "") + '"');
+  set("font-weight", first(face.weight));
+  set("font-style", String(face.style).startsWith("oblique") ? "oblique" : String(face.style));
+  set("font-stretch", first(face.stretch));
+  set("display", "inline");
+  set("visibility", "visible");
+  probe.textContent = text;
+  host.appendChild(probe);
+};
+"""
 PROBE_FACES = r"""
-(() => {
+(() => {""" + PROBE_HELPERS + r"""
   const text = Array.from({ length: 94 }, (_, index) => String.fromCharCode(33 + index)).join("");
-  const first = (value) => String(value).trim().split(/\s+/)[0];
-  const host = document.body || document.documentElement;
   for (const face of document.fonts) {
     if (face.status !== "loaded") continue;
-    const probe = document.createElement("span");
-    const set = (name, value) => probe.style.setProperty(name, value, "important");
-    set("font-family", '"' + String(face.family).replace(/["'\\]/g, "") + '"');
-    set("font-weight", first(face.weight));
-    set("font-style", String(face.style).startsWith("oblique") ? "oblique" : String(face.style));
-    set("font-stretch", first(face.stretch));
-    set("display", "inline");
-    set("visibility", "visible");
-    probe.textContent = text;
-    host.appendChild(probe);
+    probeIn(face, text);
   }
   return true;
 })()
 """
+# For each loaded face, queue the given characters that fall inside its unicode-range, and report how many are queued.
+QUEUE_RANGE_PROBES = r"""
+(() => {""" + PROBE_HELPERS + r"""
+  const characters = Array.from(__CHARACTERS__);
+  const queue = [];
+  for (const face of document.fonts) {
+    if (face.status !== "loaded") continue;
+    const ranges = [];
+    for (const term of String(face.unicodeRange).split(",")) {
+      const found = /^U\+([0-9A-F]+)(?:-([0-9A-F]+))?$/i.exec(term.trim());
+      if (found) ranges.push([parseInt(found[1], 16), parseInt(found[2] || found[1], 16)]);
+    }
+    const inside = characters.filter((character) => {
+      const code = character.codePointAt(0);
+      return ranges.some((range) => code >= range[0] && code <= range[1]);
+    });
+    if (inside.length) queue.push({ face, inside, next: 0 });
+  }
+  window.__ffhRangeProbes = (limit) => {
+    let room = limit;
+    for (const item of queue) {
+      if (room <= 0) break;
+      const part = item.inside.slice(item.next, item.next + room);
+      if (!part.length) continue;
+      probeIn(item.face, part.join(""));
+      item.next += part.length;
+      room -= part.length;
+    }
+    return queue.reduce((sum, item) => sum + item.inside.length - item.next, 0);
+  };
+  return queue.reduce((sum, item) => sum + item.inside.length, 0);
+})()
+"""
+RANGE_PROBE_BATCH = 4096
+CMAP_LIMIT = 1 << 20
 
 # Page-side helpers, installed after each load. They keep the matched animations between calls.
 PAGE_HELPERS = r"""
@@ -637,6 +679,41 @@ def pdf_font_names(data: bytes) -> list[str]:
     return names
 
 
+def pdf_characters(data: bytes) -> list[str]:
+    """Return the distinct characters a PDF's character maps say it draws, from its ToUnicode streams."""
+
+    def code_of(digits: bytes) -> bytes:
+        digits = re.sub(rb"\s", b"", digits)
+        return bytes.fromhex(digits[: len(digits) // 2 * 2].decode("ascii"))
+
+    found: set[str] = set()
+    view = memoryview(data)
+    for stream in re.finditer(rb"(?<!end)stream(?:\r\n|\n)", data):
+        inflater = zlib.decompressobj()
+        try:
+            body = inflater.decompress(view[stream.end():], CMAP_LIMIT)
+        except zlib.error:
+            continue
+        if not inflater.eof or b"begincmap" not in body:
+            continue
+        for section in re.finditer(rb"beginbfchar(.*?)endbfchar", body, re.S):
+            for pair in re.finditer(rb"<[0-9A-Fa-f\s]*>\s*<([0-9A-Fa-f\s]*)>", section.group(1)):
+                found.update(code_of(pair.group(1)).decode("utf-16-be", errors="replace"))
+        for section in re.finditer(rb"beginbfrange(.*?)endbfrange", body, re.S):
+            for item in re.finditer(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]*)>|\[([^\]]*)\])", section.group(1)):
+                if item.group(4) is not None:
+                    for entry in re.findall(rb"<([0-9A-Fa-f]*)>", item.group(4)):
+                        found.update(code_of(entry).decode("utf-16-be", errors="replace"))
+                    continue
+                start = code_of(item.group(3))
+                span = int(item.group(2), 16) - int(item.group(1), 16)
+                last = int.from_bytes(start[-2:], "big")
+                for step in range(min(max(span, 0), 0xFFFF) + 1):
+                    unit = ((last + step) & 0xFFFF).to_bytes(2, "big")
+                    found.update((start[:-2] + unit if len(start) >= 2 else start).decode("utf-16-be", errors="replace"))
+    return sorted(found)
+
+
 class Capturer:
     """Captures one spec entry at a time into the staging folder."""
 
@@ -820,11 +897,24 @@ class Capturer:
         self.ready()
         self.page.evaluate(PROBE_FACES)
         self.ready()
+        names = pdf_font_names(data)
         allowed = loaded_font_names(self.page)
-        for name in pdf_font_names(data):
-            if name not in allowed:
-                raise EntryProblem(f"{entry.ident} in print: the PDF sets text in face {name}, "
-                                   "which matches no font file the page loads")
+        missing = [name for name in names if name not in allowed]
+        if missing:
+            # Faces whose unicode-range excludes ASCII show nothing to the probes above, so probe the characters the PDF draws.
+            self.probe_ranges([character for character in pdf_characters(data) if not " " <= character <= "~"])
+            allowed = loaded_font_names(self.page)
+            missing = [name for name in names if name not in allowed]
+        if missing:
+            raise EntryProblem(f"{entry.ident} in print: the PDF sets text in face {missing[0]}, "
+                               "which matches no font file the page loads")
+
+    def probe_ranges(self, characters: list[str]) -> None:
+        """Probe each loaded face with the given characters that lie in its unicode-range, a few thousand at a time."""
+        left = self.page.evaluate(QUEUE_RANGE_PROBES.replace("__CHARACTERS__", json.dumps("".join(characters))))
+        while left:
+            left = self.page.evaluate(f"window.__ffhRangeProbes({RANGE_PROBE_BATCH})")
+            self.ready()
 
     def pdf(self, entry: Entry) -> None:
         # A fresh load, so the PDF shows the page's own look and not the last state or motion seek.

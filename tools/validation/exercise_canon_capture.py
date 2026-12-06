@@ -91,6 +91,18 @@ PAGE_N = box_page("n", "left:40px;top:40px;width:40px;height:40px;background:#ff
 PAGE_S = box_page("s", "left:40px;top:40px;width:40px;height:40px;background:#ff0000;animation:blink 60ms ease-out",
                   "@keyframes blink{from{opacity:0}to{opacity:1}}")
 PAGE_H = text_page("h", "").replace("</body>", "<script>while(true){}</script></body>")
+PAGE_K = text_page("k", "@page{size:640px 400px;margin:48px;@bottom-right{content:counter(page)}}")
+PAGE_O = (
+    '<!doctype html>\n<html><head><meta charset="utf-8"><title>o</title>\n<style>\n'
+    f"{FACE}\n"
+    "html,body{margin:0}body{background:#fff}\n"
+    "@media print{body{background:#fff}}\n"
+    "body *{display:none !important;font-family:serif !important}\n"
+    "@page{size:640px 400px;margin:48px;"
+    '@top-left{content:"Margin";font-family:"Exercise Face"}'
+    '@top-right{content:"Bold";font-family:"Exercise Face";font-weight:bold}}\n'
+    "</style></head>\n<body></body></html>\n"
+)
 
 
 class ExerciseError(Exception):
@@ -140,7 +152,8 @@ def write_pages(temp: Path, font: Path) -> Path:
     pages.mkdir()
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
-                       ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H)):
+                       ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
+                       ("k", PAGE_K), ("o", PAGE_O)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -344,6 +357,7 @@ def scenario_b(temp: Path, browser: str | None) -> None:
         {"id": "c", "page": "pages/c.html", "width": 640, "height": 400},
         entry_of("p", pdf=True),
         entry_of("m", pdf=True),
+        entry_of("k", pdf=True),
         entry_of("q"),
         entry_of("d", states=["bad"]),
         entry_of("t"),
@@ -359,6 +373,7 @@ def scenario_b(temp: Path, browser: str | None) -> None:
     require(not [line for line in lines if line.startswith("a:")], f"B: a has a line in {lines}")
     for prefix in ("p in print: ", "m in print: ", "q: ", "d in state bad: "):
         one_line(lines, prefix, "fallback face")
+    one_line(lines, "k in print: ", "matches no font file the page loads")
     one_line(lines, "w: w--grow.png would be ", "past the browser's 16384 px capture limit")
     require("t: t.png would be 640x17000 px, past the browser's 16384 px capture limit" in lines, f"B: t's line is not in {lines}")
     require(not [line for line in lines if line.startswith("d: ")], f"B: d has a plain line in {lines}")
@@ -404,7 +419,7 @@ def scenario_e(temp: Path, browser: str | None) -> None:
 
 def scenario_f(temp: Path, browser: str | None) -> None:
     out = temp / "out-f"
-    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l")]
+    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l"), entry_of("o", pdf=True)]
     code, envelope = run_capture(write_spec(temp, "f", pages), out, browser)
     require(code == 0 and envelope.get("status") == "complete", f"F: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
     blink: dict[str, Any] = next((item for item in envelope["result"]["captures"] if item.get("motion") == "blink"), {})
@@ -413,6 +428,8 @@ def scenario_f(temp: Path, browser: str | None) -> None:
     check_frames(out / "s--blink.png", is_red, False, True, "F: the blink strip's")
     ihdr = struct.unpack(">II", (out / "l.png").read_bytes()[16:24])
     require(ihdr == (640, 16384), f"F: l.png is {ihdr}")
+    pdfs = [item for item in envelope["result"]["captures"] if item["kind"] == "pdf"]
+    require([item["id"] for item in pdfs] == ["o"] and (out / "o.pdf").is_file(), f"F: the pdf captures are {pdfs}")
 
 
 def scenario_g(temp: Path, browser: str | None) -> None:

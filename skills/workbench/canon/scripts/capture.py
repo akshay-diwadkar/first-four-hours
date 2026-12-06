@@ -13,7 +13,7 @@ Motions are read from the page's running CSS animations and transitions through
 `document.getAnimations()`, captured on a frozen animation timeline; the animation's computed timing,
 never a guess, gives each frame's time.
 Any text glyph rendered in a face not loaded from a font file fails the capture; fonts are also checked
-in states and under print media at the PDF's page size.
+in states and under print media at the PDF's page size, and every face a requested PDF names, page-margin text included, must be one the page loads from a font file.
 An image past 16384 px, a negative delay, or a motion too short to sample fails the capture.
 """
 
@@ -61,6 +61,31 @@ GAP = 16
 MAX_SIZE = 10000
 MAX_IMAGE = 16384
 SHOT_TIMEOUT = 30
+
+# Load every declared face, ignoring the ones that fail to load; a face used only in page margins loads no other way.
+LOAD_FACES = "Promise.allSettled([...document.fonts].map((face) => face.load())).then(() => true)"
+# One probe per loaded face, so the platform-font report names the font file each face comes from.
+PROBE_FACES = r"""
+(() => {
+  const text = Array.from({ length: 94 }, (_, index) => String.fromCharCode(33 + index)).join("");
+  const first = (value) => String(value).trim().split(/\s+/)[0];
+  const host = document.body || document.documentElement;
+  for (const face of document.fonts) {
+    if (face.status !== "loaded") continue;
+    const probe = document.createElement("span");
+    const set = (name, value) => probe.style.setProperty(name, value, "important");
+    set("font-family", '"' + String(face.family).replace(/["'\\]/g, "") + '"');
+    set("font-weight", first(face.weight));
+    set("font-style", String(face.style).startsWith("oblique") ? "oblique" : String(face.style));
+    set("font-stretch", first(face.stretch));
+    set("display", "inline");
+    set("visibility", "visible");
+    probe.textContent = text;
+    host.appendChild(probe);
+  }
+  return true;
+})()
+"""
 
 # Page-side helpers, installed after each load. They keep the matched animations between calls.
 PAGE_HELPERS = r"""
@@ -590,6 +615,28 @@ def find_fallback(page: Connection) -> tuple[str, str] | None:
     return first
 
 
+def loaded_font_names(page: Connection) -> set[str]:
+    """Return the PostScript name of every font file the pierced document's text is set in."""
+    root = page.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
+    names: set[str] = set()
+    for node in walk(root):
+        if node.get("nodeType") != 1 and "pseudoType" not in node:
+            continue
+        for font in page.call("CSS.getPlatformFontsForNode", {"nodeId": node["nodeId"]}).get("fonts", []):
+            if font.get("isCustomFont"):
+                names.add(str(font.get("postScriptName", "")))
+    return names
+
+
+def pdf_font_names(data: bytes) -> list[str]:
+    """Return the font names a PDF's font dictionaries carry, in file order, without their subset tags."""
+    names: list[str] = []
+    for match in re.finditer(rb"/BaseFont\s*/([^\s()<>\[\]{}/%]+)", data):
+        raw = re.sub(rb"#([0-9A-Fa-f]{2})", lambda escape: bytes([int(escape.group(1), 16)]), match.group(1))
+        names.append(re.sub(r"^[A-Z]{6}\+", "", raw.decode("latin-1")))
+    return names
+
+
 class Capturer:
     """Captures one spec entry at a time into the staging folder."""
 
@@ -766,10 +813,26 @@ class Capturer:
                        {"width": strip_width, "height": strip_height, "deviceScaleFactor": 1, "mobile": False})
         return self.shot(entry, file, 0, 0, strip_width, strip_height)
 
+    def check_pdf_faces(self, entry: Entry, data: bytes) -> None:
+        """Fail when the PDF names a font that is no face the page loads from a font file, margin text included."""
+        # Print media can unload faces on a page with media rules, so load them again before probing.
+        self.page.evaluate(LOAD_FACES)
+        self.ready()
+        self.page.evaluate(PROBE_FACES)
+        self.ready()
+        allowed = loaded_font_names(self.page)
+        for name in pdf_font_names(data):
+            if name not in allowed:
+                raise EntryProblem(f"{entry.ident} in print: the PDF sets text in face {name}, "
+                                   "which matches no font file the page loads")
+
     def pdf(self, entry: Entry) -> None:
         # A fresh load, so the PDF shows the page's own look and not the last state or motion seek.
         self.load(entry)
         self.settle()
+        # Text only in a page margin never loads its face on its own, so it would print in a fallback face.
+        self.page.evaluate(LOAD_FACES)
+        self.ready()
         data = base64.b64decode(self.page.call("Page.printToPDF", {
             "preferCSSPageSize": True, "printBackground": True, "scale": 1,
             "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
@@ -786,6 +849,7 @@ class Capturer:
             self.page.call("Emulation.setEmulatedMedia", {"media": "print"})
             self.ready()
             self.check_fonts(f"{entry.ident} in print")
+            self.check_pdf_faces(entry, data)
         finally:
             self.restore("Emulation.setEmulatedMedia", {"media": ""})
         name = self.write(f"{entry.ident}.pdf", data)

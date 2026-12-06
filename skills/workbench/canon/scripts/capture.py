@@ -10,8 +10,11 @@ the state's name on the `<html>` element, so a page styles a state with a rule s
 `html[data-capture-state=open] .panel { ... }`.
 
 Motions are read from the page's running CSS animations and transitions through
-`document.getAnimations()`; the animation's computed timing, never a guess, gives each frame's time.
-Any text glyph rendered in a face not loaded from a font file fails the capture.
+`document.getAnimations()`, captured on a frozen animation timeline; the animation's computed timing,
+never a guess, gives each frame's time.
+Any text glyph rendered in a face not loaded from a font file fails the capture; fonts are also checked
+in states and under print media at the PDF's page size.
+An image past 16384 px, a negative delay, or a motion too short to sample fails the capture.
 """
 
 from __future__ import annotations
@@ -56,6 +59,8 @@ FRAME_COUNT = 5
 PAD = 24
 GAP = 16
 MAX_SIZE = 10000
+MAX_IMAGE = 16384
+SHOT_TIMEOUT = 30
 
 # Page-side helpers, installed after each load. They keep the matched animations between calls.
 PAGE_HELPERS = r"""
@@ -127,6 +132,10 @@ class CaptureError(Exception):
 
 class ProtocolReply(CaptureError):
     """The browser answered a DevTools call with an error."""
+
+
+class NoReply(CaptureError):
+    """The browser gave no answer to a DevTools call in time."""
 
 
 class EntryProblem(Exception):
@@ -436,7 +445,7 @@ class Connection:
         while True:
             message = self.receive(deadline)
             if message is None:
-                raise CaptureError(f"{method} got no reply within {timeout:g} s")
+                raise NoReply(f"{method} got no reply within {timeout:g} s")
             if message.get("id") == ident:
                 if "error" in message:
                     raise ProtocolReply(f"{method} failed: {message['error']}")
@@ -512,6 +521,7 @@ class Browser(Connection):
         self.call("Page.enable")
         self.call("DOM.enable")
         self.call("CSS.enable")
+        self.call("Animation.enable")
         self.call("Emulation.setScrollbarsHidden", {"hidden": True})
 
     def close(self) -> None:
@@ -612,17 +622,29 @@ class Capturer:
         size = self.page.call("Page.getLayoutMetrics")["cssContentSize"]
         return math.ceil(size["width"]), math.ceil(size["height"])
 
-    def shot(self, x: int, y: int, width: int, height: int) -> bytes:
+    def shot(self, entry: Entry, file: str, x: int, y: int, width: int, height: int) -> bytes:
+        if width > MAX_IMAGE or height > MAX_IMAGE:
+            raise EntryProblem(f"{entry.ident}: {file} would be {width}x{height} px, past the browser's {MAX_IMAGE} px capture limit")
         clip = {"x": x, "y": y, "width": width, "height": height, "scale": 1}
-        data = self.page.call("Page.captureScreenshot",
-                              {"format": "png", "captureBeyondViewport": True, "clip": clip})["data"]
+        try:
+            data = self.page.call("Page.captureScreenshot",
+                                  {"format": "png", "captureBeyondViewport": True, "clip": clip},
+                                  timeout=SHOT_TIMEOUT)["data"]
+        except NoReply as exc:
+            raise CaptureError(f"{entry.ident}: {file} ({width}x{height} px) got no screenshot within {SHOT_TIMEOUT} s") from exc
         return base64.b64decode(data)
 
-    def check_fonts(self, entry: Entry, state: str | None) -> None:
+    def check_fonts(self, label: str) -> None:
         found = find_fallback(self.page)
         if found is not None:
-            where = entry.ident if state is None else f"{entry.ident} in state {state}"
-            raise EntryProblem(f'{where}: text "{found[0]}" renders in fallback face {found[1]}')
+            raise EntryProblem(f'{label}: text "{found[0]}" renders in fallback face {found[1]}')
+
+    def restore(self, method: str, params: dict[str, Any]) -> None:
+        """Undo an emulation setting without letting a failure here replace the error being reported."""
+        try:
+            self.page.call(method, params)
+        except (CaptureError, OSError):
+            pass
 
     def write(self, name: str, data: bytes) -> str:
         (self.staging / name).write_bytes(data)
@@ -631,21 +653,30 @@ class Capturer:
     def look(self, entry: Entry) -> None:
         self.load(entry)
         self.settle()
-        self.check_fonts(entry, None)
+        self.check_fonts(entry.ident)
         width, height = self.content_size()
-        name = self.write(f"{entry.ident}.png", self.shot(0, 0, width, height))
+        file = f"{entry.ident}.png"
+        name = self.write(file, self.shot(entry, file, 0, 0, width, height))
         self.captures.append({"id": entry.ident, "kind": "look", "file": name})
 
     def state(self, entry: Entry, state: str) -> None:
         self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(state)})")
         self.ready()
         self.settle()
-        self.check_fonts(entry, state)
+        self.check_fonts(f"{entry.ident} in state {state}")
         width, height = self.content_size()
-        name = self.write(f"{entry.ident}--{state}.png", self.shot(0, 0, width, height))
+        file = f"{entry.ident}--{state}.png"
+        name = self.write(file, self.shot(entry, file, 0, 0, width, height))
         self.captures.append({"id": entry.ident, "kind": "state", "file": name, "state": state})
 
     def motion(self, entry: Entry, motion: Motion) -> None:
+        self.page.call("Animation.setPlaybackRate", {"playbackRate": 0})
+        try:
+            self.capture_motion(entry, motion)
+        finally:
+            self.restore("Animation.setPlaybackRate", {"playbackRate": 1})
+
+    def capture_motion(self, entry: Entry, motion: Motion) -> None:
         self.load(entry)
         if motion.state is not None:
             self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(motion.state)})")
@@ -664,10 +695,16 @@ class Capturer:
         delay = float(first["delay"])
         duration = float(first["duration"])
         end = delay + duration
+        if number(delay) < 0:
+            raise EntryProblem(f"{entry.ident}: motion {motion.name} has a negative delay of {number(delay)} ms, "
+                               "which a verdict's motion timing cannot carry")
         if not end > 0:
             raise EntryProblem(f"{entry.ident}: motion {motion.name} ends at {number(end)} ms, which is not above 0")
         times = [round(end * index / FRAME_COUNT, 3) for index in range(FRAME_COUNT + 1)]
         times[-1] = end
+        frames_ms = [number(moment) for moment in times]
+        if any(later <= earlier for earlier, later in zip(frames_ms, frames_ms[1:])):
+            raise EntryProblem(f"{entry.ident}: motion {motion.name} ends at {number(end)} ms, too short for six distinct frame times")
         self.page.evaluate("window.__ffhCapture.prepare()")
         union: list[float] | None = None
         for moment in times:
@@ -683,20 +720,21 @@ class Capturer:
         right = min(content_width, math.ceil(union[2] + PAD))
         bottom = min(content_height, math.ceil(union[3] + PAD))
         width, height = max(1, right - left), max(1, bottom - top)
+        file = f"{entry.ident}--{motion.name}.png"
         frames: list[bytes] = []
         for moment in times:
             self.page.evaluate(f"window.__ffhCapture.seek({json.dumps(moment)})")
-            frames.append(self.shot(left, top, width, height))
-        frames_ms = [number(moment) for moment in times]
+            frames.append(self.shot(entry, file, left, top, width, height))
         easing = str(first["easing"])
         header = f"{motion.name} · duration {number(duration)} ms · delay {number(delay)} ms · easing {easing}"
-        strip = self.strip(header, frames, frames_ms, width, height)
-        name = self.write(f"{entry.ident}--{motion.name}.png", strip)
+        strip = self.strip(entry, file, header, frames, frames_ms, width, height)
+        name = self.write(file, strip)
         self.captures.append({"id": entry.ident, "kind": "motion", "file": name, "motion": motion.name,
                               "frames_ms": frames_ms, "duration_ms": number(duration), "delay_ms": number(delay),
                               "easing": easing})
 
-    def strip(self, header: str, frames: list[bytes], frames_ms: list[int | float], width: int, height: int) -> bytes:
+    def strip(self, entry: Entry, file: str, header: str, frames: list[bytes], frames_ms: list[int | float],
+              width: int, height: int) -> bytes:
         self.strips += 1
         folder = self.temp / f"strip-{self.strips}"
         folder.mkdir()
@@ -726,17 +764,31 @@ class Capturer:
         strip_width, strip_height = int(size[0]), int(size[1])
         self.page.call("Emulation.setDeviceMetricsOverride",
                        {"width": strip_width, "height": strip_height, "deviceScaleFactor": 1, "mobile": False})
-        return self.shot(0, 0, strip_width, strip_height)
+        return self.shot(entry, file, 0, 0, strip_width, strip_height)
 
     def pdf(self, entry: Entry) -> None:
         # A fresh load, so the PDF shows the page's own look and not the last state or motion seek.
         self.load(entry)
         self.settle()
-        data = self.page.call("Page.printToPDF", {
+        data = base64.b64decode(self.page.call("Page.printToPDF", {
             "preferCSSPageSize": True, "printBackground": True, "scale": 1,
             "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
-        }, timeout=60)["data"]
-        name = self.write(f"{entry.ident}.pdf", base64.b64decode(data))
+        }, timeout=60)["data"])
+        box = re.search(rb"/MediaBox\s*\[([^\]]*)\]", data)
+        points = [float(item) for item in re.findall(rb"-?\d+(?:\.\d+)?", box.group(1))] if box else []
+        if len(points) != 4:
+            raise EntryProblem(f"{entry.ident}: the PDF names no page size")
+        # The PDF's page is in points; a CSS px is 3/4 pt. Check the fonts at that page, in print media.
+        width, height = round((points[2] - points[0]) * 4 / 3), round((points[3] - points[1]) * 4 / 3)
+        try:
+            self.page.call("Emulation.setDeviceMetricsOverride",
+                           {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+            self.page.call("Emulation.setEmulatedMedia", {"media": "print"})
+            self.ready()
+            self.check_fonts(f"{entry.ident} in print")
+        finally:
+            self.restore("Emulation.setEmulatedMedia", {"media": ""})
+        name = self.write(f"{entry.ident}.pdf", data)
         self.captures.append({"id": entry.ident, "kind": "pdf", "file": name})
 
     def entry(self, entry: Entry) -> None:
@@ -762,22 +814,23 @@ def run(arguments: argparse.Namespace) -> int:
         print("\n".join(problems))
         return 1
     staging: Path | None = None
-    session: Browser | None = None
     try:
         staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.capture-", dir=out.parent))
         with tempfile.TemporaryDirectory(prefix="canon-capture-", ignore_cleanup_errors=True) as temporary:
             temp = Path(temporary)
             (temp / "profile").mkdir()
             session = Browser(browser, temp / "profile")
-            session.connect()
-            product = str(session.call("Browser.getVersion").get("product", "an unknown browser"))
-            capturer = Capturer(session, staging, temp)
-            for entry in entries:
-                try:
-                    capturer.entry(entry)
-                except EntryProblem as problem:
-                    problems.append(str(problem))
-            session.close()
+            try:
+                session.connect()
+                product = str(session.call("Browser.getVersion").get("product", "an unknown browser"))
+                capturer = Capturer(session, staging, temp)
+                for entry in entries:
+                    try:
+                        capturer.entry(entry)
+                    except EntryProblem as problem:
+                        problems.append(str(problem))
+            finally:
+                session.close()
         if problems:
             print("\n".join(problems))
             return 1
@@ -793,8 +846,6 @@ def run(arguments: argparse.Namespace) -> int:
         print("\n".join([*problems, f"browser: {exc}"]))
         return 1
     finally:
-        if session is not None:
-            session.close()
         if staging is not None and staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
 

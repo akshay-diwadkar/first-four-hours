@@ -36,7 +36,7 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
-SCENARIOS = 5
+SCENARIOS = 7
 
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
@@ -62,6 +62,35 @@ PAGE_C = """<!doctype html>
 <style>.x::before{content:"Fallback";font-family:"No Such Exercise Family",serif}</style></head>
 <body><div class="x"></div></body></html>
 """
+NF = 'font-family:"No Such Exercise Family",serif'
+FACE = '@font-face{font-family:"Exercise Face";src:url("face.ttf")}'
+TEXT_BODY = 'html,body{margin:0}body{display:flow-root;box-sizing:border-box;background:#fff;font:24px "Exercise Face"}p{margin:24px 40px}'
+
+
+def text_page(title: str, css: str) -> str:
+    return (f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n{FACE}\n{TEXT_BODY}\n{css}\n'
+            f"</style></head>\n<body><p>Capture exercise</p></body></html>\n")
+
+
+def box_page(title: str, box: str, css: str) -> str:
+    return (f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n{FACE}\n'
+            f'html,body{{margin:0}}body{{background:#fff;font:24px "Exercise Face"}}\n#box{{position:absolute;{box}}}\n{css}\n'
+            f'</style></head>\n<body><div id="box"></div></body></html>\n')
+
+
+PAGE_P = text_page("p", f"@media print{{p{{{NF}}}}}")
+PAGE_M = text_page("m", f"@media print and (min-width:700px){{p{{{NF}}}}}")
+PAGE_Q = text_page("q", f"@media screen{{p{{{NF}}}}}")
+PAGE_D = text_page("d", f"html[data-capture-state=bad] p{{{NF}}}")
+PAGE_T = text_page("t", "body{height:17000px}")
+PAGE_L = text_page("l", "body{height:16384px}")
+PAGE_W = box_page("w", "left:0;top:40px;width:3000px;height:40px;background:#ff0000;animation:grow 400ms linear both",
+                  "@keyframes grow{from{opacity:0}to{opacity:1}}")
+PAGE_N = box_page("n", "left:40px;top:40px;width:40px;height:40px;background:#ff0000;animation:late 400ms linear -100ms both",
+                  "@keyframes late{from{transform:translateX(0)}to{transform:translateX(100px)}}")
+PAGE_S = box_page("s", "left:40px;top:40px;width:40px;height:40px;background:#ff0000;animation:blink 60ms ease-out",
+                  "@keyframes blink{from{opacity:0}to{opacity:1}}")
+PAGE_H = text_page("h", "").replace("</body>", "<script>while(true){}</script></body>")
 
 
 class ExerciseError(Exception):
@@ -110,13 +139,18 @@ def write_pages(temp: Path, font: Path) -> Path:
     pages = temp / "pages"
     pages.mkdir()
     shutil.copyfile(font, pages / "face.ttf")
-    for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C)):
+    for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
+                       ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
 
 def entry_a(motions: list[dict[str, str]]) -> dict[str, Any]:
     return {"id": "a", "page": "pages/a.html", "width": 640, "height": 400, "states": ["alt"], "motions": motions, "pdf": True}
+
+
+def entry_of(ident: str, width: int = 640, **extra: Any) -> dict[str, Any]:
+    return {"id": ident, "page": f"pages/{ident}.html", "width": width, "height": 400, **extra}
 
 
 MOTIONS_A = [{"name": "slide", "animation": "slide"}, {"name": "fade", "animation": "opacity", "state": "alt"}]
@@ -215,6 +249,31 @@ def has_dark(row: bytearray, channels: int, first: int, last: int) -> bool:
     return any(max(row[x * channels:x * channels + 3]) < 100 for x in range(first, last))
 
 
+def is_blue(r: int, g: int, b: int) -> bool:
+    return b > 200 and r < 60 and g < 60
+
+
+def is_red(r: int, g: int, b: int) -> bool:
+    return r > 200 and g < 60 and b < 60
+
+
+def span_has(rows: list[bytearray], channels: int, first: int, last: int, test: Any) -> bool:
+    return any(test(row[x * channels], row[x * channels + 1], row[x * channels + 2]) for row in rows for x in range(first, last))
+
+
+def pixel(rows: list[bytearray], channels: int, x: int, y: int) -> tuple[int, int, int]:
+    return rows[y][x * channels], rows[y][x * channels + 1], rows[y][x * channels + 2]
+
+
+def check_frames(path: Path, colour: Any, expect_first: bool, expect_last: bool, what: str) -> None:
+    """Frame i of a strip spans x from 16 + i * 104 for 88 px; test the first and the last frame for a colour."""
+    _, _, channels, rows = decode_png(path.read_bytes())
+    for index, expected in ((0, expect_first), (5, expect_last)):
+        first = 16 + index * 104
+        found = span_has(rows, channels, first, first + 88, colour)
+        require(found == expected, f"{what} frame {index} {'lacks' if expected else 'holds'} the colour it should {'hold' if expected else 'lack'}")
+
+
 def numbers_of(text: str) -> list[float]:
     return [float(item) for item in re.findall(r"-?\d+(?:\.\d+)?", text)]
 
@@ -265,7 +324,17 @@ def scenario_a(temp: Path, browser: str | None) -> str:
     require(fade["frames_ms"] == [0, 70, 140, 210, 280, 350] and fade["duration_ms"] == 300 and fade["delay_ms"] == 50
             and numbers_of(fade["easing"]) == [0.2, 0, 0, 1], f"A: fade reports {fade}")
     check_strip(out / "a--slide.png", [0, 100, 200, 300, 400, 500])
+    _, _, channels, rows = decode_png((out / "a.png").read_bytes())
+    require(is_blue(*pixel(rows, channels, 60, 440)), f"A: a.png at (60, 440) is {pixel(rows, channels, 60, 440)}, not pure blue")
+    _, _, channels, rows = decode_png((out / "a--alt.png").read_bytes())
+    require(min(pixel(rows, channels, 60, 440)) > 200, f"A: a--alt.png at (60, 440) is {pixel(rows, channels, 60, 440)}, not light")
+    check_frames(out / "a--fade.png", is_blue, True, False, "A: the fade strip's")
     return str(report["browser"])
+
+
+def one_line(lines: list[str], prefix: str, *contains: str) -> None:
+    matching = [line for line in lines if line.startswith(prefix)]
+    require(len(matching) == 1 and all(text in matching[0] for text in contains), f"B: the lines starting {prefix!r} are {matching}")
 
 
 def scenario_b(temp: Path, browser: str | None) -> None:
@@ -273,6 +342,12 @@ def scenario_b(temp: Path, browser: str | None) -> None:
         {"id": "a", "page": "pages/a.html", "width": 640, "height": 400},
         {"id": "b", "page": "pages/b.html", "width": 640, "height": 400},
         {"id": "c", "page": "pages/c.html", "width": 640, "height": 400},
+        entry_of("p", pdf=True),
+        entry_of("m", pdf=True),
+        entry_of("q"),
+        entry_of("d", states=["bad"]),
+        entry_of("t"),
+        entry_of("w", 3200, motions=[{"name": "grow", "animation": "grow"}]),
     ]
     out = temp / "out-b"
     code, envelope = run_capture(write_spec(temp, "b", pages), out, browser)
@@ -282,6 +357,11 @@ def scenario_b(temp: Path, browser: str | None) -> None:
     require(len(b_lines) == 1 and "Fallback \u2192 face" in b_lines[0] and "fallback face" in b_lines[0], f"B: b's lines are {b_lines}")
     require(len([line for line in lines if line.startswith("c: ")]) == 1, f"B: c's lines are {lines}")
     require(not [line for line in lines if line.startswith("a:")], f"B: a has a line in {lines}")
+    for prefix in ("p in print: ", "m in print: ", "q: ", "d in state bad: "):
+        one_line(lines, prefix, "fallback face")
+    one_line(lines, "w: w--grow.png would be ", "past the browser's 16384 px capture limit")
+    require("t: t.png would be 640x17000 px, past the browser's 16384 px capture limit" in lines, f"B: t's line is not in {lines}")
+    require(not [line for line in lines if line.startswith("d: ")], f"B: d has a plain line in {lines}")
     left = sorted(path.name for path in temp.iterdir() if path.name == out.name or ".capture-" in path.name)
     require(not left, f"B: the parent still holds {left}")
 
@@ -298,10 +378,13 @@ def scenario_c(temp: Path, browser: str | None) -> None:
 def scenario_d(temp: Path, browser: str | None) -> None:
     out = temp / "out-d"
     motions = [*MOTIONS_A, {"name": "ghost", "animation": "ghost"}]
-    code, envelope = run_capture(write_spec(temp, "d", [entry_a(motions)]), out, browser)
+    pages = [entry_a(motions), entry_of("n", motions=[{"name": "late", "animation": "late"}])]
+    code, envelope = run_capture(write_spec(temp, "d", pages), out, browser)
     require(code == 3 and envelope.get("status") == "blocked", f"D: exit {code}, status {envelope.get('status')!r}")
     wanted = "a: motion ghost matches no running animation named ghost"
     require(wanted in problem_lines(envelope), f"D: lines are {problem_lines(envelope)}")
+    negative = "n: motion late has a negative delay of -100 ms, which a verdict's motion timing cannot carry"
+    require(negative in problem_lines(envelope), f"D: lines are {problem_lines(envelope)}")
     require(not out.exists(), "D: out exists")
 
 
@@ -319,6 +402,35 @@ def scenario_e(temp: Path, browser: str | None) -> None:
             shutil.rmtree(out, ignore_errors=True)
 
 
+def scenario_f(temp: Path, browser: str | None) -> None:
+    out = temp / "out-f"
+    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l")]
+    code, envelope = run_capture(write_spec(temp, "f", pages), out, browser)
+    require(code == 0 and envelope.get("status") == "complete", f"F: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    blink: dict[str, Any] = next((item for item in envelope["result"]["captures"] if item.get("motion") == "blink"), {})
+    require(blink.get("frames_ms") == [0, 12, 24, 36, 48, 60] and blink.get("duration_ms") == 60 and blink.get("delay_ms") == 0
+            and blink.get("easing") == "ease-out", f"F: blink reports {blink}")
+    check_frames(out / "s--blink.png", is_red, False, True, "F: the blink strip's")
+    ihdr = struct.unpack(">II", (out / "l.png").read_bytes()[16:24])
+    require(ihdr == (640, 16384), f"F: l.png is {ihdr}")
+
+
+def scenario_g(temp: Path, browser: str | None) -> None:
+    def stray() -> set[str]:
+        return {path.name for path in Path(tempfile.gettempdir()).iterdir()
+                if path.name.startswith("canon-capture-") and not path.name.startswith("canon-capture-exercise-")}
+
+    before = stray()
+    out = temp / "out-g"
+    code, envelope = run_capture(write_spec(temp, "g", [entry_of("h")]), out, browser)
+    left = sorted(stray() - before)
+    for name in left:
+        shutil.rmtree(Path(tempfile.gettempdir()) / name, ignore_errors=True)
+    require(code == 3 and envelope.get("status") == "blocked", f"G: exit {code}, status {envelope.get('status')!r}")
+    require(any("did not finish loading within 20 s" in line for line in problem_lines(envelope)), f"G: lines are {problem_lines(envelope)}")
+    require(not left, f"G: the capture left {left} in the temporary folder")
+
+
 def exercise(browser: str | None, font: str | None) -> str:
     face = find_font(font)
     with tempfile.TemporaryDirectory(prefix="canon-capture-exercise-", ignore_cleanup_errors=True) as temporary:
@@ -329,6 +441,8 @@ def exercise(browser: str | None, font: str | None) -> str:
         scenario_c(temp, browser)
         scenario_d(temp, browser)
         scenario_e(temp, browser)
+        scenario_f(temp, browser)
+        scenario_g(temp, browser)
     return product
 
 

@@ -226,6 +226,55 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     def read_labelled(spec, budget=None):
         return read_many([spec], budget)
 
+    # Every read of a native-only file names the native file reader; plain text files carry no note.
+    native = tmp_path / "native"
+    native.mkdir()
+    for name, content in {
+        "big.PDF": "x" * 100 + "\n",
+        "big.txt": "x" * 100 + "\n",
+        "a.txt": "plain\n",
+        "n.ipynb": '{"cells": []}\n',
+        "m.ipynb": '{"cells": [1]}\n',
+        "locked.png": "short\n",
+        "locked.txt": "short\n",
+    }.items():
+        (native / name).write_text(content, encoding="utf-8")
+    (native / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00\n")
+    with monkeypatch.context() as m:
+        m.setattr(reader, "MAX_FILE_BYTES", 64)
+        notebook, moved = read_many(["n.ipynb", "m.ipynb"], root=native.resolve())
+        (native / "m.ipynb").write_text('{"cells": [2]}\n', encoding="utf-8")
+        specs = [
+            "big.PDF", "big.txt", "a.txt", "a.txt:1-1", "n.ipynb:1-1", "n.ipynb@outline", "n.ipynb@grep:cells",
+            "n.ipynb@grep:zzz", "n.ipynb@block:cells", "n.ipynb@context:cells:1", "n.ipynb@target:1-1",
+            "n.ipynb@raw:1-1", {"path": "n.ipynb", "max_bytes": 8}, "n.ipynb@list",
+            {"path": "n.ipynb", "since": notebook.hash[:12]}, {"handle": notebook.handle},
+            {"handle": moved.handle}, {"compare": ["shot.png", "shot.png"]},
+            {"compare": ["n.ipynb", "m.ipynb"]}, {"compare": ["a.txt", "a.txt"]},
+            str((tmp_path / "out.png").resolve()), str((tmp_path / "out.txt").resolve()),
+        ]
+        results = read_many(specs, root=native.resolve())
+        assert [(r.status, "native file reader" in (r.message or "")) for r in results] == [
+            ("error", True), ("error", False), ("ok", False), ("ok", False), ("ok", True), ("ok", True),
+            ("ok", True), ("no_match", True), ("ok", True), ("ok", True), ("ok", True), ("ok", True),
+            ("truncated", True), ("ok", True), ("unchanged", True), ("ok", True), ("stale", True),
+            ("error", True), ("ok", True), ("ok", False), ("error", True), ("error", False),
+        ]
+        assert "body truncated" in results[12].message
+        original_read_bytes = Path.read_bytes
+
+        def locked_read_bytes(self):
+            if self.name in ("locked.png", "locked.txt"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return original_read_bytes(self)
+
+        with monkeypatch.context() as inner:
+            inner.setattr(Path, "read_bytes", locked_read_bytes)
+            locked_png, locked_txt = read_many(["locked.png", "locked.txt"], root=native.resolve())
+        assert (locked_png.status, locked_txt.status) == ("error", "error")
+        assert "PermissionError" in locked_png.message and "native file reader" in locked_png.message
+        assert "PermissionError" in locked_txt.message and "native file reader" not in locked_txt.message
+
     def alias_text(name):
         record = alias_store.resolve(alias_root, name)
         if record is None:

@@ -118,6 +118,7 @@ def range_page(title: str, unicode_range: str, text: str) -> str:
 
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
 PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
+PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
 
 
 class ExerciseError(Exception):
@@ -168,7 +169,7 @@ def write_pages(temp: Path, font: Path) -> Path:
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
-                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V)):
+                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -373,6 +374,7 @@ def scenario_b(temp: Path, browser: str | None) -> None:
         entry_of("p", pdf=True),
         entry_of("m", pdf=True),
         entry_of("k", pdf=True),
+        entry_of("x", pdf=True),
         entry_of("q"),
         entry_of("d", states=["bad"]),
         entry_of("t"),
@@ -389,6 +391,7 @@ def scenario_b(temp: Path, browser: str | None) -> None:
     for prefix in ("p in print: ", "m in print: ", "q: ", "d in state bad: "):
         one_line(lines, prefix, "fallback face")
     one_line(lines, "k in print: ", "matches no font file the page loads")
+    one_line(lines, "x in print: ", "matches no font file the page loads")
     one_line(lines, "w: w--grow.png would be ", "past the browser's 16384 px capture limit")
     require("t: t.png would be 640x17000 px, past the browser's 16384 px capture limit" in lines, f"B: t's line is not in {lines}")
     require(not [line for line in lines if line.startswith("d: ")], f"B: d has a plain line in {lines}")

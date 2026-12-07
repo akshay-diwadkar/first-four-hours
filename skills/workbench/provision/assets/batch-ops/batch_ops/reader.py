@@ -48,6 +48,10 @@ REPORT_LINES_BYTES = 512  # a report's title, budget, held-back, coverage and no
 CUT_NOTE_BYTES = 192  # what cutting an item adds to its block: its truncation message and next: spec
 FIRST_ITEM_MIN_BYTES = 512  # the room the first item in order gets at least, so a crowded report still shows it
 VCS_DIRS = {".git", ".hg", ".svn"}
+NATIVE_ONLY = frozenset(  # file types the agent's native reader handles: images, PDFs, notebooks
+    json.loads((Path(__file__).resolve().parent.parent / "native-only.json").read_text(encoding="utf-8"))["extensions"]
+)
+NATIVE_READER_NOTE = "images, PDFs, and notebooks are rendered by your native file reader"
 EACH_SOURCES = ("glob", "grep", "git_changed", "git_cochange")  # reads whose `found` an each read expands
 EACH_CALL_CAP = 32
 
@@ -420,11 +424,13 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
 
     data = path.read_bytes()
     info = decode_bytes(data, req.encoding)
+    native = path.suffix.lower() in NATIVE_ONLY
     if info.binary:
         return ReadResult(
             id="read", kind="file", label=req.label, status="binary", path=display,
             bytes_total=info.bytes_total,
-            message="binary data (NUL bytes); inspect it with a command through the run tool",
+            message=(f"binary data (NUL bytes); {NATIVE_READER_NOTE}, so read it with that tool" if native
+                     else "binary data (NUL bytes); inspect it with a command through the run tool"),
         )
 
     sha = sha256_bytes(data)
@@ -609,6 +615,9 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
         message = f"{message}; {meta['block_capped']}" if message else str(meta["block_capped"])
     if info.mixed_eol:
         meta["mixed_eol_note"] = "mixed line endings preserved"
+    if native and mode == "auto":
+        note = f"{NATIVE_READER_NOTE}; this shows the file's raw text"
+        message = f"{message}; {note}" if message else note
 
     shown = len(body.encode("utf-8", errors="replace"))
     meta["handle"] = handle

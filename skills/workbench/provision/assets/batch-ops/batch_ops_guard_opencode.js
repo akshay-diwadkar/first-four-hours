@@ -1,8 +1,9 @@
 // First Four Hours batch-ops guard for OpenCode, copied into the plugins folder by Provision.
 // While batch-ops is connected, it refuses the primary agent's native file and shell tools inside
-// the project, naming the batch-ops tool to use. Subagents, files outside the project, background
-// shell commands, and the plan agent's shell keep native tools, and anything the guard cannot read
-// or recognize allows the call, so it never strands an agent that has no batch-ops tools.
+// the project, naming the batch-ops tool to use. Subagents, files outside the project, images, PDFs,
+// and notebooks, background shell commands, and the plan agent's shell keep native tools, and anything
+// the guard cannot read or recognize allows the call, so it never strands an agent that has no batch-ops
+// tools.
 import path from "node:path"
 
 const USE = {
@@ -14,6 +15,9 @@ const USE = {
   patch: "batch-ops_batch_edit",
   shell: "batch-ops_batch_run",
 }
+// The extensions of native-only.json (images, PDFs, notebooks), which keep the native read tool. Copied
+// here because Provision copies this plugin file alone into the plugins folder.
+const NATIVE_ONLY = new Set([".bmp", ".gif", ".ipynb", ".jpeg", ".jpg", ".pdf", ".png", ".webp"])
 const PATCH = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm
 
 function inside(root, target) {
@@ -35,6 +39,7 @@ export default {
       let refuse = false
       try {
         const input = event.input ?? {}
+        if (event.tool === "read" && NATIVE_ONLY.has(path.extname(String(input.path ?? input.filePath ?? "")).toLowerCase())) return
         if (event.tool === "shell" && (input.background || event.agent === "plan")) return
         const root = ctx.location.project?.directory ?? ctx.location.directory
         const paths = targets(event.tool, input)

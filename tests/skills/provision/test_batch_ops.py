@@ -233,6 +233,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         "big.PDF": "x" * 100 + "\n",
         "big.txt": "x" * 100 + "\n",
         "a.txt": "plain\n",
+        "b.txt": "first\n",
         "n.ipynb": '{"cells": []}\n',
         "m.ipynb": '{"cells": [1]}\n',
         "locked.png": "short\n",
@@ -240,10 +241,12 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     }.items():
         (native / name).write_text(content, encoding="utf-8")
     (native / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00\n")
+    (native / "blob.bin").write_bytes(b"\x00\x01\n")
     with monkeypatch.context() as m:
         m.setattr(reader, "MAX_FILE_BYTES", 64)
-        notebook, moved = read_many(["n.ipynb", "m.ipynb"], root=native.resolve())
+        notebook, moved, plain, first = read_many(["n.ipynb", "m.ipynb", "a.txt", "b.txt"], root=native.resolve())
         (native / "m.ipynb").write_text('{"cells": [2]}\n', encoding="utf-8")
+        (native / "b.txt").write_text("second\n", encoding="utf-8")
         specs = [
             "big.PDF", "big.txt", "a.txt", "a.txt:1-1", "n.ipynb:1-1", "n.ipynb@outline", "n.ipynb@grep:cells",
             "n.ipynb@grep:zzz", "n.ipynb@block:cells", "n.ipynb@context:cells:1", "n.ipynb@target:1-1",
@@ -252,6 +255,9 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
             {"handle": moved.handle}, {"compare": ["shot.png", "shot.png"]},
             {"compare": ["n.ipynb", "m.ipynb"]}, {"compare": ["a.txt", "a.txt"]},
             str((tmp_path / "out.png").resolve()), str((tmp_path / "out.txt").resolve()),
+            "a.txt@list", {"path": "a.txt", "since": plain.hash[:12]}, {"handle": plain.handle},
+            {"handle": first.handle}, {"compare": ["blob.bin", "blob.bin"]}, "a.txt@outline", "a.txt@grep:plain",
+            "a.txt@block:plain", "a.txt@context:plain:1", "a.txt@target:1-1", "a.txt@raw:1-1",
         ]
         results = read_many(specs, root=native.resolve())
         assert [(r.status, "native file reader" in (r.message or "")) for r in results] == [
@@ -259,6 +265,8 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
             ("ok", True), ("no_match", True), ("ok", True), ("ok", True), ("ok", True), ("ok", True),
             ("truncated", True), ("ok", True), ("unchanged", True), ("ok", True), ("stale", True),
             ("error", True), ("ok", True), ("ok", False), ("error", True), ("error", False),
+            ("ok", False), ("unchanged", False), ("ok", False), ("stale", False), ("error", False),
+            ("ok", False), ("ok", False), ("ok", False), ("ok", False), ("ok", False), ("ok", False),
         ]
         assert "body truncated" in results[12].message
         original_read_bytes = Path.read_bytes
@@ -1362,7 +1370,10 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
 
     denied = agent(inside)
     assert denied["permissionDecision"] == "deny" and "mcp__batch-ops__batch_read" in denied["permissionDecisionReason"]
-    assert agent({"file_path": str(tmp_path / "outside.txt")})["permissionDecision"] == "deny"
+    outside_denied = agent({"file_path": str(tmp_path / "outside.txt")})
+    assert outside_denied["permissionDecision"] == "deny"
+    assert "mcp__batch-ops__batch_read" in outside_denied["permissionDecisionReason"]
+    assert "allow_outside" not in outside_denied["permissionDecisionReason"]
     assert agent({"file_path": str(project / "shot.PNG")}) is None  # only the native-only types keep the native reader
     assert agent(inside, guard_path=moved) is None
     with transcript.open("a", encoding="utf-8") as stream:

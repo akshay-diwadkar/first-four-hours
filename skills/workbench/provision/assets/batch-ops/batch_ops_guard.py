@@ -111,7 +111,7 @@ def refusal(event: dict[str, Any], codex: bool = False, agent: bool = False) -> 
             return None
         return (
             f"This agent reads only images, PDFs, and notebooks natively, so Read of {path} goes through "
-            f"{USE['Read']}; pass allow_outside: true for a file outside the project. "
+            f"{USE['Read']}. "
             "If batch-ops calls fail, tell the user rather than retrying natively."
         )
     use = (CODEX_USE if codex else USE).get(tool)

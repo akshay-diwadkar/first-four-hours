@@ -226,6 +226,63 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     def read_labelled(spec, budget=None):
         return read_many([spec], budget)
 
+    # Every read of a native-only file names the native file reader; plain text files carry no note.
+    native = tmp_path / "native"
+    native.mkdir()
+    for name, content in {
+        "big.PDF": "x" * 100 + "\n",
+        "big.txt": "x" * 100 + "\n",
+        "a.txt": "plain\n",
+        "b.txt": "first\n",
+        "n.ipynb": '{"cells": []}\n',
+        "m.ipynb": '{"cells": [1]}\n',
+        "locked.png": "short\n",
+        "locked.txt": "short\n",
+    }.items():
+        (native / name).write_text(content, encoding="utf-8")
+    (native / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00\n")
+    (native / "blob.bin").write_bytes(b"\x00\x01\n")
+    with monkeypatch.context() as m:
+        m.setattr(reader, "MAX_FILE_BYTES", 64)
+        notebook, moved, plain, first = read_many(["n.ipynb", "m.ipynb", "a.txt", "b.txt"], root=native.resolve())
+        (native / "m.ipynb").write_text('{"cells": [2]}\n', encoding="utf-8")
+        (native / "b.txt").write_text("second\n", encoding="utf-8")
+        specs = [
+            "big.PDF", "big.txt", "a.txt", "a.txt:1-1", "n.ipynb:1-1", "n.ipynb@outline", "n.ipynb@grep:cells",
+            "n.ipynb@grep:zzz", "n.ipynb@block:cells", "n.ipynb@context:cells:1", "n.ipynb@target:1-1",
+            "n.ipynb@raw:1-1", {"path": "n.ipynb", "max_bytes": 8}, "n.ipynb@list",
+            {"path": "n.ipynb", "since": notebook.hash[:12]}, {"handle": notebook.handle},
+            {"handle": moved.handle}, {"compare": ["shot.png", "shot.png"]},
+            {"compare": ["n.ipynb", "m.ipynb"]}, {"compare": ["a.txt", "a.txt"]},
+            str((tmp_path / "out.png").resolve()), str((tmp_path / "out.txt").resolve()),
+            "a.txt@list", {"path": "a.txt", "since": plain.hash[:12]}, {"handle": plain.handle},
+            {"handle": first.handle}, {"compare": ["blob.bin", "blob.bin"]}, "a.txt@outline", "a.txt@grep:plain",
+            "a.txt@block:plain", "a.txt@context:plain:1", "a.txt@target:1-1", "a.txt@raw:1-1",
+        ]
+        results = read_many(specs, root=native.resolve())
+        assert [(r.status, "native file reader" in (r.message or "")) for r in results] == [
+            ("error", True), ("error", False), ("ok", False), ("ok", False), ("ok", True), ("ok", True),
+            ("ok", True), ("no_match", True), ("ok", True), ("ok", True), ("ok", True), ("ok", True),
+            ("truncated", True), ("ok", True), ("unchanged", True), ("ok", True), ("stale", True),
+            ("error", True), ("ok", True), ("ok", False), ("error", True), ("error", False),
+            ("ok", False), ("unchanged", False), ("ok", False), ("stale", False), ("error", False),
+            ("ok", False), ("ok", False), ("ok", False), ("ok", False), ("ok", False), ("ok", False),
+        ]
+        assert "body truncated" in results[12].message
+        original_read_bytes = Path.read_bytes
+
+        def locked_read_bytes(self):
+            if self.name in ("locked.png", "locked.txt"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return original_read_bytes(self)
+
+        with monkeypatch.context() as inner:
+            inner.setattr(Path, "read_bytes", locked_read_bytes)
+            locked_png, locked_txt = read_many(["locked.png", "locked.txt"], root=native.resolve())
+        assert (locked_png.status, locked_txt.status) == ("error", "error")
+        assert "PermissionError" in locked_png.message and "native file reader" in locked_png.message
+        assert "PermissionError" in locked_txt.message and "native file reader" not in locked_txt.message
+
     def alias_text(name):
         record = alias_store.resolve(alias_root, name)
         if record is None:
@@ -1223,11 +1280,20 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
 
                 assert sum(len(json.dumps(t.inputSchema)) + len(t.description or "") for t in tools.tools) <= 5600
 
+        (repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00")
+        (repo / "n.ipynb").write_text('{"cells": []}', encoding="utf-8")
+        (repo / "blob.bin").write_bytes(b"\x00\x01")
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
-                await asyncio.wait_for(session.initialize(), 20)
+                init = await asyncio.wait_for(session.initialize(), 20)
+                assert "images, PDFs, or notebooks" in (init.instructions or "")
+                assert "background" in (init.instructions or "")
                 res = await call(session, "batch_read", {"specs": ["artifact:kept ||| json:n"], "cwd": str(repo)})
                 assert "gamma-v2" in _text(res) and "alpha-v1" not in _text(res)
+                res = await call(session, "batch_read", {"specs": ["shot.png", "n.ipynb", "blob.bin"], "cwd": str(repo)})
+                assert [i["status"] for i in _items(res)] == ["binary", "ok", "binary"]
+                assert '"cells"' in _text(res)
+                assert _text(res).count("native file reader") == 2  # rejects a message on every binary file or none on the notebook
 
     asyncio.run(session_run())  # each call and initialize has its own 20 s cap
 
@@ -1250,6 +1316,11 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         return json.loads(re.search(r'`(\{"matcher"[^`]*)`', line).group(1))["hooks"][0]
 
     claude_hook, codex_hook = hook("claude-code.md"), hook("codex.md")
+    agents_line = next(line for line in (references / "claude-code.md").read_text(encoding="utf-8").splitlines()
+                       if line.startswith("- **batch-ops agents:**"))
+    agent_hooks = json.loads(re.search(r'`(\{"PreToolUse"[^`]*)`', agents_line).group(1))["PreToolUse"]
+    assert agent_hooks[0]["matcher"] == "Read"
+    agent_hook = agent_hooks[0]["hooks"][0]
     claude_guard_line = next(line for line in (references / "claude-code.md").read_text(encoding="utf-8").splitlines()
                              if line.startswith("- **Guard:**"))
     claude_matcher = json.loads(re.search(r'`(\{"matcher"[^`]*)`', claude_guard_line).group(1))["matcher"].split("|")
@@ -1260,7 +1331,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         attachment = {"type": "mcp_instructions_delta", change: ["batch-ops"]}
         return json.dumps({"type": "attachment", "attachment": attachment}) + "\n"
 
-    def guard(tool_input, tool="Read", codex=False, guard_path=GUARD, **extra):
+    def guard(tool_input, tool="Read", codex=False, guard_path=GUARD, entry=None, **extra):
         event = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": tool_input,
                  "cwd": str(project), "transcript_path": str(transcript), "permission_mode": "default", **extra}
 
@@ -1272,7 +1343,8 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         if codex:
             done = subprocess.run(fill(codex_hook["command"]), shell=True, **run)
         else:
-            done = subprocess.run([fill(claude_hook["command"]), *map(fill, claude_hook["args"])], **run)
+            entry = entry or claude_hook
+            done = subprocess.run([fill(entry["command"]), *map(fill, entry["args"])], **run)
         stdout, stderr = done.stdout.decode("utf-8"), done.stderr.decode("utf-8")
         assert done.returncode == 0 and not stderr
         return json.loads(stdout)["hookSpecificOutput"] if stdout else None
@@ -1292,9 +1364,23 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     moved = tmp_path / "moved" / "batch_ops_guard.py"  # a removed guard must not refuse every tool
     assert guard(inside, guard_path=moved) is None
     assert guard({"command": "git status"}, tool="Bash", codex=True, guard_path=moved) is None
+
+    def agent(tool_input, **extra):  # a batch-ops-restricted subagent's own hook
+        return guard(tool_input, entry=agent_hook, agent_id="sub", agent_type="ffh-evidence", **extra)
+
+    denied = agent(inside)
+    assert denied["permissionDecision"] == "deny" and "mcp__batch-ops__batch_read" in denied["permissionDecisionReason"]
+    outside_denied = agent({"file_path": str(tmp_path / "outside.txt")})
+    assert outside_denied["permissionDecision"] == "deny"
+    assert "mcp__batch-ops__batch_read" in outside_denied["permissionDecisionReason"]
+    assert "allow_outside" not in outside_denied["permissionDecisionReason"]
+    assert agent({"file_path": str(project / "shot.PNG")}) is None  # only the native-only types keep the native reader
+    assert agent(inside, guard_path=moved) is None
     with transcript.open("a", encoding="utf-8") as stream:
         stream.write(delta("removedNames"))
     assert guard(inside) is None  # a disconnect lifts the guard
+    assert agent(inside)["permissionDecision"] == "deny"  # but not a restricted agent's
+    assert agent(inside, transcript_path=str(tmp_path / "missing.jsonl"))["permissionDecision"] == "deny"
 
     def mutant(name, old):  # the guard with one rule removed, to prove each assertion below discriminates
         text = GUARD.read_text(encoding="utf-8")
@@ -1302,11 +1388,21 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         path = tmp_path / "mutants" / name / "batch_ops_guard.py"
         path.parent.mkdir(parents=True)
         path.write_text(text.replace(old, ""), encoding="utf-8")
+        shutil.copy(GUARD.parent / "native-only.json", path.parent)
         return path
 
     with transcript.open("a", encoding="utf-8") as stream:
         stream.write(delta("readdedNames"))  # a reconnect after the disconnect restores the guard
     assert guard(inside)["permissionDecision"] == "deny"
+    own_list = tmp_path / "own_list"  # a copy beside a list without .png: the guard reads its list, never keeps its own
+    own_list.mkdir()
+    shutil.copy(GUARD, own_list / "batch_ops_guard.py")
+    listed = json.loads((GUARD.parent / "native-only.json").read_text(encoding="utf-8"))["extensions"]
+    (own_list / "native-only.json").write_text(
+        json.dumps({"extensions": [ext for ext in listed if ext != ".png"]}), encoding="utf-8")
+    shot = {"file_path": str(project / "shot.PNG")}
+    assert agent(shot, guard_path=own_list / "batch_ops_guard.py")["permissionDecision"] == "deny"
+    assert guard(shot, guard_path=own_list / "batch_ops_guard.py")["permissionDecision"] == "deny"
     readded = mutant("readded", '+ (delta.get("readdedNames") or [])')
     assert guard(inside, guard_path=readded) is None
     deferred_only = {"type": "deferred_tools_delta", "addedNames": [
@@ -1324,3 +1420,40 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     assert guard({"command": moving}, tool="apply_patch", codex=True)["permissionDecision"] == "deny"
     move = mutant("move", ', "*** Move to: "')
     assert guard({"command": moving}, tool="apply_patch", codex=True, guard_path=move) is None
+
+    # The OpenCode plugin copies the list, so it must agree with the file extension by extension.
+    node = shutil.which("node")
+    assert node, "Node.js is required to test Provision's OpenCode guard"
+    plugin = GUARD.parent / "batch_ops_guard_opencode.js"
+    oc = tmp_path / "opencode"
+    oc.mkdir()
+    shutil.copy(plugin, oc / "guard.mjs")
+    (oc / "driver.mjs").write_text("""import guard from "./guard.mjs"
+let hook
+await guard.setup({
+  tool: { hook: async (name, fn) => { if (name === "execute.before") hook = fn } },
+  location: { project: { directory: process.argv[2] }, directory: process.argv[2] },
+  mcp: { list: async () => ({ data: [{ name: "batch-ops", status: { status: "connected" } }] }) },
+  agent: { get: async ({ agentID }) => ({ data: { mode: agentID === "sub" ? "subagent" : "primary" } }) },
+})
+const refused = []
+for (const one of JSON.parse(process.argv[3])) {
+  try {
+    await hook({ tool: "read", agent: one.agent, input: { path: one.path } })
+    refused.push(false)
+  } catch {
+    refused.push(true)
+  }
+}
+console.log(JSON.stringify(refused))
+""", encoding="utf-8")
+    cases = [("build", f"x{ext}", False) for ext in listed] + [("build", f"x{ext.upper()}", False) for ext in listed]
+    cases += [("build", "a.txt", True), ("build", "x.svg", True), ("sub", "a.txt", False)]
+    done = subprocess.run(
+        [node, str(oc / "driver.mjs"), str(project),
+         json.dumps([{"agent": agent_id, "path": str(project / name)} for agent_id, name, _ in cases])],
+        capture_output=True, text=True, encoding="utf-8", cwd=oc, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [refused for _, _, refused in cases]
+    copied = re.search(r"new Set\((\[[^\]]*\])\)", plugin.read_text(encoding="utf-8"))
+    assert copied and json.loads(copied.group(1)) == listed  # rejects a copy with an extra extension

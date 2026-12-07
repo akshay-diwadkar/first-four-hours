@@ -27,7 +27,7 @@ No subagent may start another. `ffh-constructor` cannot start the conformance re
 
 ## batch-ops
 
-When batch-ops is connected, `/provision` asks which subagents read, search, run commands, and edit only through batch-ops' `batch_read`, `batch_run`, and `batch_edit` tools, with all selected by default. Changing that choice later takes a `/provision` rerun.
+When batch-ops is connected, `/provision` asks which subagents read, search, run commands, and edit only through batch-ops' `batch_read`, `batch_run`, and `batch_edit` tools, reading only images, PDFs, and notebooks natively, with all selected by default; [batch-ops](batch-ops.md) says how each harness enforces that. Changing that choice later takes a `/provision` rerun.
 
 ## Sources
 

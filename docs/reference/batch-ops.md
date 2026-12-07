@@ -34,12 +34,12 @@ Run `/provision` and answer yes when it offers batch-ops. After your yes, it:
 4. offers to add this line to your `CLAUDE.md` or `AGENTS.md`, so the agent prefers the batch-ops tools:
 
 ```text
-Prefer the batch-ops MCP tools (`batch_read`, `batch_run`, `batch_edit`) over native file reading, search, shell, and edit tools whenever they are connected.
+Prefer the batch-ops MCP tools (`batch_read`, `batch_run`, `batch_edit`) over native file reading, search, shell, and edit tools whenever they are connected, except for images, PDFs, notebooks, and background commands, which need native tools.
 ```
 
 Without that line, the agent may still call the tools, but nothing tells it to prefer them.
 
-The line only asks. On Claude Code, `/provision` then offers a guard: a `PreToolUse` hook that, while batch-ops is connected, refuses the main agent's native reads, searches, shell commands, and edits inside the project and names the batch-ops tool to use. Subagents, files outside the project, images, PDFs, and notebooks, background commands, and shell commands in plan mode keep native tools. Claude Code tells hooks nothing about MCP connections, so the guard reads them from the session transcript, and when it cannot tell, it allows the call. On OpenCode the guard is a plugin that asks OpenCode whether batch-ops is connected. On Codex it is a hook that sees neither connections nor subagents, so it refuses every agent's shell commands, and patches inside the project, for as long as it is installed: trust it in `/hooks`, and remove it if batch-ops stops working. Removing batch-ops through `/provision` removes the guard too.
+The line only asks. On Claude Code, `/provision` then offers a guard: a `PreToolUse` hook that, while batch-ops is connected, refuses the main agent's native reads, searches, shell commands, and edits inside the project and names the batch-ops tool to use. Subagents, files outside the project, images, PDFs, and notebooks, background commands, and shell commands in plan mode keep native tools. Claude Code tells hooks nothing about MCP connections, so the guard reads them from the session transcript, and when it cannot tell, it allows the call. On OpenCode the guard is a plugin that asks OpenCode whether batch-ops is connected, and it too lets images, PDFs, and notebooks through. On Codex it is a hook that sees neither connections nor subagents, so it refuses every agent's shell commands, and patches inside the project, for as long as it is installed: trust it in `/hooks`, and remove it if batch-ops stops working. Removing batch-ops through `/provision` removes the guard too.
 
 [Provision](../skills/provision.md) describes the full flow, including update, keep, and remove on a rerun.
 
@@ -55,7 +55,7 @@ On Codex, a tool call ends after `tool_timeout_sec`, 60 seconds by default. Rais
 
 ## With First Four Hours subagents
 
-When batch-ops is connected, `/provision` asks which `ffh-` subagents read, search, run commands, and edit only through batch-ops' tools, with all selected by default. [First Four Hours subagents](agents.md) lists the subagents. Changing that choice, or adding or removing batch-ops, takes a `/provision` rerun.
+When batch-ops is connected, `/provision` asks which `ffh-` subagents read, search, run commands, and edit only through batch-ops' tools, reading only images, PDFs, and notebooks natively, with all selected by default. On Claude Code a hook in each such subagent's file refuses its other native reads, but Claude Code skips that hook in a project folder you have not trusted, and it allows every read once the suite or its Python moves. On OpenCode the subagent's permissions refuse them, and outside Windows a mixed-case extension such as shot.Png is refused too. On Codex only its instructions do. [First Four Hours subagents](agents.md) lists the subagents. Changing that choice, or adding or removing batch-ops, takes a `/provision` rerun.
 
 ## Keep it working
 

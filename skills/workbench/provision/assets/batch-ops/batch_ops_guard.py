@@ -10,6 +10,11 @@ allows the call, so it never strands an agent that has no batch-ops tools.
 Subagents, files outside the project, images, PDFs, and notebooks, background
 shell commands, and shell commands in plan mode keep their native tools.
 
+Provision puts agent mode (an `agent` argument) in each batch-ops-restricted Claude
+Code agent's own hooks: it refuses that agent's native Read of every file whose
+extension `native-only.json` beside this file does not list, whatever the project,
+transcript, or `agent_id`, and leaves its other tools alone.
+
 On Codex (a `codex` argument), hooks see neither MCP connections nor
 subagents, so the guard refuses every agent's shell commands, and patches that
 touch the project, for as long as it is installed. Shell commands in plan mode
@@ -29,7 +34,6 @@ LOAD = (
     'ToolSearch with query "select:mcp__batch-ops__batch_read,'
     'mcp__batch-ops__batch_run,mcp__batch-ops__batch_edit"'
 )
-MEDIA = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".pdf", ".ipynb"})
 SHELLS = frozenset({"Bash", "PowerShell"})
 PATHS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path", "Grep": "path", "Glob": "path"}
 PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
@@ -46,6 +50,13 @@ CODEX_USE = {
     "Bash": "the batch_ops batch_read tool for reads and searches, and batch_run for other commands",
     "apply_patch": "the batch_ops batch_edit tool",
 }
+
+
+def native_only() -> frozenset[str]:
+    """The extensions `native-only.json` beside this file lists; an unreadable file raises."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "native-only.json"), encoding="utf-8") as file:
+        return frozenset(json.load(file)["extensions"])
 
 
 def connected(transcript: str) -> bool:
@@ -87,11 +98,22 @@ def patch_paths(patch: object) -> list[str]:
     return [line[len(head):].strip() for line in patch.splitlines() for head in PATCH_HEADERS if line.startswith(head)]
 
 
-def refusal(event: dict[str, Any], codex: bool = False) -> str | None:
+def refusal(event: dict[str, Any], codex: bool = False, agent: bool = False) -> str | None:
     """The reason to refuse this tool call, or None to allow it."""
     tool = event.get("tool_name")
     if not isinstance(tool, str):
         return None
+    if agent:
+        path = (event.get("tool_input") or {}).get("file_path")
+        if tool != "Read" or not isinstance(path, str):
+            return None
+        if os.path.splitext(path)[1].lower() in native_only():
+            return None
+        return (
+            f"This agent reads only images, PDFs, and notebooks natively, so Read of {path} goes through "
+            f"{USE['Read']}. "
+            "If batch-ops calls fail, tell the user rather than retrying natively."
+        )
     use = (CODEX_USE if codex else USE).get(tool)
     if use is None or event.get("agent_id"):
         return None
@@ -107,7 +129,7 @@ def refusal(event: dict[str, Any], codex: bool = False) -> str | None:
             return None
     else:
         path = args.get(PATHS[tool])
-        if tool == "Read" and os.path.splitext(path or "")[1].lower() in MEDIA:
+        if tool == "Read" and os.path.splitext(path or "")[1].lower() in native_only():
             return None
         if not inside(path, root, cwd):
             return None
@@ -127,7 +149,9 @@ def refusal(event: dict[str, Any], codex: bool = False) -> str | None:
 
 def main() -> int:
     try:
-        reason = refusal(json.loads(sys.stdin.buffer.read()), codex="codex" in sys.argv[1:])
+        reason = refusal(
+            json.loads(sys.stdin.buffer.read()), codex="codex" in sys.argv[1:], agent="agent" in sys.argv[1:],
+        )
     except Exception:  # anything unreadable allows the call
         return 0
     if reason:

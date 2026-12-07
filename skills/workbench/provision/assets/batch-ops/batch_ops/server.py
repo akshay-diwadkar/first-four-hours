@@ -131,7 +131,8 @@ mcp = _SlimFastMCP(
         "the same call instead of a grep and then a read. Give batch_edit the test command as verify, "
         "so the edit and its test run in one call. Your client may list these tools under prefixed "
         "names: call them by the names it lists. Reads and edits stay inside cwd unless "
-        "allow_outside=true. If your client loads tool schemas on demand, load all three in one request."
+        "allow_outside=true. If your client loads tool schemas on demand, load all three in one request. batch_read "
+        "cannot render images, PDFs, or notebooks, and batch_run has no background mode: use native tools for those."
     ),
 )
 

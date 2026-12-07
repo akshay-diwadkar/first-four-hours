@@ -48,6 +48,11 @@ REPORT_LINES_BYTES = 512  # a report's title, budget, held-back, coverage and no
 CUT_NOTE_BYTES = 192  # what cutting an item adds to its block: its truncation message and next: spec
 FIRST_ITEM_MIN_BYTES = 512  # the room the first item in order gets at least, so a crowded report still shows it
 VCS_DIRS = {".git", ".hg", ".svn"}
+NATIVE_ONLY = frozenset(  # file types the agent's native reader handles: images, PDFs, notebooks
+    json.loads((Path(__file__).resolve().parent.parent / "native-only.json").read_text(encoding="utf-8"))["extensions"]
+)
+NATIVE_READER_NOTE = "images, PDFs, and notebooks are rendered by your native file reader"
+NATIVE_TEXT_NOTE = f"{NATIVE_READER_NOTE}; this shows the file's raw text"
 EACH_SOURCES = ("glob", "grep", "git_changed", "git_cochange")  # reads whose `found` an each read expands
 EACH_CALL_CAP = 32
 
@@ -390,10 +395,35 @@ def _missing_result(req: ReadRequest, root: Path) -> ReadResult:
     return result
 
 
+def _is_native(path: str | Path) -> bool:
+    """True when *path*'s suffix names a file type the agent's native reader handles."""
+    return Path(path).suffix.lower() in NATIVE_ONLY
+
+
 def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: ArtifactStore) -> ReadResult:
     if not req.path:
         raise SafetyError("file read requires path")
-    path = resolve_path(root, req.path, allow_outside=req.allow_outside, must_exist=True)
+    try:
+        path = resolve_path(root, req.path, allow_outside=req.allow_outside, must_exist=True)
+    except SafetyError as exc:  # no resolved path: the requested path's suffix decides
+        if _is_native(req.path):
+            raise SafetyError(f"{exc}; {NATIVE_READER_NOTE}") from exc
+        raise
+    native = _is_native(path)
+    try:
+        return _read_file(req, root, cap, artifacts, path, native)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        if not native:
+            raise
+        return ReadResult(id="read", kind="file", label=req.label, path=req.path, status="error",
+                          message=f"{type(exc).__name__}: {exc}; {NATIVE_READER_NOTE}")
+
+
+def _read_file(
+    req: ReadRequest, root: Path, cap: int, artifacts: ArtifactStore, path: Path, native: bool,
+) -> ReadResult:
     display = relative_display(root, path)
 
     if path.is_dir():
@@ -406,6 +436,7 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
             body=body, bytes_total=stat.st_size,
             bytes_shown=len(body.encode("utf-8", errors="replace")),
             lines_total=1, lines_shown=1, meta={"kind": "file", "size_bytes": stat.st_size},
+            message=NATIVE_READER_NOTE if native else None,
         )
 
     if not path.is_file():
@@ -415,7 +446,8 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
     if size > MAX_FILE_BYTES:
         return ReadResult(
             id="read", kind="file", label=req.label, status="error", path=display,
-            bytes_total=size, message=f"file is {format_bytes(size)}; limit is {format_bytes(MAX_FILE_BYTES)}",
+            bytes_total=size, message=f"file is {format_bytes(size)}; limit is {format_bytes(MAX_FILE_BYTES)}"
+            + (f"; {NATIVE_READER_NOTE}" if native else ""),
         )
 
     data = path.read_bytes()
@@ -424,7 +456,8 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
         return ReadResult(
             id="read", kind="file", label=req.label, status="binary", path=display,
             bytes_total=info.bytes_total,
-            message="binary data (NUL bytes); inspect it with a command through the run tool",
+            message=(f"binary data (NUL bytes); {NATIVE_READER_NOTE}, so read it with that tool" if native
+                     else "binary data (NUL bytes); inspect it with a command through the run tool"),
         )
 
     sha = sha256_bytes(data)
@@ -435,7 +468,7 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
                 id="read", kind="file", label=req.label, path=display, status="unchanged",
                 hash=sha, bytes_total=info.bytes_total, bytes_shown=0,
                 handle=make_read_handle(display, sha, None, None),
-                message="unchanged since the given hash; body omitted",
+                message="unchanged since the given hash; body omitted" + (f"; {NATIVE_READER_NOTE}" if native else ""),
             )
     text = info.text
     lines = text.splitlines()
@@ -609,6 +642,8 @@ def _read_file_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifa
         message = f"{message}; {meta['block_capped']}" if message else str(meta["block_capped"])
     if info.mixed_eol:
         meta["mixed_eol_note"] = "mixed line endings preserved"
+    if native:
+        message = f"{message}; {NATIVE_TEXT_NOTE}" if message else NATIVE_TEXT_NOTE
 
     shown = len(body.encode("utf-8", errors="replace"))
     meta["handle"] = handle
@@ -1800,6 +1835,7 @@ def _handle_request(req: ReadRequest, root: Path, cap: int, artifacts: ArtifactS
     parsed = parse_read_handle(req.handle)
     path = resolve_path(root, str(parsed["path"]), allow_outside=req.allow_outside, must_exist=True)
     display = relative_display(root, path)
+    native = _is_native(path)
     data = path.read_bytes()
     current = sha256_bytes(data)
     expected = str(parsed["sha"])
@@ -1807,7 +1843,8 @@ def _handle_request(req: ReadRequest, root: Path, cap: int, artifacts: ArtifactS
         return ReadResult(
             id="read", kind="handle", label=req.label, path=display, status="stale",
             hash=current, bytes_total=len(data),
-            message="file changed since the handle was issued; re-read the file",
+            message="file changed since the handle was issued; re-read the file"
+            + (f"; {NATIVE_READER_NOTE}" if native else ""),
             meta={"expected_hash": expected, "handle": req.handle},
         )
     mode = "lines"
@@ -1823,7 +1860,7 @@ def _handle_request(req: ReadRequest, root: Path, cap: int, artifacts: ArtifactS
     result = _read_file_request(child, root, cap, artifacts)
     result.kind = "handle"
     result.label = req.label
-    result.message = "handle verified; file unchanged"
+    result.message = "handle verified; file unchanged" + (f"; {NATIVE_TEXT_NOTE}" if native else "")
     result.meta["handle"] = req.handle
     return result
 
@@ -1868,15 +1905,18 @@ def _compare_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifact
         raise SafetyError("compare needs at least two children")
     loaded: list[tuple[str, str]] = []
     errors: list[str] = []
+    native = False
     for child in req.children:
         display, text, error = _load_for_compare(child, root)
+        native = native or _is_native(display)
         if error:
             errors.append(f"{display}: {error}")
         else:
             loaded.append((display, text))
     if errors:
         return ReadResult(id="read", kind="compare", label=req.label, status="error",
-                          message="; ".join(errors), meta={"children": len(req.children)})
+                          message="; ".join([*errors, *([NATIVE_READER_NOTE] if native else [])]),
+                          meta={"children": len(req.children)})
 
     if len(loaded) == 2:
         (left_name, left), (right_name, right) = loaded
@@ -1902,7 +1942,10 @@ def _compare_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifact
         id="read", kind="compare", label=req.label, status="truncated" if truncated else "ok",
         body=body, bytes_total=full_bytes, bytes_shown=len(body.encode("utf-8", errors="replace")),
         truncated=truncated, artifact=artifact,
-        message=f"comparison truncated at {format_bytes(cap)}; artifact kept" if truncated else None,
+        message="; ".join(m for m in (
+            f"comparison truncated at {format_bytes(cap)}; artifact kept" if truncated else None,
+            NATIVE_READER_NOTE if native else None,
+        ) if m) or None,
         meta={"children": [n for n, _ in loaded], "identical": len(loaded) == 2 and loaded[0][1] == loaded[1][1]},
     )
 

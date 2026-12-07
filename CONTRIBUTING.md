@@ -4,7 +4,7 @@ This guide is where a contribution starts. Each linked document owns its rules; 
 
 ## Set up
 
-Use Python 3.11 or later. From the repository root, install the validation environment:
+Use Python 3.11 or later, with Node.js on PATH for Provision's OpenCode guard test. From the repository root, install the validation environment:
 
 ```bash
 python -m pip install -r tools/validation/release-requirements.txt

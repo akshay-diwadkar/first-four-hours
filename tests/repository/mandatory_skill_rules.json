@@ -543,7 +543,14 @@
     "skill": "provision",
     "source": "references/agents.md",
     "surface": "doctor",
-    "text": "Never edit the Blueprint, and never start another agent."
+    "text": "Never edit the Blueprint, and start no agent but ffh-judge and ffh-conformance"
+  },
+  {
+    "id": "provision.judge-limits",
+    "skill": "provision",
+    "source": "references/agents.md",
+    "surface": "doctor",
+    "text": "Write only what judge.md directs, use your shell only for that and for canon's commands, and never start another agent."
   },
   {
     "id": "provision.batch-ops-consent",
@@ -593,5 +600,12 @@
     "source": "SKILL.md",
     "surface": "doctor",
     "text": "Nothing becomes canon without the user's explicit approval."
+  },
+  {
+    "id": "canon.judge-unviewable",
+    "skill": "canon",
+    "source": "references/judge.md",
+    "surface": "doctor",
+    "text": "A judge that cannot view a render it was given writes no verdict"
   }
 ]

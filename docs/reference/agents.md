@@ -1,6 +1,6 @@
 # First Four Hours subagents
 
-[`/provision`](../skills/provision.md) writes up to six subagents into your harness. Several skills hand them delegated work by name. The name, description, permissions, and instructions of each subagent are fixed by [Provision's agent definitions](https://github.com/akshay-diwadkar/first-four-hours/blob/main/skills/workbench/provision/references/agents.md); only the model and effort are yours. Every subagent may read and search files.
+[`/provision`](../skills/provision.md) writes up to seven subagents into your harness. Several skills hand them delegated work by name. The name, description, permissions, and instructions of each subagent are fixed by [Provision's agent definitions](https://github.com/akshay-diwadkar/first-four-hours/blob/main/skills/workbench/provision/references/agents.md); only the model and effort are yours. Every subagent may read and search files.
 
 ## What each subagent does
 
@@ -12,17 +12,19 @@
 | `ffh-evidence` | Answers one bounded repository question with exact file and line evidence. | None. | `/architect` and `/diagnose`, for evidence workers that need only file reads; `/blueprint`, `/architect`, and `/diagnose`, for a large sweep of more than about 8 files or a whole-repository search. | A generic subagent for evidence workers. A large sweep is done by the main agent. |
 | `ffh-researcher` | Answers one bounded research question from current sources and cites them. | Web search and page fetch. | `/ideate`, for a Deep ideation's research workers. | A generic subagent. |
 | `ffh-constructor` | Runs `/construct` on a sealed plan and returns its report. | File edits, a shell, and loading skills, used as `/construct` directs. | `/blueprint`, when it hands a sealed plan to `/construct`. | A generic subagent. |
+| `ffh-judge` | Judges renders against a canon, or direction samples for slop, in fresh context, and returns its verdict. | A shell, for canon's commands and the verdicts and crops canon's judge writes. | `/canon`, `/assess`, `/construct`, and whoever holds a canon owner gate. | A generic subagent. |
 
-No subagent may start another. `ffh-constructor` cannot start the conformance review its `/construct` run earns, so it reports the review as earned and not run, and the agent that started it launches the review or reports it as not run.
+Only `ffh-constructor` starts subagents, and only `ffh-judge` and `ffh-conformance`, for the judge loop or conformance review its `/construct` run earns. When it cannot, because an agent is missing or nesting is off, it reports that work as earned and not run, and the agent that started it launches it or reports it as not run.
 
 ## Choosing models
 
-`ffh-constructor` owns a whole stage, so `/provision` recommends a model that can carry out a plan unaided rather than the cheapest model. For the other five it recommends the cheapest model and effort likely to do the job well. [Provision](../skills/provision.md) describes how you choose.
+`ffh-constructor` owns a whole stage, so `/provision` recommends a model that can carry out a plan unaided rather than the cheapest model. `ffh-judge` judges designs from images, so it recommends a model strong at visual judgment, never one chosen for being cheap. For the other five it recommends the cheapest model and effort likely to do the job well. [Provision](../skills/provision.md) describes how you choose.
 
 ## Harness differences
 
 - On Codex and OpenCode the names use underscores, such as `ffh_constructor`.
-- No subagent starts another, so no harness needs nested subagents. On Codex and OpenCode, `/provision` offers to remove the `agents.max_depth` or `experimental.subagent_depth` setting an earlier version may have raised to 2.
+- On Codex and OpenCode, `/provision` offers to raise `agents.max_depth` or `experimental.subagent_depth` to 2 in your user file, unless a project file sets it lower, and to remove it later. Claude Code nests unless `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is 1. Only OpenCode holds `ffh-constructor` to its two agents; elsewhere you skip it or accept an instruction-only limit.
+- `ffh-judge` is verified on Claude Code, whose subagents read images and PDFs. On Codex and OpenCode it stays unverified until you confirm it described a PNG.
 - A read-only subagent with a shell could still change files through it, so on every harness its no-edit limit rests on its instructions. `/provision` asks you to skip such a subagent or accept that limit.
 
 ## batch-ops

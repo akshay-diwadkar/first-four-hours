@@ -76,7 +76,9 @@ class FakeClient:
         return values[:item_limit] if item_limit is not None else values
 
 
-def run_sealer_in_process(repo: Path, snapshot: Path, scope_inputs: Path, draft: Path) -> tuple[int, str]:
+def run_sealer_in_process(
+    repo: Path, snapshot: Path, scope_inputs: Path, draft: Path, *extra: str
+) -> tuple[int, str]:
     import importlib.util as _ilu
 
     spec = _ilu.spec_from_file_location("seal_issue_plan_fresh", SKILL / "scripts" / "seal_issue_plan.py")
@@ -94,6 +96,7 @@ def run_sealer_in_process(repo: Path, snapshot: Path, scope_inputs: Path, draft:
         str(scope_inputs),
         "--draft",
         str(draft),
+        *extra,
     ]
     import io
     from contextlib import redirect_stdout
@@ -163,7 +166,13 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
     issues = {item["number"]: dict(item) for item in snapshot["issues"]}
     # This snapshot derives its children from the issue body, not native links.
     live = FakeClient(issues)
-    monkeypatch.setattr(common, "GitHubClient", lambda **kwargs: live)
+    client_calls: list[dict] = []
+
+    def recording_client(**kwargs):
+        client_calls.append(kwargs)
+        return live
+
+    monkeypatch.setattr(common, "GitHubClient", recording_client)
     draft = tmp_path / "draft.md"
     draft.write_text((fixture / "draft.md").read_text(encoding="utf-8"), encoding="utf-8")
 
@@ -187,6 +196,7 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
 
     code, result = run_sealer_in_process(repo, fixture / "snapshot.json", fixture / "scope-inputs.json", draft)
     assert code == 0, result
+    assert client_calls == [{"max_response_bytes": 8 * 1024 * 1024}]
     sealed = json.loads(result)
     github_scope = scope_path(repo, github_inputs, 209)
     # Each backend locator and work item owns its own handoff path, even where normalizing collides.
@@ -207,6 +217,59 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
     assert footer.start() > sealed_scope.index("<!-- ticket: untrusted-end -->")
     assert sealed_scope[footer.end() :].strip().startswith(f"<!-- ticket-scope: {common.TICKET_VERSION}; sha256: ")
     assert sealed_scope.splitlines()[-1].startswith(f"<!-- ticket-scope: {common.TICKET_VERSION}; sha256: ")
+    # The seal's GitHub budget is the caller's, validated before any read, and exceeding it stays fail-closed.
+    code, result = run_sealer_in_process(
+        repo, fixture / "snapshot.json", fixture / "scope-inputs.json", draft, "--max-response-bytes", "16777216"
+    )
+    assert code == 0 and json.loads(result)["status"] == "sealed", result
+    assert client_calls[-1] == {"max_response_bytes": 16777216}
+    calls_before, methods_before = list(client_calls), list(live.methods)
+    code, result = run_sealer_in_process(
+        repo, fixture / "snapshot.json", fixture / "scope-inputs.json", draft, "--max-response-bytes", "0"
+    )
+    zero_diagnostic = json.loads(result)["diagnostics"][0]
+    assert code == 1 and zero_diagnostic["code"] == "handoff.invalid", result
+    assert zero_diagnostic["message"] == "--max-response-bytes must be a positive integer", result
+    assert client_calls == calls_before and live.methods == methods_before
+    scope_before_exceeded = github_scope.read_bytes()
+    over_budget = common.ResponseBudgetExceeded("GitHub response budget exceeded: 16777217 > 16777216 bytes")
+    exceeded = FakeClient(issues)
+    exceeded.request = mock.Mock(side_effect=over_budget)
+    exceeded.paginated_get = mock.Mock(side_effect=over_budget)
+    monkeypatch.setattr(common, "GitHubClient", lambda **kwargs: exceeded)
+    code, result = run_sealer_in_process(
+        repo, fixture / "snapshot.json", fixture / "scope-inputs.json", draft, "--max-response-bytes", "16777216"
+    )
+    exceeded_diagnostic = json.loads(result)["diagnostics"][0]
+    assert code == 1 and exceeded_diagnostic["code"] == "github.unavailable", result
+    assert "GitHub response budget exceeded" in exceeded_diagnostic["message"], result
+    assert github_scope.read_bytes() == scope_before_exceeded
+    monkeypatch.setattr(common, "GitHubClient", recording_client)
+    # The select manifest forwards the input to the sealer, so a bad value is refused through the real adapter.
+    adapter = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "select_cli.py"),
+            "--repo-root",
+            str(repo),
+            "--input",
+            f"scope_inputs={fixture / 'scope-inputs.json'}",
+            "--input",
+            f"issue_json={fixture / 'snapshot.json'}",
+            "--input",
+            f"draft={draft}",
+            "--input",
+            "max_response_bytes=abc",
+            "--format",
+            "json",
+            "run",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    adapter_result = json.loads(adapter.stdout)
+    assert adapter.returncode == 3 and adapter_result["status"] == "blocked", (adapter.stdout, adapter.stderr)
+    assert adapter_result["diagnostics"][0]["message"] == "--max-response-bytes must be a positive integer", adapter.stdout
     # Metadata after a section, authored bindings, or stray text after the untrusted fence is refused.
     scope_text = draft.read_text(encoding="utf-8")
     meta_block = check.METADATA_RE.search(scope_text).group(0)
@@ -220,7 +283,7 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
     assert "reserved checkout belongs in the ticket-scope-bindings footer" in forged_errors
     # A recorded run contract from another Ticket minor is accepted; another major or another field is not.
     contract = {"skill": "ticket", "branch": "persist", "artifact": "github-publication", "version": common.TICKET_VERSION}
-    assert common.contract_matches({**contract, "version": "1.2.0"}, contract)
+    assert common.contract_matches({**contract, "version": "1.1.0"}, contract)
     assert not common.contract_matches({**contract, "version": "2.0.0"}, contract)
     assert not common.contract_matches({**contract, "artifact": "github-reconciliation"}, contract)
     stray = tmp_path / "stray.md"

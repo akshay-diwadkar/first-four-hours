@@ -64,7 +64,16 @@ def main() -> int:
     parser.add_argument("--issue-json", type=Path, required=True)
     parser.add_argument("--scope-inputs", type=Path, required=True)
     parser.add_argument("--draft", type=Path, required=True)
+    parser.add_argument("--max-response-bytes", default=None)
     args = parser.parse_args()
+    max_response_bytes = None
+    if args.max_response_bytes is not None:
+        try:
+            max_response_bytes = int(args.max_response_bytes)
+        except ValueError:
+            max_response_bytes = 0
+        if max_response_bytes <= 0:
+            return _fail("--max-response-bytes must be a positive integer", "handoff.invalid")
     repo_root = args.repo_root.resolve()
     try:
         draft_text = _receipt_free(args.draft.read_text(encoding="utf-8"))
@@ -109,7 +118,11 @@ def main() -> int:
             import fetch_github_issues as fetch_mod
             import github_common
 
-            client = github_common.GitHubClient()
+            client = github_common.GitHubClient(
+                max_response_bytes=(
+                    fetch_mod.DEFAULT_MAX_RESPONSE_BYTES if max_response_bytes is None else max_response_bytes
+                )
+            )
             client.preflight()
             verify_result = fetch_mod.verify_readset(client, payload, inputs, selected)
         except Exception as exc:

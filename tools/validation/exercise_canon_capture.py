@@ -36,7 +36,7 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
-SCENARIOS = 7
+SCENARIOS = 8
 
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
@@ -90,6 +90,7 @@ PAGE_N = box_page("n", "left:40px;top:40px;width:40px;height:40px;background:#ff
                   "@keyframes late{from{transform:translateX(0)}to{transform:translateX(100px)}}")
 PAGE_S = box_page("s", "left:40px;top:40px;width:40px;height:40px;background:#ff0000;animation:blink 60ms ease-out",
                   "@keyframes blink{from{opacity:0}to{opacity:1}}")
+PAGE_F = box_page("f", "left:40px;top:calc(100vh - 20px);width:40px;height:40px;background:#ff0000", "body{height:3000px}")
 PAGE_H = text_page("h", "").replace("</body>", "<script>while(true){}</script></body>")
 PAGE_K = text_page("k", "@page{size:640px 400px;margin:48px;@bottom-right{content:counter(page)}}")
 PAGE_O = (
@@ -169,7 +170,7 @@ def write_pages(temp: Path, font: Path) -> Path:
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
-                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X)):
+                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -466,6 +467,35 @@ def scenario_g(temp: Path, browser: str | None) -> None:
     require(not left, f"G: the capture left {left} in the temporary folder")
 
 
+def scenario_h(temp: Path, browser: str | None) -> None:
+    pages = [
+        entry_of("f", fold="yes"),
+        {"id": "r", "page": "pages/a.html", "width": 640, "height": 400, "states": ["fold"]},
+        {"id": "g", "page": "pages/a.html", "width": 640, "height": 400, "motions": [{"name": "fold", "animation": "x"}]},
+    ]
+    out = temp / "out-h-refused"
+    code, envelope = run_capture(write_spec(temp, "h-refused", pages), out, browser)
+    lines = problem_lines(envelope)
+    require(code == 3 and envelope.get("status") == "blocked", f"H: exit {code}, status {envelope.get('status')!r}")
+    require(len(lines) == 3, f"H: the problem lines are {lines}")
+    for wanted in ("(f).fold must be true or false", "(r) name 'fold' is kept for the first screen",
+                   "(g) name 'fold' is kept for the first screen"):
+        require(sum(wanted in line for line in lines) == 1, f"H: no single line holds {wanted!r} in {lines}")
+    require(not out.exists(), "H: out exists after a refused spec")
+    out = temp / "out-h"
+    code, envelope = run_capture(write_spec(temp, "h", [entry_of("f", fold=True)]), out, browser)
+    require(code == 0 and envelope.get("status") == "complete", f"H: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    order = [(item["id"], item["kind"]) for item in envelope["result"]["captures"]]
+    require(order == [("f", "look"), ("f", "fold")], f"H: the captures come in the order {order}")
+    listing = sorted(path.name for path in out.iterdir())
+    require(listing == ["f--fold.png", "f.png"], f"H: out holds {listing}")
+    require(struct.unpack(">II", (out / "f.png").read_bytes()[16:24]) == (640, 3000), "H: f.png is not 640x3000")
+    require(struct.unpack(">II", (out / "f--fold.png").read_bytes()[16:24]) == (640, 400), "H: f--fold.png is not 640x400")
+    _, _, channels, rows = decode_png((out / "f--fold.png").read_bytes())
+    require(is_red(*pixel(rows, channels, 60, 390)), f"H: f--fold.png at (60, 390) is {pixel(rows, channels, 60, 390)}, not pure red")
+    require(min(pixel(rows, channels, 60, 370)) > 200, f"H: f--fold.png at (60, 370) is {pixel(rows, channels, 60, 370)}, not light")
+
+
 def exercise(browser: str | None, font: str | None) -> str:
     face = find_font(font)
     with tempfile.TemporaryDirectory(prefix="canon-capture-exercise-", ignore_cleanup_errors=True) as temporary:
@@ -478,6 +508,7 @@ def exercise(browser: str | None, font: str | None) -> str:
         scenario_e(temp, browser)
         scenario_f(temp, browser)
         scenario_g(temp, browser)
+        scenario_h(temp, browser)
     return product
 
 

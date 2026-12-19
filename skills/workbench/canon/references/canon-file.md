@@ -12,7 +12,7 @@ A `### Motion` rule may state its timing before `Rejected:` as `Duration:`, `Del
 - `## Media`, with `### Website`, `### App`, `### Document`, and `### Slide deck`: rules translating the character into each medium. For a medium the product does not use, say so as its rule.
 - `## System`, with `### Type`, `### Colour`, `### Spacing`, `### Components`, `### Motion`, and `### Imagery`: the concrete system as rules; imagery rules state style only.
 - `## Structure`, with `### Layout and reading order`, `### Density`, `### Surface separation` (how regions are set apart), and `### Copy register` (how formal and terse copy is; Voice sets its tone): rules recording the chosen direction's structure, so later surfaces keep it instead of falling back to a default.
-- `## Viewing contexts`: one rule per supported aspect ratio, viewport, device, print, or projection context, saying how composition holds there.
+- `## Viewing contexts`: one rule per supported aspect ratio, viewport, device, print, or projection context, saying how composition holds there. A canon using the website or app medium also lists a short fold beside standard desktop: a context at least 1024 px wide and 720 to 800 px tall, such as a 1366x768 laptop or a 1920x1080 screen at 150% scale (1280x720), its rule stating that viewport in CSS px.
 - `## States`, with `### Empty`, `### Error`, `### Loading`, `### Dense data`, `### Long tables`, `### Charts`, and `### Footnotes`: rules for how the character carries into each.
 - `## Banned`: rules naming what this product never uses.
 - `## Samples`: one bullet per approved sample render, holding one Markdown link whose target is a relative path to a file inside the canon's folder. The written canon is the authority; samples illustrate it.

@@ -3,7 +3,8 @@
 
 A spec JSON names each page and its viewing context. Per page the command writes a full-page
 screenshot, a screenshot per named state, a timed frame strip per named motion, and an optional PDF,
-all into a new folder outside the target repository.
+all into a new folder outside the target repository. A page whose spec entry sets `fold` also gets its
+first screen, the viewport before any scroll; `fold` is never a state or motion name.
 
 State contract for page authors: a state is applied by setting the attribute `data-capture-state` to
 the state's name on the `<html>` element, so a page styles a state with a rule such as
@@ -225,6 +226,7 @@ class Entry:
     states: list[str] = field(default_factory=list)
     motions: list[Motion] = field(default_factory=list)
     pdf: bool = False
+    fold: bool = False
 
 
 def number(value: float) -> int | float:
@@ -259,7 +261,7 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
         if not isinstance(raw, dict):
             problems.append(f"{where} must be an object")
             continue
-        for key in sorted(set(raw) - {"id", "page", "width", "height", "states", "motions", "pdf"}):
+        for key in sorted(set(raw) - {"id", "page", "width", "height", "states", "motions", "pdf", "fold"}):
             problems.append(f"{where} has unknown key {key!r}")
         for key in ("id", "page", "width", "height"):
             if key not in raw:
@@ -303,7 +305,9 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
             problems.append(f"{label}.states must be a list")
             raw_states = []
         for name in raw_states:
-            if not isinstance(name, str) or not NAME_RE.match(name):
+            if name == "fold":
+                problems.append(f"{label} name 'fold' is kept for the first screen")
+            elif not isinstance(name, str) or not NAME_RE.match(name):
                 problems.append(f"{label}.states entries must match {NAME_RE.pattern}")
             elif name in names:
                 problems.append(f"{label} name {name!r} is not unique")
@@ -325,6 +329,9 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
             animation = item.get("animation")
             state = item.get("state")
             ok = True
+            if name == "fold":
+                problems.append(f"{label} name 'fold' is kept for the first screen")
+                continue
             if not isinstance(name, str) or not NAME_RE.match(name):
                 problems.append(f"{label}.motions name must match {NAME_RE.pattern}")
                 ok = False
@@ -345,8 +352,12 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
         if not isinstance(pdf, bool):
             problems.append(f"{label}.pdf must be true or false")
             pdf = False
+        fold = raw.get("fold", False)
+        if not isinstance(fold, bool):
+            problems.append(f"{label}.fold must be true or false")
+            fold = False
         if isinstance(ident, str) and page is not None and len(sizes) == 2:
-            entries.append(Entry(ident, page, sizes["width"], sizes["height"], states, motions, pdf))
+            entries.append(Entry(ident, page, sizes["width"], sizes["height"], states, motions, pdf, fold))
     return entries, problems
 
 
@@ -746,13 +757,13 @@ class Capturer:
         size = self.page.call("Page.getLayoutMetrics")["cssContentSize"]
         return math.ceil(size["width"]), math.ceil(size["height"])
 
-    def shot(self, entry: Entry, file: str, x: int, y: int, width: int, height: int) -> bytes:
+    def shot(self, entry: Entry, file: str, x: int, y: int, width: int, height: int, beyond: bool = True) -> bytes:
         if width > MAX_IMAGE or height > MAX_IMAGE:
             raise EntryProblem(f"{entry.ident}: {file} would be {width}x{height} px, past the browser's {MAX_IMAGE} px capture limit")
         clip = {"x": x, "y": y, "width": width, "height": height, "scale": 1}
         try:
             data = self.page.call("Page.captureScreenshot",
-                                  {"format": "png", "captureBeyondViewport": True, "clip": clip},
+                                  {"format": "png", "captureBeyondViewport": beyond, "clip": clip},
                                   timeout=SHOT_TIMEOUT)["data"]
         except NoReply as exc:
             raise CaptureError(f"{entry.ident}: {file} ({width}x{height} px) got no screenshot within {SHOT_TIMEOUT} s") from exc
@@ -782,6 +793,15 @@ class Capturer:
         file = f"{entry.ident}.png"
         name = self.write(file, self.shot(entry, file, 0, 0, width, height))
         self.captures.append({"id": entry.ident, "kind": "look", "file": name})
+
+    def fold(self, entry: Entry) -> None:
+        self.load(entry)
+        self.settle()
+        self.page.evaluate("window.scrollTo(0, 0)")
+        self.ready()
+        file = f"{entry.ident}--fold.png"
+        name = self.write(file, self.shot(entry, file, 0, 0, entry.width, entry.height, beyond=False))
+        self.captures.append({"id": entry.ident, "kind": "fold", "file": name})
 
     def state(self, entry: Entry, state: str) -> None:
         self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(state)})")
@@ -947,6 +967,8 @@ class Capturer:
 
     def entry(self, entry: Entry) -> None:
         self.look(entry)
+        if entry.fold:
+            self.fold(entry)
         for state in entry.states:
             self.state(entry, state)
         for motion in entry.motions:

@@ -228,6 +228,11 @@ def capture_problems(
     if has_state and has_motion:
         return [f"{label}: a result captures a state or a motion, not both"]
     problems: list[str] = []
+    has_fold = "fold" in result
+    if has_fold and result["fold"] is not True:
+        problems.append(f"{label}: fold must be true")
+    if has_fold and (has_state or has_motion):
+        problems.append(f"{label}: a result captures one of a state, a motion, or a first screen")
     if has_state and blank(result["state"]):
         problems.append(f"{label}: state must name the state captured")
     motion = result.get("motion")
@@ -277,6 +282,10 @@ def capture_problems(
         m = next((m for m, subject in enumerate(subjects, start=1) if m != n and same_file(result.get("subject"), subject)), None)
         if m is not None:
             problems.append(f"{label}: a state or motion capture must be its own file, but repeats result {m}")
+    if has_fold:
+        m = next((m for m, subject in enumerate(subjects, start=1) if m != n and same_file(result.get("subject"), subject)), None)
+        if m is not None:
+            problems.append(f"{label}: a first-screen capture must be its own file, but repeats result {m}")
     return problems
 
 
@@ -369,7 +378,7 @@ def result_problems(
     if not isinstance(result, dict):
         return [f"{label} must be an object"]
     fields = ("subject", "verdict", "findings", "context") if surface else ("subject", "verdict", "findings")
-    optional = ("state", "motion", "canon_findings") if surface else ("captures",)
+    optional = ("state", "motion", "fold", "canon_findings") if surface else ("captures",)
     problems = [f"{label}: unknown field: {key}" for key in result if key not in (*fields, *optional)]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in result)
     if "subject" in result:
@@ -520,7 +529,8 @@ def shape_problems(
         problems.extend(unrendered_problems(unrendered, results, counts))
     if not problems and surface and all(result["verdict"] == "pass" for result in results):
         covered = {
-            int(result["context"].rpartition("#")[2]) for result in results if "state" not in result and "motion" not in result
+            int(result["context"].rpartition("#")[2]) for result in results
+            if "state" not in result and "motion" not in result and "fold" not in result
         }
         covered.update(int(name.rpartition("#")[2]) for name in unrendered or [])
         missing = [n for n in range(1, counts[CONTEXTS] + 1) if n not in covered]
@@ -632,7 +642,7 @@ def main() -> int:
                     "verdict": result["verdict"],
                     "findings": result["findings"],
                     "canon_findings": result.get("canon_findings", []),
-                    **{key: result[key] for key in ("state", "motion") if key in result},
+                    **{key: result[key] for key in ("state", "motion", "fold") if key in result},
                 }
                 for result in results
             ],

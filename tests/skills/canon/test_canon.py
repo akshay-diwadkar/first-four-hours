@@ -485,7 +485,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         {
             "mode": "surface",
             "siblings": [],
-            "results": [result("pass", []), capture("second.png", context="Viewing contexts #2", motion=motion())],
+            "results": [
+                result("pass", []),
+                capture("second.png", context="Viewing contexts #2", motion=motion()),
+                capture("folded.png", context="Viewing contexts #2", fold=True),
+            ],
         },
     )
     _assert_blocked(
@@ -596,6 +600,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 capture("no-easing.png", motion={key: value for key, value in motion().items() if key != "easing"}),
                 capture("blank-easing.png", motion=motion(easing="  ")),
                 capture("plain.png", captures=[str(home)]),
+                capture("fold-false.png", fold=False),
+                capture("fold-hover.png", state="hover", fold=True),
+                {**result("pass", []), "subject": first["subject"], "fold": True},
             ],
         },
     )
@@ -635,6 +642,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 for n in (27, 28, 29, 30, 31, 32)
             ],
             "result 33: unknown field: captures",
+            "result 34: fold must be true",
+            "result 35: a result captures one of a state, a motion, or a first screen",
+            "result 36: a first-screen capture must be its own file, but repeats result 1",
         ],
     )
 
@@ -834,3 +844,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["status"] == "complete", envelope
     partial = json.loads((sealed.parent.parent / "partial" / "verdict.json").read_text(encoding="utf-8"))
     assert partial["verdict"] == "incomplete" and partial["unrendered"] == [two]
+    folded = unrendered_verdict("folded.json", [result("pass", []), capture("first-screen.png", fold=True)], [two])
+    code, envelope = _run(project, "seal", verdict=folded, canon=canon, slug="folded")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    kept = json.loads((sealed.parent.parent / "folded" / "verdict.json").read_text(encoding="utf-8"))
+    assert kept["verdict"] == "incomplete" and kept["results"][1]["fold"] is True and "fold" not in kept["results"][0]

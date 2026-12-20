@@ -2,7 +2,7 @@
 name: construct
 description: "Implement an existing sealed `blueprint.md`; run its Verification; report completion, incomplete verification, or contradiction; skip planning-required work."
 metadata:
-  version: "2.4.0"
+  version: "2.4.1"
   implicit-authority: sealed-blueprint
 ---
 
@@ -31,4 +31,4 @@ Judge criteria first; follow `next_command` when present, else `required_action`
 
 Stopping ends the Construct run: `plan-contradiction`, `protected-work-conflict`, or `safety-contradiction`, reported with exact evidence. [Failure, resume, and stopping](references/failure-and-resume.md) owns failing Runs, resume, and what happens next.
 
-Final and stop reports end with one optional next step fitting this outcome, after a stop its recovery owner's: a fenced, self-contained prompt naming any repository, issue, PR, or artifact it needs, or say none is needed. Only a "yes" starts it, via any skill it names, but the user runs a `charter`, `diagnose`, or `ticket` step as its `/<skill>` command.
+Final and stop reports name each ffh-* agent (or ffh_ spelling) the run called for that was missing, did not launch, or reported its tools unavailable before doing any work, with what ran instead (a generic subagent or nothing) and why, and end with one optional next step fitting this outcome, after a stop its recovery owner's: a fenced, self-contained prompt naming any repository, issue, PR, or artifact it needs, or say none is needed. Only a "yes" starts it, via any skill it names, but the user runs a `charter`, `diagnose`, or `ticket` step as its `/<skill>` command.

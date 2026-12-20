@@ -936,11 +936,36 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     canon.write_bytes(canon_bytes)
     assert D(home, "the canon changed") in progress([home, about], home_drift)["dropped"]
     progress([home, about], passed(about, two_context))
+    about2 = prog / "about2.png"
+    about2.write_bytes(b"about two")
+    renders_changed = [D(home, "the renders changed"), D(about, "the renders changed")]
     assert progress([about]) == {
-        "recorded": [at(about)],
+        "recorded": [],
+        "passed": [],
+        "remaining": [at(about)],
+        "dropped": renders_changed,
+    }
+    progress([home, about], home_drift)
+    progress([home, about], passed(about, two_context))
+    assert progress([about, home]) == {
+        "recorded": [at(home), at(about)],
         "passed": [at(about)],
         "remaining": [],
-        "dropped": [D(home, "render no longer given")],
+        "dropped": [],
+    }
+    assert progress([home, about2]) == {
+        "recorded": [],
+        "passed": [],
+        "remaining": [at(home), at(about2)],
+        "dropped": renders_changed,
+    }
+    progress([home, about], home_drift)
+    progress([home, about], passed(about, two_context))
+    assert progress([home, about, about2]) == {
+        "recorded": [],
+        "passed": [],
+        "remaining": [at(home), at(about), at(about2)],
+        "dropped": renders_changed,
     }
 
     before_ledger = stored.read_bytes()

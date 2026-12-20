@@ -25,6 +25,7 @@ def fingerprint(path: Path) -> str | None:
 
 CONTEXT_PARTS = (
     ("mode", "mode"),
+    ("renders", "renders"),
     ("canon", "canon"),
     ("slop_catalogue", "slop catalogue"),
     ("slop_additions", "slop additions"),
@@ -172,6 +173,7 @@ def main() -> int:
     surface = args.canon is not None
     context: dict[str, Any] = {
         "mode": "surface" if surface else "fork",
+        "renders": sorted(str(Path(render).resolve()) for render in renders),
         "canon": digest(args.canon) if surface else None,
         "slop_catalogue": digest(SKILL_ROOT / "references" / "slop-catalogue.md"),
         "slop_additions": digest(repo_root / ".canon" / "slop-additions.md"),

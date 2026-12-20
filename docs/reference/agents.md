@@ -16,6 +16,8 @@
 
 Only `ffh-constructor` starts subagents, and only `ffh-judge` and `ffh-conformance`, for the judge loop or conformance review its `/construct` run earns. When it cannot, because an agent is missing or nesting is off, it reports that work as earned and not run, and the agent that started it launches it or reports it as not run.
 
+When a subagent that `/blueprint`, `/canon`, or `/construct` calls for is missing, does not start, or reports its tools unavailable before doing any work, that skill tells you which, what ran instead, and why; a run whose subagents all started says nothing about them.
+
 ## Choosing models
 
 `ffh-constructor` owns a whole stage, so `/provision` recommends a model that can carry out a plan unaided rather than the cheapest model. `ffh-judge` judges designs from images, so it recommends a model strong at visual judgment, never one chosen for being cheap. For the other five it recommends the cheapest model and effort likely to do the job well. [Provision](../skills/provision.md) describes how you choose.

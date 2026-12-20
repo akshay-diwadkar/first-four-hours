@@ -656,5 +656,12 @@
     "source": "references/viewing.md",
     "surface": "doctor",
     "text": "A page that shows only a sign-in, an error, or a block is unviewed: say so."
+  },
+  {
+    "id": "canon.reference-no-copy",
+    "skill": "canon",
+    "source": "references/direction.md",
+    "surface": "doctor",
+    "text": "Take the idea, never the look: a candidate may learn why a reference works but never carries over its recognisable combination of layout, type, colour, and imagery, and no code, images, font files, or copy from a reference go into any page you build."
   }
 ]

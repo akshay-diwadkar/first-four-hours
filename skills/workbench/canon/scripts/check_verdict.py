@@ -298,6 +298,7 @@ def finding_problems(
     own: Any,
     known: list[str],
     target: list[str],
+    apart: list[Any],
 ) -> list[str]:
     if not isinstance(finding, dict):
         return [f"{label} must be an object"]
@@ -305,8 +306,8 @@ def finding_problems(
     problems = [f"{label}: unknown field: {key}" for key in finding if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in finding)
     kind = finding.get("kind")
-    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same")):
-        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop or same")
+    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same", "copy")):
+        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop, same or copy")
     if "rule" in finding:
         rule = finding["rule"]
         if blank(rule):
@@ -327,6 +328,9 @@ def finding_problems(
                 target.append(rule)
             elif not same_file(rule, target[0]):
                 problems.append(f"{label}: every same finding must name one sample")
+        elif kind == "copy" and not surface:
+            if not existing_file(rule) or any(same_file(rule, path) for path in apart):
+                problems.append(f"{label}: rule must name an existing file apart from every subject, sibling, and capture")
     if "where" in finding and not existing_file(finding["where"]):
         problems.append(f"{label}: where must be an absolute path to an existing file")
     if "fix" in finding and blank(finding["fix"]):
@@ -404,9 +408,12 @@ def result_problems(
         problems.append(f"{label}: findings must be a list")
     elif isinstance(findings, list):
         target: list[str] = []
+        apart = [*subjects, *siblings, *(path for _, _, path in captures)]
         for m, finding in enumerate(findings, start=1):
             problems.extend(
-                finding_problems(f"{label} finding {m}", finding, surface, counts, slop, result.get("subject"), known, target)
+                finding_problems(
+                    f"{label} finding {m}", finding, surface, counts, slop, result.get("subject"), known, target, apart
+                )
             )
         if valid and verdict == "pass" and findings:
             problems.append(f"{label}: a pass has no findings")

@@ -345,10 +345,11 @@ def _verdict(path: Path, payload: dict[str, Any]) -> Path:
     return path
 
 
-def _run(project: Path, command: str, **inputs: Path | str) -> tuple[int, dict[str, Any]]:
+def _run(project: Path, command: str, **inputs: Path | str | list[Path | str]) -> tuple[int, dict[str, Any]]:
     argv = [sys.executable, str(CLI), "--repo-root", str(project)]
     for name, value in inputs.items():
-        argv += ["--input", f"{name}={value}"]
+        for item in value if isinstance(value, list) else [value]:
+            argv += ["--input", f"{name}={item}"]
     done = run_python([*argv, "--format", "json", command], capture_output=True, text=True, check=False)
     return done.returncode, json.loads(done.stdout)
 
@@ -849,3 +850,121 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["status"] == "complete", envelope
     kept = json.loads((sealed.parent.parent / "folded" / "verdict.json").read_text(encoding="utf-8"))
     assert kept["verdict"] == "incomplete" and kept["results"][1]["fold"] is True and "fold" not in kept["results"][0]
+
+    prog = tmp_path / "prog"
+    prog.mkdir()
+
+    def at(path: Path) -> str:
+        return str(path.resolve())
+
+    def progress(
+        renders: list[Path],
+        recorded: Path | dict[str, Any] | None = None,
+        *,
+        verdict_path: Path = prog / "verdict.json",
+        with_canon: bool = True,
+        siblings: list[Path] | None = None,
+    ) -> dict[str, Any]:
+        inputs: dict[str, Any] = {"verdict": verdict_path, "render": renders, "sibling": [sib] if siblings is None else siblings}
+        if with_canon:
+            inputs["canon"] = canon
+        if recorded is not None:
+            inputs["result"] = _verdict(prog / f"result-{len(list(prog.glob('result-*.json')))}.json", recorded)
+        code, envelope = _run(project, "progress", **inputs)
+        assert code == 0 and envelope["status"] == "complete", envelope
+        return envelope["result"]
+
+    def passed(subject: Path, context: str) -> dict[str, Any]:
+        return {"subject": at(subject), "context": context, "verdict": "pass", "findings": []}
+
+    one, two_context = "Viewing contexts #1", "Viewing contexts #2"
+    ledger = prog / "verdict.json"
+    stored = prog / "verdict.json.progress.json"
+    home_crop = prog / "home-crop.png"
+    home_crop.write_bytes(b"home crop")
+    home_drift = {
+        "subject": at(home),
+        "context": one,
+        "verdict": "drift",
+        "findings": [{"kind": "canon", "rule": "System > Colour #1", "where": at(home_crop), "fix": "Fix it."}],
+    }
+    assert progress([home, about]) == {"recorded": [], "remaining": [at(home), at(about)], "dropped": []}
+    assert not ledger.exists()
+    assert progress([home, about], passed(home, one))["remaining"] == [at(about)]
+    assert not ledger.exists()
+    assert progress([home, about], passed(about, two_context)) == {
+        "recorded": [at(home), at(about)],
+        "remaining": [],
+        "dropped": [],
+    }
+    code, envelope = _run(project, "verdict", verdict=ledger, canon=canon)
+    assert code == 0 and envelope["status"] == "complete" and envelope["result"]["verdict"] == "pass", envelope
+    assert progress([home, about], home_drift)["recorded"] == [at(home), at(about)]
+    held = json.loads(ledger.read_text(encoding="utf-8"))["results"]
+    assert [item["subject"] for item in held] == [at(home), at(about)] and held[0]["verdict"] == "drift"
+
+    about.write_bytes(b"about changed")
+    assert progress([home, about]) == {"recorded": [at(home)], "remaining": [at(about)], "dropped": [at(about)]}
+    assert not ledger.exists()
+    progress([home, about], passed(about, two_context))
+
+    additions = project / ".canon" / "slop-additions.md"
+    additions_bytes, canon_bytes = additions.read_bytes(), canon.read_bytes()
+    home_crop.write_bytes(b"home crop changed")
+    assert progress([home, about], home_drift)["dropped"] == [at(home)]
+    sib.write_bytes(b"sib changed")
+    assert at(home) in progress([home, about], home_drift)["dropped"]
+    additions.unlink()
+    assert at(home) in progress([home, about], home_drift)["dropped"]
+    additions.write_bytes(additions_bytes)
+    assert at(home) in progress([home, about], home_drift)["dropped"]
+    canon.write_bytes(canon_bytes + b"\n")
+    assert at(home) in progress([home, about], home_drift)["dropped"]
+    canon.write_bytes(canon_bytes)
+    progress([home, about], home_drift)
+    progress([home, about], passed(about, two_context))
+    assert progress([about]) == {"recorded": [at(about)], "remaining": [], "dropped": [at(home)]}
+
+    before_ledger = stored.read_bytes()
+    stray = {**passed(third, one)}
+    code, envelope = _run(
+        project, "progress", verdict=ledger, render=[home, about], sibling=[sib], canon=canon, result=_verdict(prog / "third.json", stray)
+    )
+    _assert_blocked((code, envelope), ["result subject must be one of the renders"])
+    assert stored.read_bytes() == before_ledger
+    inside = project / "inside.json"
+    code, envelope = _run(project, "progress", verdict=inside, render=[home, about], sibling=[sib], canon=canon)
+    _assert_blocked((code, envelope), ["verdict must be outside the target repository"])
+    assert not inside.exists() and not (project / "inside.json.progress.json").exists()
+    absent = prog / "absent.json"
+    for command, extra in (("verdict", {}), ("seal", {"slug": "resume"})):
+        code, envelope = _run(project, command, verdict=absent, canon=canon, **extra)
+        assert code == 3 and envelope["status"] == "blocked", envelope
+        assert envelope["diagnostics"][0]["message"].startswith("verdict must be an existing regular JSON file"), envelope
+
+    fork_verdict, cap = prog / "fork.json", prog / "cap.png"
+    cap.write_bytes(b"cap")
+    home_pass = {"subject": at(home), "verdict": "pass", "findings": []}
+    third_drift = {
+        "subject": at(third),
+        "verdict": "drift",
+        "findings": [{"kind": "same", "rule": at(home), "where": at(crop), "fix": "Fix it."}],
+        "captures": [at(cap)],
+    }
+    home_drift_fork = {
+        "subject": at(home),
+        "verdict": "drift",
+        "findings": [{"kind": "slop", "rule": "Gradient brand", "where": at(crop), "fix": "Fix it."}],
+    }
+
+    def fork(recorded: dict[str, Any]) -> dict[str, Any]:
+        return progress([home, third], recorded, verdict_path=fork_verdict, with_canon=False, siblings=[])
+
+    fork(home_pass)
+    assert fork(third_drift)["recorded"] == [at(home), at(third)]
+    cap.write_bytes(b"cap changed")
+    assert fork(third_drift)["dropped"] == [at(third)]
+    home.write_bytes(b"home changed")
+    assert sorted(fork(home_pass)["dropped"]) == sorted([at(home), at(third)])
+    fork(third_drift)
+    assert fork(home_drift_fork)["dropped"] == [at(third)]

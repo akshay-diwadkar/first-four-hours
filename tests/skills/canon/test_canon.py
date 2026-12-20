@@ -394,6 +394,10 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     sib, third = tmp_path / "sib.png", tmp_path / "third.png"
     sib.write_bytes(b"sib")
     third.write_bytes(b"third")
+    ref, fourth, lone_sib = tmp_path / "ref.png", tmp_path / "fourth.png", tmp_path / "lone-sib.png"
+    ref.write_bytes(b"ref")
+    fourth.write_bytes(b"fourth")
+    lone_sib.write_bytes(b"lone-sib")
     (tmp_path / "sub").mkdir()
 
     def finding(kind: str, rule: str) -> dict[str, str]:
@@ -664,6 +668,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                             finding("canon", "System > Colour #9"),
                             finding("slop", "Rainbow borders"),
                             finding("same", str(about)),
+                            finding("copy", str(ref)),
                         ],
                         "Viewing contexts #2",
                     ),
@@ -688,6 +693,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             'result 2 finding 2: rule must name an entry of the canon, as "System > Colour #2"',
             'result 2 finding 3: rule must name a slop catalogue entry or "Anchoring test"',
             "result 2 finding 4: kind must be canon, slop or craft",
+            "result 2 finding 5: kind must be canon, slop or craft",
             "result 1: canon_findings must be a list",
             "result 2 canon finding 2: rule names a kept convention; never raise it again",
             'result 2 canon finding 3: rule must name an entry of the canon, as "System > Colour #2"',
@@ -728,6 +734,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 {**entry(home, "pass", []), "captures": [str(capture("home-hover.png")["subject"])]},
                 entry(about, "drift", [finding("same", str(tmp_path / "sub" / ".." / "home.png"))]),
                 entry(third, "drift", [finding("same", str(sib))]),
+                entry(fourth, "drift", [finding("copy", str(ref))]),
             ],
         },
     )
@@ -740,13 +747,14 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             {"subject": str(home), "verdict": "pass"},
             {"subject": str(about), "verdict": "drift"},
             {"subject": str(third), "verdict": "drift"},
+            {"subject": str(fourth), "verdict": "drift"},
         ],
     }
     bad_set = _verdict(
         tmp_path / "bad-set.json",
         {
             "mode": "fork",
-            "siblings": [str(tmp_path / "sub" / ".." / "home.png"), str(tmp_path / "missing.png"), str(home)],
+            "siblings": [str(tmp_path / "sub" / ".." / "home.png"), str(tmp_path / "missing.png"), str(home), str(lone_sib)],
             "results": [
                 entry(about, "pass", []),
                 entry(home, "drift", [finding("same", str(home))]),
@@ -780,10 +788,22 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 {**entry(tmp_path / "left.png", "pass", []), "captures": [str(tmp_path / "shared.png")]},
                 {**entry(tmp_path / "right.png", "pass", []), "captures": [str(tmp_path / "shared.png")]},
                 {**entry(tmp_path / "moving.png", "pass", []), "state": "hover", "motion": motion()},
+                entry(
+                    tmp_path / "copier.png",
+                    "drift",
+                    [
+                        finding("copy", str(about)),
+                        finding("copy", str(tmp_path / "shared.png")),
+                        finding("copy", str(tmp_path / "missing.png")),
+                        finding("copy", str(home)),
+                        finding("copy", str(lone_sib)),
+                        finding("copy", str(ref)),
+                    ],
+                ),
             ],
         },
     )
-    for name in ("own.png", "listless.png", "left.png", "right.png", "shared.png", "moving.png"):
+    for name in ("own.png", "listless.png", "left.png", "right.png", "shared.png", "moving.png", "copier.png"):
         (tmp_path / name).write_bytes(name.encode())
     _assert_blocked(
         _run(project, "verdict", verdict=bad_set),
@@ -792,7 +812,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 2 finding 1: rule must name another passing sample or a sibling",
             "result 3 finding 1: rule must name another passing sample or a sibling",
             "result 4 finding 1: rule must name another passing sample or a sibling",
-            "result 4 finding 2: kind must be slop or same",
+            "result 4 finding 2: kind must be slop, same or copy",
             "result 4 finding 3: rule must name a slop catalogue entry",
             "result 4: unknown field: canon_findings",
             "result 5: subject must be an absolute path to an existing file",
@@ -812,6 +832,10 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 13: capture 1 must be its own existing file, apart from every subject, sibling, and other capture",
             "result 14: unknown field: state",
             "result 14: unknown field: motion",
+            *[
+                f"result 15 finding {k}: rule must name an existing file apart from every subject, sibling, and capture"
+                for k in (1, 2, 3, 4, 5)
+            ],
         ],
     )
 

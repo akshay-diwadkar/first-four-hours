@@ -642,5 +642,19 @@
     "source": "references/viewing.md",
     "surface": "doctor",
     "text": "Search or fetch in general terms for the domain, never with private details of the user or the project."
+  },
+  {
+    "id": "canon.no-view-fallback",
+    "skill": "canon",
+    "source": "references/viewing.md",
+    "surface": "doctor",
+    "text": "When the session has none, or no web access, tell the user that canon cannot view pages and continues without references, and go on."
+  },
+  {
+    "id": "canon.unviewed-wall",
+    "skill": "canon",
+    "source": "references/viewing.md",
+    "surface": "doctor",
+    "text": "A page that shows only a sign-in, an error, or a block is unviewed: say so."
   }
 ]

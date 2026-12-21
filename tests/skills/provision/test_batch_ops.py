@@ -798,6 +798,26 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 assert crowded_items[0]["status"] == "truncated" and crowded_items[0]["bytes_shown"] <= 512
                 assert {i["status"] for i in crowded_items[1:]} == {"deferred"}
 
+                # A held-back item shows its spec and that it was held back, with no counts from a read that never ran.
+                res = await call(session, "batch_read", {
+                    "specs": [
+                        "big.txt:1-630",
+                        "grep:needle_census in hits",
+                        {"grep": "needle_census", "paths": ["hits"]},
+                        {"glob": "hits/*.txt", "label": "held_glob"},
+                        {"path": "big.txt", "range": "2-40"},
+                    ],
+                    "budget": {"tokens": 600}, "cwd": str(repo)})
+                held_parts = _text(res).replace("\r", "").split("\n\n")
+                held_note = "\n  held back to fit the report; listed whole in next:"
+                for head in (
+                    "[R2] deferred grep:needle_census in hits",
+                    '[R3] deferred {"grep": "needle_census", "paths": ["hits"]}',
+                    "[R4] deferred held_glob",
+                    '[R5] deferred {"path": "big.txt", "range": "2-40"} big.txt',
+                ):
+                    assert head + held_note in held_parts
+
                 res = await call(session, "batch_read", {
                     "specs": ["many.md"], "budget": {"tokens": 500}, "cwd": str(repo)})
                 text = _text(res).replace("\r", "")

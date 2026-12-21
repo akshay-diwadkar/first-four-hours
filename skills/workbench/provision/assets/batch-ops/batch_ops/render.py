@@ -61,6 +61,8 @@ def _render_read_item(result: ReadResult) -> list[str]:
     if result.path:
         bits.append(result.path)
     head = " ".join(bits)
+    if result.status == "deferred":  # held back, never run: no counts or sizes, only its spec and why
+        return [head, f"  {result.message}"] if result.message else [head]
     detail: list[str] = []
     if result.range:
         detail.append(f"lines {result.range[0]}-{result.range[1]}")
@@ -78,8 +80,6 @@ def _render_read_item(result: ReadResult) -> list[str]:
     lines = [head]
     if result.message:
         lines.append(f"  {result.message}")
-    if result.status == "deferred":
-        return lines
     if result.hash:
         lines.append(f"  sha: {result.hash[:12]}")
     meta = result.meta or {}

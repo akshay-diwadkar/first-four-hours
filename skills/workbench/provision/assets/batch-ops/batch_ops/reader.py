@@ -65,8 +65,9 @@ def _held_back(request: ReadRequest) -> ReadResult:
     meta: dict[str, object] = {"continuation": source}
     if request.allow_outside:
         meta["outside"] = True
+    label = request.label or (json.dumps(source) if isinstance(source, dict) else str(source))  # as next: lists it
     return ReadResult(
-        id="read", kind=request.kind, label=request.label or str(source), path=request.path,
+        id="read", kind=request.kind, label=label, path=request.path,
         status="deferred",
         message="held back to fit the report; listed whole in next:",
         meta=meta,

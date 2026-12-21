@@ -54,6 +54,16 @@ When public behavior changes, update every affected consumer contract and human 
 
 Skill contracts remain authoritative for implemented behavior. If intended behavior is absent, report the concrete mismatch and its owner. Do not describe it as shipped or silently expand a documentation job into capability implementation. Follow the existing [documentation rules](documentation.md) for source grounding, navigation, examples, and voice.
 
+## Measure batch-ops on real sessions
+
+When a change alters what the batch-ops server prints, run [the transcript report](https://github.com/akshay-diwadkar/first-four-hours/blob/main/tools/batch_ops_report.py) before and after it, over the same range of dates, and compare the same figures. It reads the Claude Code transcripts of the project it runs in and prints how often agents followed a batch-ops result with another request, how often the guard refused a native tool, and which batch-ops features and skills agents used.
+
+```bash
+python tools/batch_ops_report.py --since 2026-11-13 --until 2026-11-29
+```
+
+Both dates are required. A date alone is UTC midnight, and a date-only `--until` includes that whole day; add a time, such as `--until 2026-11-29T06:30Z`, to stop earlier. Run it from the project whose sessions you are measuring, or pass `--transcripts FOLDER` to read another project's transcript folder. The report reads private transcripts on your machine and prints only counts and percentages, never their text.
+
 ## Prepare the pull request
 
 Check the readiness guidance in [validation](validation.md), the governing [versioning policy](https://github.com/akshay-diwadkar/first-four-hours/blob/main/REPO_VERSIONING.md), and the [documentation rules](documentation.md). Explain the concrete problem and resulting behavior, report the validation actually completed, and disclose remaining limitations or owner review. If tests were added, briefly identify the uncovered behavior and the incorrect result they catch.

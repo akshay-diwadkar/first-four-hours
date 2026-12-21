@@ -765,6 +765,13 @@
       "owner": "protocol-runtime"
     },
     {
+      "id": "batch-ops-report",
+      "path_prefixes": [
+        "tools/batch_ops_report.py"
+      ],
+      "owner": "provision-runtime-contract"
+    },
+    {
       "id": "tools-default",
       "path_prefixes": [
         "tools"
@@ -774,7 +781,8 @@
         "tools/diagnostics",
         "tools/classification",
         "tools/skill_protocol",
-        "tools/learning"
+        "tools/learning",
+        "tools/batch_ops_report.py"
       ],
       "owner": "repository-contract"
     },

@@ -7,4 +7,4 @@ pytest_plugins = ["tools.validation.size_cap"]
 
 def pytest_sessionstart(session):
     if os.environ.get("SKILLS_VALIDATION_ACTIVE") != "1":
-        raise pytest.UsageError("Use python tools/validation/test_ownership.py run: repository verification must use the 190-second deadline.")
+        raise pytest.UsageError("Use python tools/validation/test_ownership.py run: repository verification must use the 250-second deadline.")

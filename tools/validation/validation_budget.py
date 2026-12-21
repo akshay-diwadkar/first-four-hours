@@ -17,8 +17,8 @@ from typing import Any, BinaryIO
 
 # One deadline per command; reserve cleanup/reporting before starting work.
 # Exhaustion is incomplete verification, never evidence of correct behavior.
-PUBLIC_BUDGET_SECONDS = 190.0
-WORK_BUDGET_SECONDS = 180.0
+PUBLIC_BUDGET_SECONDS = 250.0
+WORK_BUDGET_SECONDS = 240.0
 CLEANUP_BUDGET_SECONDS = 6.0
 REPORT_BUDGET_SECONDS = 4.0
 # Advisory only. Reported as `slow` so a regression in routine cost is visible

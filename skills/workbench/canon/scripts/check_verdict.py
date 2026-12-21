@@ -25,6 +25,7 @@ CONTEXT_RE = re.compile(r"^Viewing contexts #(\d+)$")
 MOTION = "System > Motion"
 MOTION_KEYS = {"rule", "frames_ms", "duration_ms", "delay_ms", "easing"}
 ANCHORING = "Anchoring test"
+BAR_PARTS = ("No idea", "Not carried through", "Unfinished", "Ordinary", "Unearned boldness")
 CATALOGUE_RE = re.compile(r"^- \*\*(.+?)\*\*:")
 ADDITION_RE = re.compile(r"^- \d{4}-\d{2}-\d{2}: \*\*(.+?)\*\*:")
 
@@ -306,8 +307,8 @@ def finding_problems(
     problems = [f"{label}: unknown field: {key}" for key in finding if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in finding)
     kind = finding.get("kind")
-    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same", "copy")):
-        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop, same or copy")
+    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same", "copy", "bar")):
+        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop, same, copy or bar")
     if "rule" in finding:
         rule = finding["rule"]
         if blank(rule):
@@ -331,6 +332,8 @@ def finding_problems(
         elif kind == "copy" and not surface:
             if not existing_file(rule) or any(same_file(rule, path) for path in apart):
                 problems.append(f"{label}: rule must name an existing file apart from every subject, sibling, and capture")
+        elif kind == "bar" and not surface and rule not in BAR_PARTS:
+            problems.append(f"{label}: rule must name a part of the quality bar: {', '.join(BAR_PARTS[:-1])}, or {BAR_PARTS[-1]}")
     if "where" in finding and not existing_file(finding["where"]):
         problems.append(f"{label}: where must be an absolute path to an existing file")
     if "fix" in finding and blank(finding["fix"]):
@@ -621,6 +624,7 @@ def main() -> int:
             {
                 "subject": result["subject"],
                 "verdict": result["verdict"],
+                **({"bar_only": True} if result["verdict"] == "drift" and all(item["kind"] == "bar" for item in result["findings"]) else {}),
                 **({"canon_findings": [item["rule"] for item in result["canon_findings"]]} if result.get("canon_findings") else {}),
             }
             for result in results

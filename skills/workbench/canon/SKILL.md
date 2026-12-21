@@ -2,7 +2,7 @@
 name: canon
 description: "Choose, define, and check a product's canon: the one design direction the user approved from rendered direction samples, kept in a committed `.canon/` folder with its sample renders and the paths it governs. Use when choosing a product's design direction or writing, reading, or checking a canon file."
 metadata:
-  version: "0.27.0"
+  version: "0.28.0"
 ---
 
 # Canon
@@ -26,4 +26,4 @@ python /absolute/skill-root/scripts/cli.py --repo-root /absolute/project \
   --input canon=/absolute/project/.canon/<slug>/canon.md --format json check
 ```
 
-A `complete` status means every agreed part is present and well formed. A `blocked` status names each missing or malformed part on its own line of the diagnostic message: repair those parts and check again. A canon that fails the check is not ready for any consumer. Judge a surface's renders against a canon, or slop-check direction samples before the user sees them, only as [Judge](references/judge.md) directs.
+A `complete` status means every agreed part is present and well formed. A `blocked` status names each missing or malformed part on its own line of the diagnostic message: repair those parts and check again. A canon that fails the check is not ready for any consumer. Judge a surface's renders against a canon, or check direction samples and range-sheet languages before the user sees them, only as [Judge](references/judge.md) directs.

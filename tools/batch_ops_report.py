@@ -59,6 +59,7 @@ class Call:
 
 @dataclass
 class Request:
+    id: str = ""
     usage: dict[str, Any] | None = None
     calls: list[Call] = field(default_factory=list)
 
@@ -85,6 +86,7 @@ class Role:
     uses: Counter[tuple[str, str]] = field(default_factory=Counter)
     skills: Counter[str] = field(default_factory=Counter)
     skill_sessions: Counter[str] = field(default_factory=Counter)
+    charged: defaultdict[str, set[str]] = field(default_factory=lambda: defaultdict(set))  # follow-up cost taken, by request id
 
 
 def request_cost(usage: dict[str, Any] | None) -> float:
@@ -279,7 +281,7 @@ def read_session(path: Path, since: datetime, until: datetime) -> tuple[list[Req
                     message_id = message.get("id")
                     if not isinstance(message_id, str) or not message_id:
                         continue
-                    request = requests.setdefault(message_id, Request())
+                    request = requests.setdefault(message_id, Request(message_id))
                     if isinstance(message.get("usage"), dict):
                         request.usage = message["usage"]
                     for block in content:
@@ -389,8 +391,11 @@ def names_batch_ops(call: Call) -> bool:
     return isinstance(query, str) and ("batch-" in query or "batch_" in query)
 
 
-def add_session(role: Role, requests: list[Request]) -> None:
-    """Fold one counted session or subagent run into its role's figures."""
+def add_session(role: Role, requests: list[Request], fresh: set[str]) -> None:
+    """Fold one counted session or subagent run into its role's figures.
+
+    Only the requests whose ids are in `fresh` count; the others are copies of requests already counted,
+    kept so that a follow-up window still runs over the transcript's full order."""
     role.sessions += 1
     count = len(requests)
     reads = [{base_name(p) for c in r.calls if c.tool == "batch_read" for s in specs_of(c.data)
@@ -402,6 +407,8 @@ def add_session(role: Role, requests: list[Request]) -> None:
     followed: dict[str, set[int]] = {"outline": set(), "trimmed": set(), "grep": set()}
     loaded: set[str] = set()
     for index, request in enumerate(requests):
+        if request.id not in fresh:
+            continue
         role.requests += 1
         role.cost += request.cost
         calls = request.calls
@@ -444,7 +451,10 @@ def add_session(role: Role, requests: list[Request]) -> None:
                 role.counts["grep_followed"] += 1
                 followed["grep"].add(index + 1)
     for kind, figure in (("outline", "outline_followed"), ("trimmed", "trimmed_followed"), ("grep", "grep_followed")):
-        role.costs[figure] += sum(requests[j].cost for j in followed[kind])
+        for j in sorted(followed[kind]):
+            if requests[j].id not in role.charged[kind]:
+                role.charged[kind].add(requests[j].id)
+                role.costs[figure] += requests[j].cost
     role.skill_sessions.update(loaded)
 
 
@@ -526,11 +536,22 @@ def main(argv: list[str] | None = None) -> int:
         "subagent": sorted(folder.glob("*/subagents/**/*.jsonl")),
     }
     roles = {name: Role() for name in ROLES}
+    qualified: dict[str, list[tuple[Path, list[Request]]]] = {name: [] for name in ROLES}
     for name, paths in sources.items():
         for path in paths:
             requests, mentioned = read_session(path, since, until)
             if mentioned:
-                add_session(roles[name], requests)
+                qualified[name].append((path, requests))
+    # A resumed or forked session copies the requests before it into a new transcript. Each request counts once,
+    # in the transcript with the most requests, main sessions before subagent runs, ties by path.
+    counted: set[str] = set()
+    for name in ROLES:
+        for _, requests in sorted(qualified[name], key=lambda item: (-len(item[1]), item[0])):
+            fresh = {r.id for r in requests} - counted
+            if requests and not fresh:
+                continue
+            counted |= fresh
+            add_session(roles[name], requests, fresh)
     if not any(role.sessions for role in roles.values()):
         print("No session in this range used batch-ops.")
         return 1

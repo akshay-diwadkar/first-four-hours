@@ -42,16 +42,23 @@ def _items(result) -> list[dict]:
 class _Transcript:
     """A synthetic Claude Code transcript: one record per content block, results in a user record."""
 
+    made = 0  # transcripts built so far: each gets its own ids, so only a deliberate copy of records shares them
+
     def __init__(self, day=5):
+        _Transcript.made += 1
+        self.serial = _Transcript.made
         self.day, self.records, self.requests, self.total, self.ticks = day, [], 0, 0, 0
 
     def ask(self, *calls, cost=100, at=None):
-        """One request of `cost` that makes calls of (tool, input, result), a result being text or (text, is_error)."""
+        """One request of `cost` that makes calls of (tool, input, result), a result being text or (text, is_error).
+
+        Returns the records it wrote, which another transcript may copy."""
+        start = len(self.records)
         self.requests += 1
         self.total += cost
         self.ticks += 1
         stamp = at or f"2026-12-{self.day:02d}T10:{self.ticks // 60:02d}:{self.ticks % 60:02d}.000Z"
-        mid = f"msg_{self.requests}"
+        mid = f"msg_{self.serial}_{self.requests}"
         usage = {"input_tokens": cost, "output_tokens": 0}
         blocks = [{"type": "tool_use", "id": f"{mid}_{i}", "name": call[0], "input": call[1]}
                   for i, call in enumerate(calls)] or [{"type": "text", "text": "thinking"}]
@@ -66,6 +73,7 @@ class _Transcript:
                                 "content": [{"type": "text", "text": text}]})
         if answers:
             self.records.append({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": answers}})
+        return self.records[start:]
 
     def save(self, path, tail=""):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -283,6 +291,47 @@ def _check_transcript_report(tmp_path, live, refusal_reason):
     assert f"  greps then read: 2 of 4 grep requests; {rate(2, n)}; {share(170 + 180, total)}" in main
     assert f"  schema loads: 0; {rate(0, n)}; 0.00% of cost" in main
     assert "  no counted sessions in this range" in subagents
+
+    # A request copied into a resumed or forked transcript counts once, in the transcript with the most requests.
+    pool = _Transcript()
+    sent = {}
+    for name, cost, call in (
+        ("P1", 101, (BR, {"specs": ["big.txt"]}, outline)),
+        ("P2", 202, (BR, {"specs": ["big.txt:1-630"]}, ok)),
+        ("P3", 303, ("ToolSearch", SCHEMA)),
+        ("B1", 404, ("Bash", {"command": "echo b1"}, "ok")),
+        ("B2", 505, ("Bash", {"command": "echo b2"}, "ok")),
+        ("N1", 606, ("ToolSearch", {"query": "select:mcp__batch-ops__batch_edit"})),
+        ("N2", 707, (BR, {"specs": ["big.txt"]}, outline)),
+        ("Q1", 808, ("Bash", {"command": "echo q1"}, "ok")),
+        ("Q2", 909, (BR, {"specs": ["other.txt"]}, ok)),
+        ("Z1", 11, ("Bash", {"command": "echo z1"}, "ok")),
+        ("Z2", 12, ("Bash", {"command": "echo z2"}, "ok")),
+        ("S1", 1010, ("ToolSearch", {"query": "select:mcp__batch-ops__batch_run"})),
+    ):
+        sent[name] = pool.ask(call, cost=cost)
+
+    def copy(path, *names):
+        part = _Transcript()
+        part.records = [record for name in names for record in sent[name]]
+        part.save(path)
+
+    copies = base / "copies"
+    copy(copies / "a.jsonl", "P1")
+    copy(copies / "b.jsonl", "P1", "P2", "P3", "B1", "B2")
+    copy(copies / "c.jsonl", "P1", "N1", "N2", "P2")
+    copy(copies / "d.jsonl", "Q1", "Q2")
+    copy(copies / "0.jsonl", "Q1", "Z1", "Z2")
+    for name in ("x", "y"):
+        copy(copies / "b" / "subagents" / f"{name}.jsonl", "P3", "S1")
+    main, subagents = report(copies)
+    whole = 101 + 202 + 303 + 404 + 505 + 606 + 707 + 808 + 909
+    assert "  sessions: 3; requests: 9" in main
+    assert f"  schema loads: 2; {rate(2, 9)}; {share(303 + 606, whole)}" in main
+    assert f"  outlines read again: 2 of 2 shown; {rate(2, 9)}; {share(202, whole)}" in main
+    assert "    batch_read: 4 calls" in main
+    assert "  sessions: 1; requests: 1" in subagents
+    assert f"  schema loads: 1; {rate(1, 1)}; {share(1010, 1010)}" in subagents
 
     # Exit codes: 1 for a range without sessions, 2 for a bad argument or a missing folder, each a single stderr line.
     nothing = run("--transcripts", str(base / "chains"), "--since", "2026-11-01", "--until", "2026-11-02")

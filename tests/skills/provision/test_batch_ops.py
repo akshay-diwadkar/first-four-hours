@@ -233,7 +233,7 @@ def _check_transcript_report(tmp_path, live, refusal_reason):
     chains.ask((BR, {"specs": ["p.txt:1-5", "q.txt@outline"]}, ok), cost=250)
     chains.ask((BR, {"specs": ["fake.txt"]}, in_body))
     chains.ask((BR, {"specs": ["fake.txt:1-3"]}, ok))
-    # Trimmed outputs: followed by an artifact read (name with a range, label with a slice, bare id) or a rerun
+    # Trimmed outputs: followed by an artifact read (name with a range, label with a slice, bare id, a search over it) or a rerun
     # with its label and slices dropped, counted once; not by the label's stderr or another argv command.
     chains.ask((BRUN, {"commands": [{"argv": ["t1a"], "label": "okexit"}, {"argv": ["t1b"], "label": "folded"}]},
                 trimmed("1")))
@@ -260,6 +260,8 @@ def _check_transcript_report(tmp_path, live, refusal_reason):
     filler()
     chains.ask((BRUN, {"commands": [{"argv": ["t7"]}]}, trimmed("7")))
     chains.ask((BR, {"specs": [f"artifact:{'7' * 16}:1-3"]}, ok), cost=160)
+    chains.ask((BRUN, {"commands": [{"argv": ["t8"]}]}, trimmed("8")))
+    chains.ask((BR, {"specs": [f"grep:a in b|c in artifact:{'8' * 16}.stdout.txt"]}, ok), cost=165)
     # Greps: the next request reads a file named by a header, by base name and in the `N of M` form too.
     chains.ask(grep_call)
     chains.ask((BR, {"specs": ["C:\\work\\src\\a.txt:1-5"]}, ok), cost=170)
@@ -277,7 +279,7 @@ def _check_transcript_report(tmp_path, live, refusal_reason):
     n, total = chains.requests, chains.total
     assert f"  sessions: 1; requests: {n}" in main
     assert f"  outlines read again: 3 of 4 shown; {rate(3, n)}; {share(110 + 250, total)}" in main
-    assert f"  trimmed outputs followed up: 5 of 7 trimmed; {rate(5, n)}; {share(120 + 130 + 140 + 150 + 160, total)}" in main
+    assert f"  trimmed outputs followed up: 6 of 8 trimmed; {rate(6, n)}; {share(120 + 130 + 140 + 150 + 160 + 165, total)}" in main
     assert f"  greps then read: 2 of 4 grep requests; {rate(2, n)}; {share(170 + 180, total)}" in main
     assert f"  schema loads: 0; {rate(0, n)}; 0.00% of cost" in main
     assert "  no counted sessions in this range" in subagents

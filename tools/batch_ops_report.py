@@ -137,8 +137,10 @@ def spec_path(spec: Any) -> str | None:
 
 
 def artifact_refs(spec: Any) -> set[str]:
-    """The artifacts a spec names: itself, a path object's path, or a grep object's paths."""
+    """The artifacts a spec names: itself, a path object's path, or the paths a grep searches."""
     paths = spec.get("paths") if isinstance(spec, dict) else None
+    if isinstance(spec, str) and spec.strip().startswith("grep:"):
+        paths = spec.rpartition(" in ")[2].split()  # "grep:RE in PATH [PATH..]"
     texts = [spec_text(s) for s in [spec, *(paths if isinstance(paths, list) else [])]]
     return {ref for text in texts if text and text.startswith("artifact:")
             if (ref := RANGE_TAIL.sub("", text[len("artifact:"):].strip()))}

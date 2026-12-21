@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parents[3]
 SERVER = ROOT / "skills" / "workbench" / "provision" / "assets" / "batch-ops" / "batch_ops_server.py"
 GUARD = SERVER.parent / "batch_ops_guard.py"
 ENVELOPE = "batch_ops/envelope"
+REPORT = ROOT / "tools" / "batch_ops_report.py"
+SYSTEM_TEMP = tempfile.gettempdir()  # before the test points tempfile at tmp_path
+BR, BRUN, BEDIT = (f"mcp__batch-ops__{name}" for name in ("batch_read", "batch_run", "batch_edit"))
+SCHEMA = {"query": "select:mcp__batch-ops__batch_read,mcp__batch-ops__batch_run"}
 
 
 def _text(result) -> str:
@@ -33,6 +37,331 @@ def _text(result) -> str:
 
 def _items(result) -> list[dict]:
     return result.meta[ENVELOPE]["items"]
+
+
+class _Transcript:
+    """A synthetic Claude Code transcript: one record per content block, results in a user record."""
+
+    made = 0  # transcripts built so far: each gets its own ids, so only a deliberate copy of records shares them
+
+    def __init__(self, day=5):
+        _Transcript.made += 1
+        self.serial = _Transcript.made
+        self.day, self.records, self.requests, self.total, self.ticks = day, [], 0, 0, 0
+
+    def ask(self, *calls, cost=100, at=None):
+        """One request of `cost` that makes calls of (tool, input, result), a result being text or (text, is_error).
+
+        Returns the records it wrote, which another transcript may copy."""
+        start = len(self.records)
+        self.requests += 1
+        self.total += cost
+        self.ticks += 1
+        stamp = at or f"2026-12-{self.day:02d}T10:{self.ticks // 60:02d}:{self.ticks % 60:02d}.000Z"
+        mid = f"msg_{self.serial}_{self.requests}"
+        usage = {"input_tokens": cost, "output_tokens": 0}
+        blocks = [{"type": "tool_use", "id": f"{mid}_{i}", "name": call[0], "input": call[1]}
+                  for i, call in enumerate(calls)] or [{"type": "text", "text": "thinking"}]
+        for block in blocks:
+            self.records.append({"type": "assistant", "timestamp": stamp,
+                                 "message": {"id": mid, "role": "assistant", "content": [block], "usage": usage}})
+        answers = []
+        for i, call in enumerate(calls):
+            if len(call) > 2:
+                text, error = (call[2], False) if isinstance(call[2], str) else call[2]
+                answers.append({"type": "tool_result", "tool_use_id": f"{mid}_{i}", "is_error": error,
+                                "content": [{"type": "text", "text": text}]})
+        if answers:
+            self.records.append({"type": "user", "timestamp": stamp, "message": {"role": "user", "content": answers}})
+        return self.records[start:]
+
+    def save(self, path, tail=""):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in self.records) + tail, encoding="utf-8")
+
+
+def _check_transcript_report(tmp_path, live, refusal_reason):
+    """Run tools/batch_ops_report.py on synthetic transcripts built around what the server and guard really printed."""
+    base = tmp_path / "transcripts"
+    seen: list[str] = []
+    day = ("--since", "2026-12-05", "--until", "2026-12-05")
+
+    def run(*args, cwd=None, env=None):
+        done = subprocess.run([sys.executable, str(REPORT), *args], capture_output=True, text=True,
+                              encoding="utf-8", cwd=cwd or tmp_path, env=env, timeout=60)
+        seen.append(done.stdout + done.stderr)
+        return done
+
+    def report(folder, *args):
+        done = run("--transcripts", str(folder), *(args or day))
+        assert done.returncode == 0 and not done.stderr, done.stderr
+        main, _, subagents = done.stdout.partition("\nsubagent runs\n")
+        return main.splitlines(), subagents.splitlines()
+
+    def share(part, whole):
+        return f"{100 * part / whole:.2f}% of cost"
+
+    def rate(count, requests):
+        return f"{1000 * count / requests:.2f} per 1,000 requests"
+
+    # Main and subagent runs are reported apart, and a subagent transcript at any depth is read.
+    loads = _Transcript()
+    loads.ask(("ToolSearch", SCHEMA))
+    loads.save(base / "roles" / "s1.jsonl")
+    for name, count in (("a", 2), ("x/y/b", 1)):
+        nested = _Transcript()
+        for _ in range(count):
+            nested.ask(("ToolSearch", SCHEMA))
+        nested.save(base / "roles" / "s1" / "subagents" / f"{name}.jsonl")
+    main, subagents = report(base / "roles")
+    assert "  sessions: 1; requests: 1" in main and "  schema loads: 1; 1000.00 per 1,000 requests; 100.00% of cost" in main
+    assert "  sessions: 2; requests: 3" in subagents and "  schema loads: 3; 1000.00 per 1,000 requests; 100.00% of cost" in subagents
+
+    # A record is kept by its own timestamp: since is inclusive, a date-only until covers its day, a timed one does not.
+    edges = _Transcript()
+    for stamp in ("2026-12-01T23:59:59.000Z", "2026-12-02T00:00:00.000Z", "2026-12-03T23:59:59.000Z",
+                  "2026-12-04T11:59:59.000Z", "2026-12-04T12:00:00.000Z"):
+        edges.ask(("ToolSearch", SCHEMA), at=stamp)
+    edges.save(base / "edges" / "s1.jsonl")
+    main, subagents = report(base / "edges", "--since", "2026-12-02", "--until", "2026-12-03")
+    assert "  sessions: 1; requests: 2" in main and "  schema loads: 2; 1000.00 per 1,000 requests; 100.00% of cost" in main
+    assert "  no counted sessions in this range" in subagents
+    main, _ = report(base / "edges", "--since", "2026-12-02", "--until", "2026-12-04T12:00:00Z")
+    assert "  sessions: 1; requests: 3" in main and "  schema loads: 3; 1000.00 per 1,000 requests; 100.00% of cost" in main
+
+    # One message id over two records is one request, priced from its last usage.
+    final = {"input_tokens": 3, "cache_creation_input_tokens": 400, "output_tokens": 20, "cache_read_input_tokens": 1000,
+             "cache_creation": {"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 300}}
+    priced = _Transcript()
+    priced.ask(("ToolSearch", SCHEMA), cost=72)
+    priced.records[:0] = [
+        {"type": "assistant", "timestamp": "2026-12-05T09:00:00.000Z", "message": {
+            "id": "split", "role": "assistant", "content": [{"type": "text", "text": "hm"}],
+            "usage": {"input_tokens": 1, "output_tokens": 1}}},
+        {"type": "assistant", "timestamp": "2026-12-05T09:00:01.000Z", "message": {
+            "id": "split", "role": "assistant", "usage": final,
+            "content": [{"type": "tool_use", "id": "split_0", "name": BR, "input": {"specs": ["a.txt"]}}]}},
+    ]
+    priced.save(base / "priced" / "s1.jsonl")
+    main, _ = report(base / "priced")
+    assert "  sessions: 1; requests: 2" in main
+    assert "  schema loads: 1; 500.00 per 1,000 requests; 7.20% of cost" in main  # 3 + 125 + 600 + 100 + 100 of 1000
+
+    # A guard refusal is a hook error saying so, on every call of its request; a quote of the reason is not one.
+    assert "goes through mcp__batch-ops__" in refusal_reason
+    refused = (f"PreToolUse:Read hook error: {refusal_reason}", True)
+    guard_log = _Transcript()
+    guard_log.ask(("ToolSearch", SCHEMA))
+    guard_log.ask(("ToolSearch", SCHEMA), ("Read", {"file_path": "a.txt"}, "text"))
+    guard_log.ask(("Read", {"file_path": "a.txt"}, refused))
+    guard_log.ask(("Read", {"file_path": "a.txt"}, refused), ("Read", {"file_path": "b.txt"}, "text"))
+    guard_log.ask((BRUN, {"commands": ["echo hi"]}, (f"# batch_run error build x\nfailed after: {refusal_reason}", True)))
+    guard_log.ask(("Read", {"file_path": "a.txt"}, refused), ("Read", {"file_path": "b.txt"}, refused))
+    guard_log.ask(("ToolSearch", {"query": "select:Other"}))
+    guard_log.save(base / "guard" / "s1.jsonl")
+    main, _ = report(base / "guard")
+    assert f"  schema loads: 1; {rate(1, 7)}; {share(100, 700)}" in main
+    assert f"  guard refusals: 2; {rate(2, 7)}; {share(200, 700)}" in main
+
+    # Features are read from the parsed input, so a path that spells grep is not a grep and a string `specs` is no feature.
+    features = _Transcript()
+    features.ask((BR, {"specs": ["grep_notes.txt"]}))
+    features.ask((BR, {"specs": ["grep:needle in src", "a.txt@outline"]}))
+    features.ask((BR, {"specs": [{"grep": "x", "paths": ["."], "blocks": True, "context": 2},
+                                 {"each": "l", "read": "@outline"}]}))
+    features.ask((BR, {"specs": "grep:zz"}))
+    features.ask((BRUN, {"commands": ["echo hi ||| tail:3"]}))
+    features.ask((BRUN, {"commands": [{"argv": ["x"], "label": "l"}]}))
+    features.ask((BRUN, {"commands": "echo hi ||| tail:3"}))
+    features.ask((BEDIT, {"edits": [{"path": "a", "range": "1-2", "replace": ["x", {"path": "b", "range": "1-2"}]}],
+                          "verify": "pytest"}))
+    features.ask((BEDIT, {"edits": "bad"}))
+    features.records.insert(2, [1, 2])
+    features.records.insert(3, {"type": "assistant"})
+    features.save(base / "features" / "s1.jsonl", tail='{"type": "assistant", "timestamp": "2026-12-05T1')
+    main, _ = report(base / "features")
+    for want in (
+        "    batch_read: 4 calls", "      grep: 50.0% (2 of 4)", "      grep with blocks: 25.0% (1 of 4)",
+        "      grep with context: 25.0% (1 of 4)", "      each: 25.0% (1 of 4)", "      @outline: 25.0% (1 of 4)",
+        "      git: 0.0% (0 of 4)", "    batch_run: 3 calls", "      slices: 33.3% (1 of 3)", "      argv: 33.3% (1 of 3)",
+        "      label: 33.3% (1 of 3)", "      timeout: 0.0% (0 of 3)", "    batch_edit: 2 calls",
+        "      verify: 50.0% (1 of 2)", "      range edits: 50.0% (1 of 2)", "      replace as parts: 50.0% (1 of 2)",
+    ):
+        assert want in main
+
+    # Only a batch-ops skill with a plain name is printed; the rest are counted together.
+    for name, skills in (("s1", ("batch-ops:guide", "batch-ops:guide", "other:batch-ops:x", "batch-ops:evil name",
+                                 "batch-ops:../up")), ("s2", ("batch-ops:guide",))):
+        loaded = _Transcript()
+        loaded.ask((BR, {"specs": ["a.txt"]}))
+        for skill in skills:
+            loaded.ask(("Skill", {"skill": skill}))
+        loaded.save(base / "skills" / f"{name}.jsonl")
+    quiet = _Transcript()
+    quiet.ask((BR, {"specs": ["a.txt"]}))
+    quiet.save(base / "skills" / "s1" / "subagents" / "a.jsonl")
+    main, subagents = report(base / "skills")
+    assert f"  skill batch-ops:guide: 3 loads; {rate(3, 8)}; 100.0% of sessions" in main
+    assert f"  skill other: 2 loads; {rate(2, 8)}; 50.0% of sessions" in main
+    assert "  batch-ops skills: none were loaded" in subagents and not any("none were loaded" in x for x in main)
+    assert not any(word in "\n".join(main) for word in ("evil", "../up", "other:batch-ops"))
+
+    # The three follow-up figures, on the live outline, trimmed run and grep results.
+    outline = live["outline"]
+    assert "outline only:" in outline and '"big.txt:1-630"' in outline
+    trimmed_name = re.search(r'omitted: "artifact:([^":]+):1-387"', live["trim"]).group(1)
+    cut_file = re.search(r"=== (\S*hits\S*) \(\d+ of \d+\) ===", live["grep"]).group(1)
+    assert re.search(r"=== \S*a\.txt \(1\) ===", live["grep"])
+
+    def trimmed(digest):
+        return live["trim"].replace(trimmed_name, f"{digest * 16}.stdout.txt")
+
+    ok = "# batch_read (files) build x\n\n[R1] ok f.txt (1 of 1 line(s))\n~~~\n1: x\n~~~\n"
+    in_body = ('# batch_read (files) build x\n\n[R1] ok fake.txt (3 of 3 line(s), file 40B)\n  sha: abc\n~~~\n'
+               'a file saying outline only: 3 lines, 40B; or "fake.txt:1-3" for all of it\n~~~\n')
+    grep_call = (BR, {"specs": [{"grep": "needle_token", "paths": ["src"]},
+                                {"grep": "needle_census", "paths": ["hits"], "max_matches": 5}]}, live["grep"])
+    chains = _Transcript()
+    chains.records.append({"type": "user", "timestamp": "2026-12-05T09:00:00.000Z",
+                           "message": {"role": "user", "content": "PLANTED_PROMPT_7f3a please"}})
+
+    def filler():
+        chains.ask(("Bash", {"command": "echo PLANTED_CMD_7f3a"}, "ok"))
+
+    # Outlines: read again by the next request, not on the third; an outline in a file's own text is none;
+    # a request that follows two outlines is counted once for cost.
+    chains.ask((BR, {"specs": ["big.txt"]}, outline))
+    chains.ask((BR, {"specs": ["big.txt:1-630"]}, ok), cost=110)
+    chains.ask((BR, {"specs": ["wide.txt"]}, outline.replace("big.txt", "wide.txt")))
+    filler()
+    chains.ask((BR, {"specs": ["PLANTED_PATH_7f3a/z.txt"]}, ok))
+    chains.ask((BR, {"specs": ["wide.txt:1-9"]}, ok))
+    chains.ask((BR, {"specs": ["p.txt"]}, outline.replace("big.txt", "p.txt")),
+               (BR, {"specs": ["q.txt"]}, outline.replace("big.txt", "q.txt")))
+    chains.ask((BR, {"specs": ["p.txt:1-5", "q.txt@outline"]}, ok), cost=250)
+    chains.ask((BR, {"specs": ["fake.txt"]}, in_body))
+    chains.ask((BR, {"specs": ["fake.txt:1-3"]}, ok))
+    # Trimmed outputs: followed by an artifact read (name with a range, label with a slice, bare id, a search over it) or a rerun
+    # with its label and slices dropped, counted once; not by the label's stderr or another argv command.
+    chains.ask((BRUN, {"commands": [{"argv": ["t1a"], "label": "okexit"}, {"argv": ["t1b"], "label": "folded"}]},
+                trimmed("1")))
+    chains.ask((BR, {"specs": [f"artifact:{'1' * 16}.stdout.txt:387-388"]}, ok), cost=120)
+    chains.ask((BRUN, {"commands": [{"argv": ["t2"], "label": "folded"}]}, trimmed("2")))
+    filler()
+    chains.ask((BR, {"specs": ["artifact:folded ||| tail:3"]}, ok), cost=130)
+    chains.ask((BRUN, {"commands": [{"argv": ["t3"], "label": "folded"}]}, trimmed("3")))
+    chains.ask((BR, {"specs": ["artifact:folded.stderr"]}, ok))
+    filler()
+    filler()
+    chains.ask((BRUN, {"commands": ["@x: pytest -q ||| tail:5", {"argv": ["tool", "z"]}]}, trimmed("4")))
+    chains.ask((BRUN, {"commands": ["pytest -q"]}), cost=140)
+    filler()
+    filler()
+    chains.ask((BRUN, {"commands": [{"argv": ["tool", "a"]}]}, trimmed("5")))
+    chains.ask((BRUN, {"commands": [{"argv": ["tool", "b"]}]}))
+    filler()
+    filler()
+    chains.ask((BRUN, {"commands": [{"cmd": "make test"}]}, trimmed("6")))
+    chains.ask((BR, {"specs": [f"artifact:{'6' * 16}.stdout.txt:1-5"]}, ok), (BRUN, {"commands": ["make test"]}), cost=150)
+    chains.ask((BRUN, {"commands": ["make test"]}), cost=155)
+    filler()
+    filler()
+    chains.ask((BRUN, {"commands": [{"argv": ["t7"]}]}, trimmed("7")))
+    chains.ask((BR, {"specs": [f"artifact:{'7' * 16}:1-3"]}, ok), cost=160)
+    chains.ask((BRUN, {"commands": [{"argv": ["t8"]}]}, trimmed("8")))
+    chains.ask((BR, {"specs": [f"grep:a in b|c in artifact:{'8' * 16}.stdout.txt"]}, ok), cost=165)
+    # Greps: the next request reads a file named by a header, by base name and in the `N of M` form too.
+    chains.ask(grep_call)
+    chains.ask((BR, {"specs": ["C:\\work\\src\\a.txt:1-5"]}, ok), cost=170)
+    chains.ask(grep_call)
+    chains.ask((BR, {"specs": [f"{cut_file}:1-3"]}, ok), cost=180)
+    chains.ask(grep_call)
+    chains.ask((BR, {"specs": ["other.txt"]}, ok))
+    chains.ask((BR, {"specs": ["grep:zz_absent in src"]},
+                "# batch_read (files) build x\n\n[R1] no_match grep:zz_absent in src (0 match(es) in 0 file(s))\n"))
+    chains.ask(grep_call)
+    filler()
+    chains.ask((BR, {"specs": ["src/a.txt"]}, ok))
+    chains.save(base / "chains" / "PLANTED_SESSION_7f3a.jsonl", tail='{"type": "assis')
+    main, subagents = report(base / "chains")
+    n, total = chains.requests, chains.total
+    assert f"  sessions: 1; requests: {n}" in main
+    assert f"  outlines read again: 3 of 4 shown; {rate(3, n)}; {share(110 + 250, total)}" in main
+    assert f"  trimmed outputs followed up: 6 of 8 trimmed; {rate(6, n)}; {share(120 + 130 + 140 + 150 + 160 + 165, total)}" in main
+    assert f"  greps then read: 2 of 4 grep requests; {rate(2, n)}; {share(170 + 180, total)}" in main
+    assert f"  schema loads: 0; {rate(0, n)}; 0.00% of cost" in main
+    assert "  no counted sessions in this range" in subagents
+
+    # A request copied into a resumed or forked transcript counts once, in the transcript with the most requests.
+    pool = _Transcript()
+    sent = {}
+    for name, cost, call in (
+        ("P1", 101, (BR, {"specs": ["big.txt"]}, outline)),
+        ("P2", 202, (BR, {"specs": ["big.txt:1-630"]}, ok)),
+        ("P3", 303, ("ToolSearch", SCHEMA)),
+        ("B1", 404, ("Bash", {"command": "echo b1"}, "ok")),
+        ("B2", 505, ("Bash", {"command": "echo b2"}, "ok")),
+        ("N1", 606, ("ToolSearch", {"query": "select:mcp__batch-ops__batch_edit"})),
+        ("N2", 707, (BR, {"specs": ["big.txt"]}, outline)),
+        ("Q1", 808, ("Bash", {"command": "echo q1"}, "ok")),
+        ("Q2", 909, (BR, {"specs": ["other.txt"]}, ok)),
+        ("Z1", 11, ("Bash", {"command": "echo z1"}, "ok")),
+        ("Z2", 12, ("Bash", {"command": "echo z2"}, "ok")),
+        ("S1", 1010, ("ToolSearch", {"query": "select:mcp__batch-ops__batch_run"})),
+    ):
+        sent[name] = pool.ask(call, cost=cost)
+
+    def copy(path, *names):
+        part = _Transcript()
+        part.records = [record for name in names for record in sent[name]]
+        part.save(path)
+
+    copies = base / "copies"
+    copy(copies / "a.jsonl", "P1")
+    copy(copies / "b.jsonl", "P1", "P2", "P3", "B1", "B2")
+    copy(copies / "c.jsonl", "P1", "N1", "N2", "P2")
+    copy(copies / "d.jsonl", "Q1", "Q2")
+    copy(copies / "0.jsonl", "Q1", "Z1", "Z2")
+    for name in ("x", "y"):
+        copy(copies / "b" / "subagents" / f"{name}.jsonl", "P3", "S1")
+    main, subagents = report(copies)
+    whole = 101 + 202 + 303 + 404 + 505 + 606 + 707 + 808 + 909
+    assert "  sessions: 3; requests: 9" in main
+    assert f"  schema loads: 2; {rate(2, 9)}; {share(303 + 606, whole)}" in main
+    assert f"  outlines read again: 2 of 2 shown; {rate(2, 9)}; {share(202, whole)}" in main
+    assert "    batch_read: 4 calls" in main
+    assert "  sessions: 1; requests: 1" in subagents
+    assert f"  schema loads: 1; {rate(1, 1)}; {share(1010, 1010)}" in subagents
+
+    # Exit codes: 1 for a range without sessions, 2 for a bad argument or a missing folder, each a single stderr line.
+    nothing = run("--transcripts", str(base / "chains"), "--since", "2026-11-01", "--until", "2026-11-02")
+    assert nothing.returncode == 1 and not nothing.stderr and nothing.stdout.strip()
+    gone = run("--transcripts", str(base / "nowhere_7f3a"), *day)
+    assert gone.returncode == 2 and "--transcripts" in gone.stderr and len(gone.stderr.splitlines()) == 1
+    assert "nowhere_7f3a" not in gone.stderr
+    for bad in (("--since", "2026-12-05", "--until", "2026-12-05T00:00:00Z"), ("--since", "soon", "--until", "2026-12-06"),
+                ("--since", "2026-12-05")):
+        refused_run = run("--transcripts", str(base / "chains"), *bad)
+        assert refused_run.returncode == 2 and len(refused_run.stderr.splitlines()) == 1 and not refused_run.stdout
+
+    # Without --transcripts it reads the folder named after the working directory: a space, `_` and `.` become `-`.
+    # The project folder sits in the system temp folder, not tmp_path: its transcript folder repeats its path,
+    # which would pass Windows's path limit under a deep tmp_path.
+    project_dir = Path(tempfile.mkdtemp(prefix="my proj_", suffix=".v1", dir=SYSTEM_TEMP))
+    try:
+        home = tmp_path / "h"
+        cwd = subprocess.run([sys.executable, "-c", "import os; print(os.getcwd())"], capture_output=True, text=True,
+                             cwd=project_dir, check=True).stdout.strip()
+        assert re.search(r" .*_.*\.", Path(cwd).name)
+        own = _Transcript()
+        own.ask(("ToolSearch", SCHEMA))
+        own.save(home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd) / "s1.jsonl")
+        done = run(*day, cwd=project_dir, env={**os.environ, "HOME": str(home), "USERPROFILE": str(home)})
+        assert done.returncode == 0 and "  schema loads: 1; 1000.00 per 1,000 requests; 100.00% of cost" in done.stdout
+    finally:
+        shutil.rmtree(project_dir, ignore_errors=True)
+
+    assert not any("PLANTED" in output for output in seen)  # no prompt, path, command or session name is printed
 
 
 def test_batch_ops_stdio_session(tmp_path, monkeypatch):
@@ -629,6 +958,8 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     async def call(session, name, args):
         return await asyncio.wait_for(session.call_tool(name, args), 20)
 
+    live: dict[str, str] = {}  # live server results the transcript report below must recognise
+
     async def session_run():
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -705,6 +1036,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 res = await call(session, "batch_read", {"specs": ["big.txt"], "cwd": str(repo)})
                 text = _text(res)
                 assert "outline only" in text and "body 1-1 filler" not in text and '"big.txt:1-630" for all of it' in text
+                live["outline"] = text
                 res = await call(session, "batch_read", {"specs": ["big.txt:1-630"], "cwd": str(repo)})
                 text = _text(res)
                 assert "body 1-1 filler" in text and _items(res)[0]["status"] == "ok"
@@ -961,6 +1293,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 run_text = _text(res).replace("\r", "")
                 assert ("=== [target: copy verbatim to batch_edit] ===\n" + "-" * 40
                         + "\nb\x0cc\n=== [end target] ===") in run_text
+                live["trim"] = run_text
                 hint = re.search(r'omitted: "(artifact:[^"]+):1-387"', run_text)
                 assert hint
                 res_tail = await call(session, "batch_read", {"specs": [hint.group(1) + ":387-388"], "cwd": str(repo)})
@@ -1269,6 +1602,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                               {"grep": "needle_census", "paths": ["hits"], "max_matches": 5, "label": "gr_cut"}],
                     "cwd": str(repo)})
                 assert [i["status"] for i in _items(res)] == ["ok", "ok", "error", "ok"]
+                live["grep"] = _text(res)
                 res = await call(session, "batch_read", {
                     "specs": ["artifact:gr_tok", "artifact:gl_txt", "artifact:kept.stderr",
                               "artifact:gr_cut ||| grep:\\(10\\)$ ||| count",
@@ -1375,6 +1709,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     refused = guard(inside)
     assert refused["permissionDecision"] == "deny"
     assert "mcp__batch-ops__batch_read" in refused["permissionDecisionReason"]
+    refusal_reason = refused["permissionDecisionReason"]
     assert guard({"command": "git status"}, tool="Bash")["permissionDecision"] == "deny"
     assert guard(inside, agent_id="sub") is None  # subagents keep native tools
     assert guard({"file_path": str(tmp_path / "outside.txt")}) is None
@@ -1477,3 +1812,6 @@ console.log(JSON.stringify(refused))
     assert json.loads(done.stdout) == [refused for _, _, refused in cases]
     copied = re.search(r"new Set\((\[[^\]]*\])\)", plugin.read_text(encoding="utf-8"))
     assert copied and json.loads(copied.group(1)) == listed  # rejects a copy with an extra extension
+
+    # The transcript report recognises what the server and guard really printed above.
+    _check_transcript_report(tmp_path, live, refusal_reason)

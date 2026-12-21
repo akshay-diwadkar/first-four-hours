@@ -669,6 +669,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                             finding("slop", "Rainbow borders"),
                             finding("same", str(about)),
                             finding("copy", str(ref)),
+                            finding("bar", "Ordinary"),
                         ],
                         "Viewing contexts #2",
                     ),
@@ -694,6 +695,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             'result 2 finding 3: rule must name a slop catalogue entry or "Anchoring test"',
             "result 2 finding 4: kind must be canon, slop or craft",
             "result 2 finding 5: kind must be canon, slop or craft",
+            "result 2 finding 6: kind must be canon, slop or craft",
             "result 1: canon_findings must be a list",
             "result 2 canon finding 2: rule names a kept convention; never raise it again",
             'result 2 canon finding 3: rule must name an entry of the canon, as "System > Colour #2"',
@@ -725,6 +727,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     def entry(subject: Path, verdict: str, findings: list[dict[str, str]]) -> dict[str, Any]:
         return {"subject": str(subject), "verdict": verdict, "findings": findings}
 
+    fifth, sixth = tmp_path / "fifth.png", tmp_path / "sixth.png"
+    fifth.write_bytes(b"fifth")
+    sixth.write_bytes(b"sixth")
     set_fork = _verdict(
         tmp_path / "set.json",
         {
@@ -735,6 +740,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 entry(about, "drift", [finding("same", str(tmp_path / "sub" / ".." / "home.png"))]),
                 entry(third, "drift", [finding("same", str(sib))]),
                 entry(fourth, "drift", [finding("copy", str(ref))]),
+                entry(fifth, "drift", [finding("bar", "Ordinary"), finding("bar", "Unearned boldness")]),
+                entry(sixth, "drift", [finding("bar", "Unfinished"), finding("slop", "Gradient brand")]),
             ],
         },
     )
@@ -748,6 +755,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             {"subject": str(about), "verdict": "drift"},
             {"subject": str(third), "verdict": "drift"},
             {"subject": str(fourth), "verdict": "drift"},
+            {"subject": str(fifth), "verdict": "drift", "bar_only": True},
+            {"subject": str(sixth), "verdict": "drift"},
         ],
     }
     bad_set = _verdict(
@@ -798,6 +807,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                         finding("copy", str(home)),
                         finding("copy", str(lone_sib)),
                         finding("copy", str(ref)),
+                        finding("bar", "Boring"),
+                        finding("bar", "ordinary"),
+                        finding("bar", "Ordinary"),
                     ],
                 ),
             ],
@@ -812,7 +824,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 2 finding 1: rule must name another passing sample or a sibling",
             "result 3 finding 1: rule must name another passing sample or a sibling",
             "result 4 finding 1: rule must name another passing sample or a sibling",
-            "result 4 finding 2: kind must be slop, same or copy",
+            "result 4 finding 2: kind must be slop, same, copy or bar",
             "result 4 finding 3: rule must name a slop catalogue entry",
             "result 4: unknown field: canon_findings",
             "result 5: subject must be an absolute path to an existing file",
@@ -835,6 +847,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             *[
                 f"result 15 finding {k}: rule must name an existing file apart from every subject, sibling, and capture"
                 for k in (1, 2, 3, 4, 5)
+            ],
+            *[
+                f"result 15 finding {k}: rule must name a part of the quality bar: "
+                "No idea, Not carried through, Unfinished, Ordinary, or Unearned boldness"
+                for k in (7, 8)
             ],
         ],
     )

@@ -7,6 +7,9 @@ On Claude Code, which tells a hook nothing about MCP connections, it refuses
 only while the session transcript's latest batch-ops addition or removal says
 batch-ops is connected. A transcript or payload it cannot read or recognize
 allows the call, so it never strands an agent that has no batch-ops tools.
+Its refusal names the ToolSearch load step only while that transcript shows
+batch-ops' tools deferred: a deferred-tools change added them without surfacing
+them, and none has surfaced or removed them since.
 Subagents, files outside the project, images, PDFs, and notebooks, background
 shell commands, and shell commands in plan mode keep their native tools.
 
@@ -59,9 +62,9 @@ def native_only() -> frozenset[str]:
         return frozenset(json.load(file)["extensions"])
 
 
-def connected(transcript: str) -> bool:
-    """Whether the latest batch-ops delta in the transcript added it."""
-    state = False
+def transcript_state(transcript: str) -> tuple[bool, bool]:
+    """Whether batch-ops is connected, and whether its tools are deferred, at the transcript's end."""
+    connected = deferred = False
     with open(transcript, encoding="utf-8", errors="replace") as lines:
         for line in lines:
             if SERVER not in line or "_delta" not in line:
@@ -74,11 +77,18 @@ def connected(transcript: str) -> bool:
                 continue
             if name is None:
                 continue
-            if name in (delta.get("addedNames") or []) + (delta.get("readdedNames") or []):
-                state = True
-            if name in (delta.get("removedNames") or []):
-                state = False
-    return state
+            added = (delta.get("addedNames") or []) + (delta.get("readdedNames") or [])
+            removed = delta.get("removedNames") or []
+            if name in added:
+                connected = True
+            if name in removed:
+                connected = False
+            if kind == "deferred_tools_delta":
+                if name in removed or name in (delta.get("surfacedNames") or []):
+                    deferred = False
+                elif name in added:
+                    deferred = True
+    return connected, deferred
 
 
 def inside(path: str | None, root: str, cwd: str) -> bool:
@@ -138,11 +148,13 @@ def refusal(event: dict[str, Any], codex: bool = False, agent: bool = False) -> 
             f"Provision's batch_ops guard sends {tool} inside this project through {use}. "
             "If batch_ops tools are missing or fail, tell the user, who can remove this hook."
         )
-    if not connected(event["transcript_path"]):
+    connected, deferred = transcript_state(event["transcript_path"])
+    if not connected:
         return None
+    load = f"If that tool's schema is not loaded, call {LOAD} first. " if deferred else ""
     return (
         f"batch-ops is connected, so {tool} inside this project goes through {use}. "
-        f"If that tool's schema is not loaded, call {LOAD} first. "
+        f"{load}"
         "If batch-ops calls fail, tell the user rather than retrying natively."
     )
 

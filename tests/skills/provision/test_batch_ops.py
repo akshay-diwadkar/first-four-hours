@@ -39,6 +39,10 @@ def _items(result) -> list[dict]:
     return result.meta[ENVELOPE]["items"]
 
 
+def _bodies(result) -> list[str]:
+    return re.findall(r"(?ms)^~~~\n(.*?)\n~~~$", _text(result).replace("\r", ""))
+
+
 class _Transcript:
     """A synthetic Claude Code transcript: one record per content block, results in a user record."""
 
@@ -360,6 +364,51 @@ def _check_transcript_report(tmp_path, live, refusal_reason):
         assert done.returncode == 0 and "  schema loads: 1; 1000.00 per 1,000 requests; 100.00% of cost" in done.stdout
     finally:
         shutil.rmtree(project_dir, ignore_errors=True)
+
+    # Reads repeating lines: each item's lines are settled from what it prints, per file version.
+    def renumbered(text):
+        head, fence, rest_of = text.replace("\r", "").partition("~~~\n")
+        body, end, tail_of = rest_of.partition("\n~~~")
+        rows = [row if row.startswith(f"{n}: ") else f"{n}: {row}" for n, row in enumerate(body.split("\n"), 1)]
+        return head + fence + "\n".join(rows) + end + tail_of
+
+    def repeats(name, requests, total, repeated, cost):
+        log = _Transcript()
+        for n, texts in enumerate(requests):
+            log.ask(*[(BR, {"specs": ["big.txt"]}, text) for text in texts], cost=100 + 10 * n)
+        log.save(base / name / "s1.jsonl")
+        main, _ = report(base / name)
+        assert (f"  reads repeating lines: {repeated} of {total} reads; {rate(repeated, len(requests))}; "
+                f"{share(cost, log.total)}") in main, name
+
+    assert "big.txt:" in live["cut"] and "truncated" in live["cut"]
+    other_version = re.sub(r"sha: \w+", "sha: 000000000000", live["later"])
+    for name, first in (("repeat", live["long"]), ("every", renumbered(live["long"]))):
+        repeats(name, [[first], [live["later"]], [live["apart"]], [other_version]], 4, 1, 110)
+    repeats("continued", [[live["cut"]], [live["rest"]]], 2, 0, 0)
+    repeats("gaps", [[live["gaps"]], [live["gap_line"]], [live["second_range"]]], 3, 1, 120)
+    repeats("not_lines", [[outline], [live["grep_read"]], [live["each_outline"]], [live["no_match"]],
+                          [live["blocks"]], [live["top"]], [live["in_block"]]], 3, 1, 160)
+    repeats("once", [[live["long"]], [live["later"], live["later"]]], 3, 2, 110)
+
+    # A cites read is no read of its document, and both it and a call without cwd are counted as features.
+    features_new = _Transcript()
+    features_new.ask((BR, {"specs": ["a.md"], "cwd": "r"}, outline.replace("big.txt", "a.md")))
+    features_new.ask((BR, {"specs": ["a.md@cites"], "cwd": "r"}, live["cites"]))
+    features_new.ask((BR, {"specs": [{"path": "a.md", "mode": "cites"}]}, live["cites"]))
+    features_new.ask((BR, {"specs": ["other.md:1-2"], "cwd": "  "}))
+    features_new.ask((BRUN, {"commands": ["x"], "cwd": None}))
+    features_new.ask((BRUN, {"commands": ["x"], "cwd": "r"}))
+    features_new.ask((BEDIT, {"edits": [], "cwd": "r"}))
+    features_new.ask((BEDIT, {"edits": []}))
+    features_new.save(base / "new_features" / "s1.jsonl")
+    main, _ = report(base / "new_features")
+    assert f"  outlines read again: 0 of 1 shown; {rate(0, 8)}; 0.00% of cost" in main
+    at = main.index("    batch_read: 4 calls")
+    read_uses, run_at = main[at:], main.index("    batch_run: 2 calls")
+    assert "      @cites: 50.0% (2 of 4)" in read_uses and "      no cwd: 50.0% (2 of 4)" in main[at:run_at]
+    edit_at = main.index("    batch_edit: 2 calls")
+    assert "      no cwd: 50.0% (1 of 2)" in main[run_at:edit_at] and "      no cwd: 50.0% (1 of 2)" in main[edit_at:]
 
     assert not any("PLANTED" in output for output in seen)  # no prompt, path, command or session name is printed
 
@@ -860,6 +909,142 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         with pytest.raises(specs_mod.SpecError):
             parse_read_spec(bad_each)
 
+    # c1. PATH@cites reads every file and line range a document names, and lists what no longer resolves.
+    # An absolute path that holds a space stays one name, unless a word of it names a file.
+    cite_repo = tmp_path / "cite_repo"
+    numbered = lambda count: "".join(f"row {n}\n" for n in range(1, count + 1))
+    (tmp_path / "outside_cite.txt").write_text("SECRET_OUTSIDE\n", encoding="utf-8")
+    brief = (
+        "# Brief\n\n"
+        "**src/alpha_unique.txt** and `src/alpha_unique.txt`, also alpha_unique.txt.\n"
+        "See [beside](beside.md#anchor), `has space.txt` and `src/$id.tsx:2`.\n"
+        "Range `src/ranged.txt:2-3` then src/ranged.txt:5.\n"
+        "<!-- abc1234:src/hashed.txt#L2-L3 and tests/test_x.py::test_a -->\n"
+        "Small src/small.txt, also src/small.txt:2. Large src/large.txt and src/large.txt:3.\n"
+        "Gone: src/gone.txt, src/nowhere.qqq, absent.zzq, dup.txt.\n"
+        "Lines: src/past.txt:20-30, src/part.txt:4-9, src/rev.txt:4-2.\n"
+        "Outside: `../../outside_cite.txt` and `../../no_outside.txt`, //host/share/x.txt\n"
+        "Not files: https://example.com/file.txt src/*.txt src/<name>.txt src/ and/or os.environ\n"
+    )
+    live_cites = "".join(f"many/n{n:02d}.txt\n" for n in range(1, 9)) + "many/ranged.txt:1-30,50-90\n"
+    seed_git(cite_repo, {
+        "docs/brief.md": brief,
+        "docs/beside.md": "# Head\nbody\n",
+        "docs/has space.txt": "spaced\n",
+        "src/alpha_unique.txt": "alpha\n",
+        "src/$id.tsx": numbered(3),
+        "src/ranged.txt": numbered(10),
+        "src/hashed.txt": numbered(5),
+        "src/small.txt": numbered(3),
+        "src/large.txt": "".join(f"part {k}:\n" + "    filler text to take up room in the part\n" * 20
+                                 for k in range(1, 15)),
+        "src/gone.txt": "gone\n", "src/data.zzq": "z\n", "a/dup.txt": "a\n", "b/dup.txt": "b\n",
+        "src/past.txt": numbered(5), "src/part.txt": numbered(5), "src/rev.txt": numbered(5),
+        "tests/test_x.py": "def test_a():\n    pass\n",
+        "thirty.md": "".join(f"many/n{n:02d}.txt\n" for n in range(1, 34)),
+        "live.md": live_cites,
+        "nothing.md": "Plain words, and/or os.environ.\n",
+        "many/ranged.txt": "".join(f"r{n} padded out to take up some room\n" for n in range(1, 101)),
+        **{f"many/n{n:02d}.txt": f"n{n}\n" for n in range(1, 34)},
+    })
+    (cite_repo / "src" / "gone.txt").unlink()
+    home_cites = cite_repo.resolve()
+    item, *cited = read_many(["docs/brief.md@cites"], root=home_cites)
+    assert (item.kind, item.status) == ("cites", "ok"), item.message
+    assert [(r.path, r.range) for r in cited] == [
+        ("src/alpha_unique.txt", None), ("docs/beside.md", None), ("docs/has space.txt", None),
+        ("src/$id.tsx", (2, 2)), ("src/ranged.txt", (2, 5)), ("src/hashed.txt", (2, 3)), ("tests/test_x.py", None),
+        ("src/small.txt", None), ("src/large.txt", None), ("src/large.txt", (3, 3)), ("src/part.txt", (4, 5)),
+    ]
+    assert cited[4].body == "2: row 2\n3: row 3\n5: row 5"
+    assert cited[8].meta.get("outline_first") and cited[9].body == "3:     filler text to take up room in the part"
+    past = "lines past the end (the file has 5 line(s))"
+    rows_before_outside = [
+        "src/gone.txt - not found", "src/nowhere.qqq - not found", "absent.zzq - not found",
+        "dup.txt - 2 listed files end with it", f"src/past.txt:20-30 - {past}", f"src/part.txt:4-9 - {past}",
+        "src/rev.txt:4-2 - not a line range",
+    ]
+    assert item.body.split("\n") == rows_before_outside + [
+        "../../outside_cite.txt - outside cwd", "../../no_outside.txt - outside cwd", "//host/share/x.txt - outside cwd"]
+    assert item.message == "12 file(s) cited; 10 read; 10 unresolved"
+    assert not any("SECRET_OUTSIDE" in (r.body or "") for r in (item, *cited))
+
+    hosts_reached: list = []
+    real_realpath, real_stat = os.path.realpath, os.stat
+    (tmp_path / "far away").mkdir()
+    far = tmp_path / "far away" / "cited.txt"
+    far.write_text("FAR_AWAY\n", encoding="utf-8")
+    through = (home_cites / "src old" / "a.txt").as_posix() + ":3"
+    (cite_repo / "docs" / "spaced.md").write_text(
+        f"`{far.as_posix()}`\n`{through}`\n`/usr/bin/tool src/small.txt`\n"
+        "`/usr/bin/tool.exe src/gone.txt` and `/command src/gone.txt`\n`//host/share dir/x.txt`\n", encoding="utf-8")
+
+    def is_host(path):
+        return isinstance(path, (str, os.PathLike)) and re.match(r"[\\/]{2}host", os.fsdecode(path))
+
+    def watched_realpath(path, *args, **kwargs):
+        if is_host(path):
+            hosts_reached.append(path)
+            return os.fsdecode(path)
+        return real_realpath(path, *args, **kwargs)
+
+    def watched_stat(path, *args, **kwargs):
+        if is_host(path):
+            hosts_reached.append(path)
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(os.path, "realpath", watched_realpath)
+        m.setattr(os, "stat", watched_stat)
+        inside_only = read_many(["docs/brief.md@cites"], root=home_cites)[0]
+        object_form = read_many([{"path": "docs/brief.md", "mode": "cites"}], root=home_cites)[0]
+        allowed_request = parse_read_spec("docs/brief.md@cites")
+        allowed_request.allow_outside = True
+        allowed_item, *allowed = asyncio.run(read_batch(
+            [allowed_request], root=home_cites, tracker=BudgetTracker(Budget()), artifacts=alias_store))
+        spaced, *spaced_reads = read_many(["docs/spaced.md@cites"], root=home_cites)
+        allowed_request = parse_read_spec("docs/spaced.md@cites")
+        allowed_request.allow_outside = True
+        spaced_far, *far_reads = asyncio.run(read_batch(
+            [allowed_request], root=home_cites, tracker=BudgetTracker(Budget()), artifacts=alias_store))
+    assert not hosts_reached and inside_only.body == item.body == object_form.body
+    missing_through, host_row = f"{reader._clip(through)} - not found", "//host/share dir/x.txt - outside cwd"
+    assert spaced.body.split("\n") == [
+        f"{reader._clip(far.as_posix())} - outside cwd", missing_through,
+        "/usr/bin/tool.exe - outside cwd", "src/gone.txt - not found", host_row]
+    assert [(r.path, r.range) for r in spaced_reads] == [("src/small.txt", None)]
+    assert spaced_far.body.split("\n") == [
+        missing_through, "/usr/bin/tool.exe - not found", "src/gone.txt - not found", host_row]
+    assert [r.path.split("/")[-2:] for r in far_reads] == [["far away", "cited.txt"], ["src", "small.txt"]]
+    assert far_reads[0].body == "1: FAR_AWAY"
+    assert allowed_item.body.split("\n") == rows_before_outside + [
+        "../../no_outside.txt - not found", "//host/share/x.txt - outside cwd"]
+    assert [r.body for r in allowed if r.path.endswith("outside_cite.txt")] == ["1: SECRET_OUTSIDE"]
+
+    first_page, *page_reads = read_many(["thirty.md@cites"], root=home_cites)
+    assert len(page_reads) == 32 and first_page.meta["continuation"] == "thirty.md@cites:33"
+    _, last_read = read_many([first_page.meta["continuation"]], root=home_cites)
+    assert last_read.path == "many/n33.txt" and "n33" in last_read.body
+    empty, folder, lost = read_many(["nothing.md@cites", "src@cites", "brief.md@cites"], root=home_cites)
+    assert (empty.status, folder.status, lost.status) == ("no_match", "error", "missing")
+    assert lost.meta["continuation"] == "docs/brief.md@cites"
+    (beyond,) = read_many([str(tmp_path / "outside_cite.txt") + "@cites"], root=home_cites)
+    assert beyond.status == "error" and "escapes" in beyond.message
+    late, _ = reader._cites_item(parse_read_spec("docs/brief.md@cites"), home_cites, 0.0)
+    assert late.status == "error" and "deadline" in late.message
+    for refused_spec in ("a.md@cites:0", {"each": "x", "read": "@cites"}, {"compare": ["a.md@cites", "a.md"]}):
+        with pytest.raises(specs_mod.SpecError):
+            parse_read_spec(refused_spec)
+    plain_dir = tmp_path / "plain_cites"
+    (plain_dir / "sub").mkdir(parents=True)
+    (plain_dir / "sub" / "short.txt").write_text("s\n", encoding="utf-8")
+    (plain_dir / "doc.md").write_text("See short.txt\n", encoding="utf-8")
+    with monkeypatch.context() as m:
+        m.setattr(reader, "SUGGEST_SCAN_LIMIT", 1)
+        (uncounted,) = read_many(["doc.md@cites"], root=plain_dir.resolve())
+    assert uncounted.body == "short.txt - not looked up"
+
     # p. edit text may be a list of parts copied from files as read and from kept results, all resolved first.
     types_mod = importlib.import_module("batch_ops.types")
     editor_mod = importlib.import_module("batch_ops.editor")
@@ -959,6 +1144,58 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         return await asyncio.wait_for(session.call_tool(name, args), 20)
 
     live: dict[str, str] = {}  # live server results the transcript report below must recognise
+
+    # A call that leaves out cwd runs in CLAUDE_PROJECT_DIR, else the server's folder, and says which.
+    server = importlib.import_module("batch_ops.server")
+
+    def served(tool, **args):
+        return _text(asyncio.run(tool(**args))).replace("\r", "").split("\n")
+
+    def listed():
+        return [t.description for t in asyncio.run(server.mcp.list_tools())]
+
+    def rootless(report):
+        return not any(line.startswith("root: ") for line in report)
+
+    elsewhere_cwd = tmp_path / "elsewhere_cwd"
+    elsewhere_cwd.mkdir()
+    (elsewhere_cwd / "only_here.txt").write_text("here\n", encoding="utf-8")
+    home = repo.resolve()
+    shows = "import os; print(os.getcwd()); print('project', os.environ.get('CLAUDE_PROJECT_DIR'))"
+    with monkeypatch.context() as m:
+        m.chdir(elsewhere_cwd)
+        m.setenv("CLAUDE_PROJECT_DIR", str(repo))
+        report = served(server.batch_read, specs=["notes.txt"])
+        assert report[1] == f"root: {home}" and "1: keep" in report
+        assert all(f"cwd: omit for {home}, else absolute." in text for text in listed())
+        report = served(server.batch_run, commands=[{"argv": [sys.executable, "-c", shows]}])
+        assert report[1] == f"root: {home}" and str(home) in report and "project None" in report
+        report = served(server.batch_run, commands=[
+            {"argv": [sys.executable, "-c", shows], "env": {"CLAUDE_PROJECT_DIR": "own"}}])
+        assert "project own" in report
+        report = served(server.batch_edit, new_files={"rootless.txt": "r\n"},
+                        verify={"argv": [sys.executable, "-c", shows + "; raise SystemExit(1)"]})
+        assert report[1] == f"root: {home}" and str(home) in report and "project None" in report
+        (repo / "rootless.txt").unlink()
+        report = served(server.batch_read, specs=[], cwd="  ")
+        assert report[0].startswith("# batch_read error") and report[1] == f"root: {home}"
+        for extra in ({}, {"specs": ["notes.txt"]}):
+            report = served(server.batch_read, mode="survey", **extra)
+            assert report[1] == f"root: {home}" and sum(line.startswith("root: ") for line in report) == 1
+        report = served(server.batch_read, specs=["only_here.txt"], cwd=str(elsewhere_cwd))
+        assert "1: here" in report and rootless(report)
+        m.setenv("CLAUDE_PROJECT_DIR", str(tmp_path / "gone_root"))
+        texts = listed()
+        assert len(texts) == 3 and all("cwd: absolute working directory." in text for text in texts)
+        for tool, args in ((server.batch_read, {"specs": ["notes.txt"]}),
+                           (server.batch_run, {"commands": ["git --version"]}),
+                           (server.batch_edit, {"new_files": {"n.txt": "n\n"}})):
+            report = served(tool, **args)
+            assert any("cwd does not exist" in line for line in report) and rootless(report)
+        m.delenv("CLAUDE_PROJECT_DIR")
+        assert all(f"cwd: omit for {elsewhere_cwd.resolve()}, else absolute." in text for text in listed())
+        report = served(server.batch_read, specs=["only_here.txt"])
+        assert report[1] == f"root: {elsewhere_cwd.resolve()}" and "1: here" in report
 
     async def session_run():
         async with stdio_client(params) as (read, write):
@@ -1081,6 +1318,70 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 assert "bullet" not in text
                 res = await call(session, "batch_read", {"specs": ["cut.md@block:# Top"], "cwd": str(repo)})
                 assert 'read "cut.md:399-409" to continue' in _text(res)
+                assert all(re.match(r"\d+: ", row) for row in _bodies(res)[0].split("\n"))
+
+                # A long read numbers its first line, every 10th and the first after a gap; a short one numbers all.
+                (repo / "sparse.txt").write_text("".join(f"line {n}\n" for n in range(1, 26)), encoding="utf-8")
+                short_lines = [f"line {n}" for n in range(1, 26)]
+                big_lines = (repo / "big.txt").read_text(encoding="utf-8").splitlines()
+
+                def rows(lines, spans, numbered=None):
+                    """The lines of the 1-based spans, those in `numbered` (None: all of them) with their number."""
+                    return "\n".join(
+                        f"{n}: {lines[n - 1]}" if numbered is None or n in numbered else lines[n - 1]
+                        for first, last in spans for n in range(first, last + 1))
+
+                res = await call(session, "batch_read", {
+                    "specs": ["sparse.txt", "big.txt:15-75", "big.txt:15-74", "sparse.txt:1-999",
+                              "big.txt@lines:1-35,101-135", "big.txt@lines:101-135,1-35"], "cwd": str(repo)})
+                assert _bodies(res) == [
+                    rows(short_lines, [(1, 25)], {1, 10, 20}),
+                    rows(big_lines, [(15, 75)], {15, 20, 30, 40, 50, 60, 70}),
+                    rows(big_lines, [(15, 74)]),
+                    rows(short_lines, [(1, 25)]),
+                    rows(big_lines, [(1, 35), (101, 135)], {1, 10, 20, 30, 101, 110, 120, 130}),
+                    rows(big_lines, [(101, 135), (1, 35)], {101, 110, 120, 130, 1, 10, 20, 30}),
+                ]
+
+                # A cut read of several ranges continues with only the lines not yet shown.
+                spec, got, followed = "big.txt@lines:1-40,601-630", [], []
+                while spec and len(followed) < 20:
+                    res = await call(session, "batch_read", {
+                        "specs": [spec], "budget": {"tokens": 500}, "cwd": str(repo)})
+                    shown = _bodies(res)[0].split("\n[... truncated:")[0]
+                    got += [re.sub(r"^\d+: ", "", row) for row in shown.split("\n")]
+                    more = re.search(r"(?m)^next: call batch_read with specs=(.*)$", _text(res).replace("\r", ""))
+                    spec = json.loads(more.group(1))[0] if more else ""
+                    followed.append(spec)
+                assert re.fullmatch(r"big\.txt@lines:\d+-40,601-630", followed[0])
+                assert got == [big_lines[n - 1] for n in (*range(1, 41), *range(601, 631))]
+
+                res = await call(session, "batch_run", {"commands": [
+                    {"argv": [sys.executable, "-c", "for n in range(1, 71): print('row', n)"], "label": "seventy"}],
+                    "cwd": str(repo)})
+                res = await call(session, "batch_read", {"specs": ["artifact:seventy"], "cwd": str(repo)})
+                assert _bodies(res) == [rows([f"row {n}" for n in range(1, 71)], [(1, 70)], {1, *range(10, 71, 10)})]
+
+                async def printed(specs, **extra):
+                    return _text(await call(session, "batch_read", {"specs": specs, "cwd": str(repo), **extra}))
+
+                # One report of each kind of item, for the transcript report to settle the shown lines from.
+                live["long"] = await printed(["big.txt:1-300"])
+                live["later"] = await printed(["big.txt:291-310"])
+                live["apart"] = await printed(["big.txt:331-360"])
+                live["cut"] = await printed(["big.txt:1-300"], budget={"tokens": 600})
+                rest = re.search(r"(?m)^next: call batch_read with specs=(.*)$", live["cut"].replace("\r", ""))
+                live["rest"] = await printed(json.loads(rest.group(1)))
+                live["gaps"] = await printed(["big.txt@lines:1-70,201-270"])
+                live["gap_line"] = await printed(["big.txt:100-100"])
+                live["second_range"] = await printed(["big.txt:205-205"])
+                live["grep_read"] = await printed([{"grep": "block 1:", "paths": ["big.txt"]}])
+                live["each_outline"] = await printed(
+                    [{"glob": "big.txt", "label": "bg"}, {"each": "bg", "read": "@outline"}])
+                live["no_match"] = await printed(["big.txt@grep:zz_absent_zz"])
+                live["blocks"] = await printed(["big.txt@block:block (12|25):"])
+                live["top"] = await printed(["big.txt:1-3"])
+                live["in_block"] = await printed(["big.txt:510-510"])
 
                 # Items are sized as they render, so ten small files that fit a 4.4KB budget all show.
                 res = await call(session, "batch_read", {
@@ -1163,6 +1464,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 res = await call(session, "batch_read", {"specs": [spec], "cwd": str(repo)})
                 assert f"{first}: {4 * (first - 1) + 1}: ## Heading {first - 1}" in _text(res)
                 assert ": ## Heading 399" in _text(res)
+                assert all(re.match(r"\d+: \d+: ", row) for row in _bodies(res)[0].split("\n"))
 
                 res = await call(session, "batch_read", {
                     "specs": ["big.txt:1-630"], "budget": {"tokens": 1000}, "cwd": str(repo)})
@@ -1632,7 +1934,29 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                 res = await call(session, "batch_read", {"specs": ["artifact:kept"], "cwd": str(repo / "src")})
                 assert _items(res)[0]["status"] == "missing"
 
-                assert sum(len(json.dumps(t.inputSchema)) + len(t.description or "") for t in tools.tools) <= 5600
+                specs, got, lines = ["live.md@cites"], set(), []
+                for _ in range(30):
+                    res = await call(session, "batch_read", {
+                        "specs": specs, "budget": {"tokens": 500}, "cwd": str(cite_repo)})
+                    got |= {i["path"] for i in _items(res) if i["kind"] == "file" and i["status"] != "deferred"}
+                    text = _text(res).replace("\r", "")
+                    live.setdefault("cites", text)
+                    for section in re.split(r"(?m)^(?=\[R\d+\] )", text):
+                        head = section.split("\n")[0]
+                        body = re.search(r"(?ms)^~~~\n(.*?)\n~~~$", section)
+                        if "many/ranged.txt" in head and " deferred " not in head and body:
+                            shown = body.group(1).split("\n[... truncated:")[0]
+                            lines += [re.sub(r"^\d+: ", "", row) for row in shown.split("\n")]
+                    more = re.search(r"(?m)^next: call batch_read with specs=(.*)$", text)
+                    specs = json.loads(more.group(1)) if more else []
+                    if not specs:
+                        break
+                assert not specs and got == {f"many/n{n:02d}.txt" for n in range(1, 9)} | {"many/ranged.txt"}
+                assert lines == [f"r{n} padded out to take up some room" for n in (*range(1, 31), *range(50, 91))]
+
+                assert sum((t.description or "").count(str(home)) for t in tools.tools) == 3
+                listed_chars = sum(len(json.dumps(t.inputSchema)) + len(t.description or "") for t in tools.tools)
+                assert listed_chars - 3 * len(str(home)) <= 5600  # the root's own characters aside
 
         (repo / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x00")
         (repo / "n.ipynb").write_text('{"cells": []}', encoding="utf-8")

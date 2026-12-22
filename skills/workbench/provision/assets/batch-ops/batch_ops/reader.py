@@ -20,7 +20,8 @@ import subprocess
 import threading
 import unicodedata
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote
 
 from .artifacts import ArtifactStore, make_read_handle, parse_read_handle, since_sha as _since_sha
 from .budget import BudgetTracker, tier
@@ -55,6 +56,31 @@ NATIVE_READER_NOTE = "images, PDFs, and notebooks are rendered by your native fi
 NATIVE_TEXT_NOTE = f"{NATIVE_READER_NOTE}; this shows the file's raw text"
 EACH_SOURCES = ("glob", "grep", "git_changed", "git_cochange")  # reads whose `found` an each read expands
 EACH_CALL_CAP = 32
+LONG_READ_LINES = 60  # ranges selecting more lines than this, like a whole file, number only some of them
+_ROW_NUMBER = re.compile(r"\d+(?:: |- )")  # a stored line that already starts with a row number
+
+
+def _number_rows(selected: list[tuple[int, str]], long: bool) -> list[tuple[int, str]]:
+    """`selected` as shown rows. A long read numbers only its first line, every tenth line, and a line that
+    does not follow the row above; any other read numbers every line."""
+    rows: list[tuple[int, str]] = []
+    above: int | None = None
+    for n, line in selected:
+        numbered = not long or above is None or n % 10 == 0 or n != above + 1
+        rows.append((n, f"{n}: {line}" if numbered else line))
+        above = n
+    return rows
+
+
+def _spans(numbers: list[int]) -> str:
+    """Line numbers as ``a-b,c-d``: one span per run of consecutive numbers, in the order given."""
+    runs: list[list[int]] = []
+    for n in numbers:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return ",".join(f"{first}-{last}" for first, last in runs)
 
 
 def _held_back(request: ReadRequest) -> ReadResult:
@@ -98,14 +124,15 @@ async def read_batch(
     shows when deferred, and one that fits the room left after every held-back notice and the report
     lines is kept whole.  A failed item is never held back, so its error shows at once.  One larger than that whole room is cut while at least half of it remains, and a cut that
     still does not fit is held back, as is any other, its original spec carried in ``next:``.  The first
-    item in order, unless it is an ``each`` item, is never held back and gets at least 512 bytes.  A
-    failed or ``each`` item is never held back and has its whole size set aside first, so a report
+    item in order, unless it is an ``each`` or ``cites`` item, is never held back and gets at least 512 bytes.  A
+    failed, ``each`` or ``cites`` item is never held back and has its whole size set aside first, so a report
     exceeds its budget only through the first item's 512-byte minimum or when its never-held items,
     held-back notices and report lines alone exceed the budget.
 
     An ``each`` request reads the files an earlier labelled glob, grep, git changed or cochange request
     found: its expansions are ordinary items read after pass 1, listed right after it, and never counted
-    against ``max_items``.
+    against ``max_items``.  A ``cites`` request reads the same way what a document names; a cited file's
+    line read is dropped when the whole-file read before it shows the file's whole text.
     """
     root_p = Path(root).resolve()
     deadline = time.monotonic() + max(1.0, tracker.budget.time_s)
@@ -134,6 +161,19 @@ async def read_batch(
     def cap_of(req: ReadRequest) -> int:
         return min(item_cap, req.max_bytes) if req.max_bytes else item_cap
 
+    scanned: dict[int, list[ReadRequest]] = {}  # what each cites request reads
+
+    async def scan(index: int, req: ReadRequest) -> ReadResult:
+        try:
+            async with semaphore:
+                item, scanned[index] = await asyncio.wait_for(
+                    asyncio.to_thread(_cites_item, req, root_p, deadline),
+                    timeout=max(0.05, deadline - time.monotonic()),
+                )
+        except asyncio.TimeoutError:
+            return early(req, "error", _UNSCANNED)
+        return item
+
     async def first(index: int, req: ReadRequest) -> ReadResult:
         if req.error:
             return early(req, "error", req.error)
@@ -142,6 +182,8 @@ async def read_batch(
             return early(req, "skipped", f"skipped by item limit ({tracker.budget.max_items})")
         if req.kind == "each":
             return early(req, "ok", "")  # replaced below, once the reads it expands over are done
+        if req.kind == "cites":
+            return await scan(index, req)
         return await run(req, cap_of(req))
 
     results = list(await asyncio.gather(*(first(i, req) for i, req in enumerate(requests))))
@@ -150,7 +192,7 @@ async def read_batch(
     planned: list[list[ReadRequest]] = []
     cap_left = EACH_CALL_CAP
     for i, req in enumerate(requests):
-        reads: list[ReadRequest] = []
+        reads: list[ReadRequest] = scanned.get(i, [])
         if req.kind == "each" and not req.error and i < tracker.budget.max_items:
             try:
                 results[i], reads, cap_left = await asyncio.to_thread(
@@ -181,13 +223,13 @@ async def read_batch(
     # A failed or `each` item is never held back, so its whole size is set aside before any other item
     # can spend the room: admission order is (tier, request order), and a charge taken in the loop could
     # come after the room is gone.
-    never_held = [req.kind == "each" or is_problem(result) for req, result in zip(requests, results)]
+    never_held = [req.kind in ("each", "cites") or is_problem(result) for req, result in zip(requests, results)]
     reserved = sum(read_item_bytes(result) if keep_whole else size
                    for result, keep_whole, size in zip(results, never_held, held_bytes))
     total = max(0, tracker.budget.bytes - REPORT_LINES_BYTES - reserved)
     remaining = total
     order = sorted(range(len(requests)), key=lambda k: (tier(requests[k].priority), k))
-    progress = order[0] if order and requests[order[0]].kind != "each" else None  # never held back
+    progress = order[0] if order and requests[order[0]].kind not in ("each", "cites") else None  # never held back
 
     async def cut(i: int, room: int) -> None:
         header = read_item_bytes(results[i]) - len((results[i].body or "").encode("utf-8", errors="replace"))
@@ -196,7 +238,12 @@ async def read_batch(
             results[i] = again  # a failed re-read keeps the pass-1 result
             kept[i] = again.keep
 
+    dropped: set[int] = set()  # cited lines that the whole read before them already shows
     for i in order:
+        if requests[i].only_if_partial and _shows_all(results[i - 1]):  # same priority, so already settled
+            remaining += read_item_bytes(results[i]) if never_held[i] else held_bytes[i]
+            dropped.add(i)
+            continue
         cost = max(0, read_item_bytes(results[i]) - held_bytes[i])
         if never_held[i]:
             continue  # shown as it is: its whole size was set aside in `total`
@@ -217,6 +264,9 @@ async def read_batch(
                 remaining -= fresh
         else:
             results[i] = held[i]
+    if dropped:
+        requests, results, kept = (
+            [value for i, value in enumerate(column) if i not in dropped] for column in (requests, results, kept))
     for req, result, keep in zip(requests, results, kept):
         if req.kind not in ("grep", "glob") or not artifacts.is_label(req.label):
             continue
@@ -268,25 +318,32 @@ def _read_one(req: ReadRequest, root: Path, cap: int, artifacts: ArtifactStore) 
 SUGGEST_SCAN_LIMIT = 5000
 
 
-def _listed_names(root: Path) -> list[str]:
-    """Forward-slash paths relative to *root*: git's listing, else a bounded walk."""
+def _listing(root: Path) -> tuple[list[str], bool]:
+    """Forward-slash paths relative to *root*, git's listing else a bounded walk, and whether the walk
+    stopped at its limit."""
     code, out, _ = _git(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
     if code == 0:
-        return [name.replace("\\", "/") for name in out.split("\0") if name and not name.endswith("/")]
+        return [name.replace("\\", "/") for name in out.split("\0") if name and not name.endswith("/")], False
     names: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not _skipped_dir(d))
         for name in sorted(filenames):
             names.append((Path(dirpath) / name).relative_to(root).as_posix())
             if len(names) >= SUGGEST_SCAN_LIMIT:
-                return names
-    return names
+                return names, True
+    return names, False
+
+
+def _listed_names(root: Path) -> list[str]:
+    return _listing(root)[0]
 
 
 def _respec(req: ReadRequest, path: str) -> str:
     """The string spec that repeats *req* on another path."""
+    if req.kind == "cites":
+        return f"{path}@cites" + (f":{req.start}" if req.start > 1 else "")
     if req.mode == "lines" and req.range:
-        return f"{path}:{req.range}"
+        return f"{path}@lines:{req.range}" if "," in req.range else f"{path}:{req.range}"
     if req.mode in ("target", "raw") and req.range:
         return f"{path}@{req.mode}:{req.range}"
     if req.mode in ("outline", "list"):
@@ -368,6 +425,459 @@ def _each_item(
     return item, reads, cap_left - count
 
 
+# ---------------------------------------------------------------------------
+# Cites: every file and line range a document names
+# ---------------------------------------------------------------------------
+CITES_PER_ITEM = 32  # distinct citations one item takes; next: names the rest
+_UNSCANNED = "document not scanned by the batch deadline; ask again with a larger budget time_s"
+# Marked text is taken whole before its words: a link target, a reference definition, a code span.
+_MARKED = re.compile(
+    r"\]\(\s*<(?P<angled>[^<>\n]*)>[^()\n]*\)"
+    r"|\]\((?P<target>(?:[^()\n]|\([^()\n]*\))+)\)"
+    r"|^ {0,3}\[[^\]\n]+\]:[ \t]+(?P<defined><[^<>\n]*>|\S+)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?P<span>[^\n]*?[^`\n])(?P=ticks)(?!`)",
+    re.MULTILINE)
+_QUOTED = re.compile(r'"(?P<string>[^"\n]+)"')
+_TITLE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')\s*$""")  # a link's title after its target
+_COMMIT = re.compile(r"[0-9a-f]{7,40}:(?=.)")
+# A name and its tail: line numbers (anything after a further ':' ignored), #L lines, or a dropped # or :: tail.
+_LINE_PART = re.compile(
+    r"(?P<path>.+?)(?::(?P<lines>\d+(?:[-\u2013]\d+)?(?:,\s*\d+(?:[-\u2013]\d+)?)*)(?::.*)?"
+    r"|#L(?P<first>\d+)(?:-L(?P<last>\d+))?|(?:#|::).*)")
+_URL = re.compile(r"(?i)[a-z][a-z0-9+.-]*://|www\.|mailto:")
+# ~, a drive, or a slash whose first word holds a folder and a name; a slash command has no second slash.
+_ABSOLUTE_START = re.compile(r"~|[A-Za-z]:|[\\/]+[^\\/\s]+[\\/]+[^\\/\s]")
+_PATTERN_CHARS = frozenset("*?<>{}$|")
+_QUOTE_CHARS = "\"'`\u201c\u201d\u2018\u2019"
+_CLOSING_PUNCT = ".,;:!?\u2026"
+_BRACKETS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+
+
+class _ScanTimeout(Exception):
+    pass
+
+
+def _pieces(text: str, pattern: re.Pattern[str]):
+    """*text* cut at each match of *pattern*: (match, "") for a match, (None, text) for what lies between."""
+    at = 0
+    for found in pattern.finditer(text):
+        yield None, text[at:found.start()]
+        yield found, ""
+        at = found.end()
+    yield None, text[at:]
+
+
+def _candidates(text: str):
+    """(kind, text) of every possible citation in order: link targets, code spans, quoted strings, words."""
+    for marked, between in _pieces(text, _MARKED):
+        if marked is not None:
+            if marked["span"] is not None:
+                yield "span", marked["span"]
+            elif marked["angled"] is not None:
+                yield "target", marked["angled"]
+            else:
+                target = marked["target"] if marked["target"] is not None else marked["defined"].strip("<>")
+                yield "target", _TITLE.sub("", target)
+            continue
+        for quoted, rest in _pieces(between, _QUOTED):
+            if quoted is not None:
+                yield "string", quoted["string"]
+            else:
+                for word in rest.split():
+                    yield "word", word
+
+
+def _wraps(word: str) -> bool:
+    """Whether the bracket that opens *word* is the one that closes it."""
+    opener, closer, depth = word[0], _BRACKETS[word[0]], 0
+    for index, char in enumerate(word):
+        depth += (char == opener) - (char == closer)
+        if depth == 0:
+            return index == len(word) - 1
+    return False
+
+
+def _unwrap(word: str) -> str:
+    """*word* without the brackets, quotes, emphasis asterisks and closing punctuation around it.
+    Brackets that belong to a name, such as ``[slug].tsx``, and a glob's leading asterisk stay."""
+    emphasised = False
+    closers = {closer: opener for opener, closer in _BRACKETS.items()}
+    while word:
+        first, last = word[0], word[-1]
+        if last in _CLOSING_PUNCT or last in _QUOTE_CHARS:
+            word = word[:-1]
+        elif first in _QUOTE_CHARS:
+            word = word[1:]
+        elif last == "*":
+            word, emphasised = word.rstrip("*"), True
+        elif first == "*" and (emphasised or word.lstrip("*")[:1] not in tuple("._-/")):
+            word = word.lstrip("*")
+        elif first in _BRACKETS and _wraps(word):
+            word = word[1:-1]
+        elif first in _BRACKETS and word.count(first) > word.count(_BRACKETS[first]):
+            word = word[1:]
+        elif last in closers and word.count(last) > word.count(closers[last]):
+            word = word[:-1]
+        else:
+            break
+    return word
+
+
+def _line_part(name: str) -> tuple[str, list[tuple[int, int]]]:
+    """*name* without a leading commit and its line or anchor tail, and the line ranges that tail cites."""
+    commit = _COMMIT.match(name)
+    if commit:
+        name = name[commit.end():]
+    found = _LINE_PART.fullmatch(name)
+    if not found:
+        return name, []
+    spans: list[tuple[int, int]] = []
+    if found["lines"]:
+        for chunk in found["lines"].replace("\u2013", "-").split(","):
+            first, _, last = chunk.strip().partition("-")
+            spans.append((int(first), int(last or first)))
+    elif found["first"]:
+        spans.append((int(found["first"]), int(found["last"] or found["first"])))
+    return found["path"], spans
+
+
+def _last_part(name: str) -> str:
+    return re.split(r"[\\/]", name)[-1]
+
+
+def _suffix(name: str) -> str:
+    return PurePosixPath(_last_part(name)).suffix
+
+
+def _has_slash(name: str) -> bool:
+    return "/" in name or "\\" in name
+
+
+def _network_outside(root: Path, name: str) -> bool:
+    """Whether *name* names a network host outside *root*, judged from its text so no host is contacted."""
+    if not re.match(r"[\\/]{2}", name):
+        return False
+    text, base = (os.path.normcase(os.path.normpath(part.replace("\\", "/"))) for part in (name, str(root)))
+    return not (text == base or text.startswith(base.rstrip(os.sep) + os.sep))
+
+
+class _Names:
+    """Which file each name in one document means, under the containment of its read."""
+
+    def __init__(self, root: Path, folder: Path, allow_outside: bool, deadline: float) -> None:
+        self.root, self.folder = root, folder
+        self.allow_outside, self.deadline = allow_outside, deadline
+        self.cut = False  # the listing stopped at its limit
+        self._listed: dict[str, list[str]] | None = None  # listed paths by their last part
+        self._found: dict[tuple[str, bool], tuple[str, object]] = {}
+        self._suffixes: dict[str, bool] = {}
+
+    def check(self) -> None:
+        if time.monotonic() >= self.deadline:
+            raise _ScanTimeout()
+
+    def _listing(self) -> dict[str, list[str]]:
+        if self._listed is None:
+            names, self.cut = _listing(self.root)
+            self._listed = {}
+            for name in names:
+                self._listed.setdefault(name.rsplit("/", 1)[-1], []).append(name)
+        return self._listed
+
+    def lists_suffix(self, suffix: str) -> bool:
+        """Whether some listed file has *suffix*; every suffix when the listing was cut."""
+        listed = self._listing()
+        suffix = suffix.lower()
+        if suffix not in self._suffixes:
+            self._suffixes[suffix] = any(
+                self._is_file(name) for base, names in listed.items()
+                if os.path.splitext(base)[1].lower() == suffix for name in names)
+        return self.cut or self._suffixes[suffix]
+
+    def _within(self, path: Path) -> bool:
+        return self.allow_outside or path_is_within(self.root, path)
+
+    def _is_file(self, listed: str) -> bool:
+        try:
+            target = (self.root / listed).resolve()
+            return self._within(target) and target.is_file()
+        except (OSError, ValueError, RuntimeError):
+            return False
+
+    def find(self, name: str, link: bool) -> tuple[str, object]:
+        """("file", path), ("folder", None), ("outside", None), ("unlisted", None) when the listing was cut,
+        ("many", count) or ("none", None)."""
+        if (name, link) not in self._found:
+            self.check()
+            self._found[name, link] = self._find(name, link)
+        return self._found[name, link]
+
+    def _find(self, name: str, link: bool) -> tuple[str, object]:
+        if not name.strip():
+            return "none", None
+        if _network_outside(self.root, name):
+            return "outside", None
+        name = name.replace("\\", "/")
+        bases = (self.folder, self.root) if link else (self.root, self.folder)
+        folder, outside = False, 0
+        for base in bases:
+            try:
+                path = Path(name).expanduser()
+                target = (path if path.is_absolute() else base / path).resolve()
+                if not self._within(target):
+                    outside += 1  # nothing there is opened or looked for
+                elif target.is_file():
+                    return "file", target
+                else:
+                    folder = folder or target.is_dir()
+            except (OSError, ValueError, RuntimeError):
+                continue  # a name the system refuses is not a file
+        if folder:
+            return "folder", None
+        if outside == len(bases):
+            return "outside", None
+        return self._find_listed(name)
+
+    def _find_listed(self, name: str) -> tuple[str, object]:
+        """The only listed file, and a file now, whose path ends with *name*."""
+        while name.startswith("./"):
+            name = name[2:]
+        if name.startswith("/") or Path(name).is_absolute():
+            return "none", None
+        listed = self._listing()
+        if self.cut:
+            return "unlisted", None
+        files: list[Path] = []
+        outside = False
+        for candidate in listed.get(name.rsplit("/", 1)[-1], []):
+            if candidate != name and not candidate.endswith("/" + name):
+                continue
+            try:
+                target = (self.root / candidate).resolve()
+                if not self._within(target):
+                    outside = True
+                elif target.is_file():
+                    files.append(target)
+            except (OSError, ValueError, RuntimeError):
+                continue
+        if len(files) == 1:
+            return "file", files[0]
+        if files:
+            return "many", len(files)
+        return ("outside" if outside else "none"), None
+
+
+def _spaced_path(written: str) -> bool:
+    """Whether *written* reads as one absolute path to a file that holds a space."""
+    if " " not in written or not _ABSOLUTE_START.match(written) or _suffix(written.split()[0]):
+        return False
+    name = _line_part(written)[0]
+    return (not _URL.match(name) and not _PATTERN_CHARS & set(name)
+            and any(char.isalpha() for char in _suffix(name)))
+
+
+def _citations(text: str, names: _Names) -> list[dict]:
+    """Every distinct citation of *text* in order of first mention: a file, with whether it is named whole and
+    the lines cited, or a name that does not resolve, with the reason."""
+    entries: dict[tuple[str, str], dict] = {}
+
+    def named(kind: str, written: str, link: bool) -> tuple[str, object, list[tuple[int, int]]]:
+        """("file", path, lines cited) or ("folder", None, []) for what *written* names, as it is or
+        without its line part; ("", None, []) when it names neither."""
+        tries = [(written, [])]
+        bare = _line_part(written)
+        if bare != (written, []):
+            tries.append(bare)
+        for name, spans in tries:
+            plain = not _has_slash(name) and not _suffix(name)
+            if plain and kind not in ("target", "span"):
+                continue
+            state, path = names.find(name, link)
+            if state == "folder":
+                return "folder", None, []
+            if state != "file" or (plain and path.name != name):
+                continue
+            return "file", path, spans
+        return "", None, []
+
+    def take(kind: str, written: str, link: bool, shown: str = "") -> bool:
+        """Whether *written* names a file or folder; a file is recorded. *shown* is the text as the
+        document has it, when percent escapes were decoded from it."""
+        state, path, spans = named(kind, written, link)
+        if state == "file":
+            entry = entries.setdefault(
+                ("file", os.path.normcase(str(path))), {"path": path, "whole": False, "lines": []})
+            if spans:
+                entry["lines"] += [(shown or written, first, last) for first, last in spans]
+            else:
+                entry["whole"] = True
+        return bool(state)
+
+    def forms(written: str, link: bool) -> tuple[str, str, str]:
+        """*written*, the text without the marks around it, and that with percent escapes decoded."""
+        shown = _unwrap(written)
+        return written, shown, unquote(shown) if link else shown
+
+    def unresolved(shown: str, name: str, link: bool) -> None:
+        """Record *shown* with the reason *name* leads to no file."""
+        state, count = names.find(name, link)
+        reason = {"outside": "outside cwd", "unlisted": "not looked up",
+                  "many": f"{count} listed files end with it"}.get(state, "not found")
+        entries.setdefault(("name", shown), {"written": shown, "reason": reason})
+
+    def judge(written: str, link: bool, shown: str) -> None:
+        """Record *written*, which names no file, when it reads as a citation."""
+        if not written or _URL.match(written) or _PATTERN_CHARS & set(written):
+            return
+        name, spans = _line_part(written)
+        suffix = _suffix(name)
+        if not any(char.isalpha() for char in suffix):
+            return
+        state = names.find(name, link)[0]
+        if state in ("file", "folder") or not (_has_slash(name) or spans or names.lists_suffix(suffix)):
+            return
+        unresolved(shown, name, link)
+
+    def visit(kind: str, written: str, link: bool) -> None:
+        names.check()
+        written = written.strip()
+        link = link or kind == "target"
+        if kind != "word":
+            if take(kind, written, link):
+                return
+            # it names no file as a whole: take it word by word, unless it is one absolute path
+            words = [("word", word) for word in written.split()]
+            parts = words if kind == "target" else list(_candidates(written))
+            # a word that names a file makes it a command line, so that file is not lost
+            if _spaced_path(written) and not any(
+                    named(inner, form, link)[0] == "file"
+                    for inner, part in parts + words for form in forms(part, link or inner == "target")):
+                unresolved(written, _line_part(written)[0], link)
+                return
+            for inner, part in parts:
+                visit(inner, part, link)
+            return
+        if take(kind, written, link):
+            return
+        _, shown, bare = forms(written, link)
+        if bare != written and take(kind, bare, link, shown):
+            return
+        judge(bare, link, shown)
+
+    for kind, written in _candidates(text):
+        visit(kind, written, False)
+    return list(entries.values())
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= OUTLINE_ROW_CHARS else text[:OUTLINE_ROW_CHARS] + " \u2026"
+
+
+def _cited_lines(path: Path, cited: list[tuple[str, int, int]]) -> tuple[str, list[str]]:
+    """The cited ranges that exist, merged and ascending as a read range, and a row for each that does not."""
+    count = None
+    if cited and path.stat().st_size <= MAX_FILE_BYTES:
+        info = decode_bytes(path.read_bytes())
+        count = None if info.binary else len(info.text.splitlines())
+    rows: dict[str, None] = {}
+    good: list[tuple[int, int]] = []
+    for written, first, last in cited:
+        if first < 1 or last < first:
+            rows[f"{_clip(written)} - not a line range"] = None
+            continue
+        if count is not None and last > count:
+            rows[f"{_clip(written)} - lines past the end (the file has {count} line(s))"] = None
+            if first > count:
+                continue
+            last = count
+        good.append((first, last))
+    merged: list[list[int]] = []
+    for first, last in sorted(good):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], last)
+        else:
+            merged.append([first, last])
+    return ",".join(f"{first}-{last}" for first, last in merged), list(rows)
+
+
+def _cited_read(req: ReadRequest, path: str, lines: str) -> ReadRequest:
+    """The file read of *path* for a cites item: its *lines*, or the whole file when empty."""
+    read = ReadRequest(kind="file", path=path, mode="lines" if lines else "auto", range=lines or None,
+                       priority=req.priority, allow_outside=req.allow_outside)
+    read.source = _respec(read, path)
+    return read
+
+
+def _shows_all(result: ReadResult) -> bool:
+    """Whether a whole-file read leaves nothing of the file for a line read to add."""
+    return result.status in ("ok", "lossy", "binary") and not result.truncated
+
+
+def _cites_item(req: ReadRequest, root: Path, deadline: float) -> tuple[ReadResult, list[ReadRequest]]:
+    """The item for ``PATH@cites``, listing what no longer resolves, and the reads of what does."""
+    def failed(message: str) -> tuple[ReadResult, list[ReadRequest]]:
+        return ReadResult(id="read", kind="cites", label=req.label, path=req.path, status="error",
+                          message=message), []
+
+    try:
+        path = resolve_path(root, req.path or "", allow_outside=req.allow_outside, must_exist=True)
+        if path.is_dir():
+            return failed("a folder, not a document")
+        if not path.is_file():
+            return failed("not a regular file")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            return failed(f"file is {format_bytes(path.stat().st_size)}; limit is {format_bytes(MAX_FILE_BYTES)}")
+        info = decode_bytes(path.read_bytes(), req.encoding)
+        if info.binary:
+            return failed("binary data (NUL bytes), not a document"
+                          + (f"; {NATIVE_READER_NOTE}" if _is_native(path) else ""))
+        names = _Names(root, path.parent, req.allow_outside, deadline)
+        entries = _citations(info.text, names)
+        taken = entries[req.start - 1:req.start - 1 + CITES_PER_ITEM]
+        rows: list[str] = []
+        reads: list[ReadRequest] = []
+        cited = read = 0
+        for entry in taken:
+            names.check()
+            if "reason" in entry:
+                rows.append(f"{_clip(entry['written'])} - {entry['reason']}")
+                continue
+            cited += 1
+            lines, problems = _cited_lines(entry["path"], entry["lines"])
+            rows += problems
+            display = relative_display(root, entry["path"])
+            planned = [_cited_read(req, display, "")] if entry["whole"] else []
+            if lines:
+                planned.append(_cited_read(req, display, lines))
+                planned[-1].only_if_partial = entry["whole"]
+            read += bool(planned)
+            reads += planned
+    except FileNotFoundError:
+        return _missing_result(req, root), []
+    except SafetyError as exc:
+        return failed(str(exc))
+    except _ScanTimeout:
+        return failed(_UNSCANNED)
+    except Exception as exc:
+        return failed(f"{type(exc).__name__}: {exc}")
+
+    message = f"{cited} file(s) cited; {read} read; {len(rows)} unresolved"
+    if taken and (len(entries) > CITES_PER_ITEM or req.start > 1):
+        message += f"; citations {req.start}-{req.start + len(taken) - 1} of {len(entries)}"
+    meta: dict[str, object] = {}
+    if req.start - 1 + CITES_PER_ITEM < len(entries):
+        meta["continuation"] = f"{req.path}@cites:{req.start + CITES_PER_ITEM}"
+        if req.allow_outside:
+            meta["outside"] = True
+    body = "\n".join(rows)
+    item = ReadResult(
+        id="read", kind="cites", label=req.label or "cites", path=relative_display(root, path),
+        status="ok" if entries else "no_match", message=message, body=body,
+        bytes_shown=len((message + body).encode("utf-8", errors="replace")), meta=meta,
+    )
+    return item, reads
+
+
 def _missing_result(req: ReadRequest, root: Path) -> ReadResult:
     """A missing file names the real files it probably meant; a unique match becomes the continuation."""
     result = ReadResult(id="read", kind=req.kind, label=req.label, path=req.path,
@@ -375,7 +885,7 @@ def _missing_result(req: ReadRequest, root: Path) -> ReadResult:
     wanted = (req.path or "").replace("\\", "/").strip()
     while wanted.startswith("./"):
         wanted = wanted[2:]
-    if req.kind != "file" or not wanted or Path(wanted).is_absolute():
+    if req.kind not in ("file", "cites") or not wanted or Path(wanted).is_absolute():
         return result
     try:
         names = _listed_names(root)
@@ -479,6 +989,7 @@ def _read_file(
     handle_start: int | None = None
     handle_end: int | None = None
     line_rows: list[tuple[int, str]] | None = None
+    several = False  # a line read of several ranges, whose cut names only the lines not yet shown
     meta: dict[str, object] = {
         "encoding": info.encoding,
         "eol": _eol_name(info.eol),
@@ -577,8 +1088,9 @@ def _read_file(
             line_rows = [(n, line) for n, line in selected]
             body = "\n".join(row for _, row in line_rows)
         else:
-            line_rows = [(n, f"{n}: {line}") for n, line in selected]
+            line_rows = _number_rows(selected, not ranges or len(selected) > LONG_READ_LINES)
             body = "\n".join(row for _, row in line_rows)
+        several = len(ranges) > 1
         selected_count = len(selected)
         if ranges:
             handle_start = ranges[0][0]
@@ -611,6 +1123,7 @@ def _read_file(
         body, truncated, continuation, kept_count = _fit_body(
             full_body, line_rows, effective_cap, lines_total, lambda a, b: f"{display}:{a}-{b}",
             outlines=outlines,
+            rest_ref=(lambda numbers: f"{display}@lines:{_spans(numbers)}") if several else None,
         )
     if kept_count is not None:
         selected_count = kept_count
@@ -703,6 +1216,7 @@ def _fit_body(
     next_ref,  # (first_line, last_line) -> the spec that reads the rest
     *,
     outlines: list[list[tuple[int, str]]] | None = None,  # candidate outlines, richest first
+    rest_ref=None,  # (line numbers not shown) -> the spec that reads exactly them, when not one span
 ) -> tuple[str, bool, str | None, int | None]:
     """Cut *full_body* to *cap* bytes: on a line boundary with a continuation when rows are known.
 
@@ -720,10 +1234,12 @@ def _fit_body(
             )
 
         first_n, end = line_rows[0][0], line_rows[-1][0]
-        limit = max(64, cap - 160)
+        # A list of spans is longer than one span: the room for the marker grows with it.
+        extra = max(0, len(rest_ref([n for n, _ in line_rows])) - len(next_ref(end, end))) if rest_ref else 0
+        limit = max(64, cap - 160 - extra)
         if outlines:
             reserve = min(sum(_size(row) + 1 for n, row in outlines[-1] if n > first_n), cap // 3)
-            longest = _size(_outline_marker(first_n, end, next_ref(end, end), end)) + 48
+            longest = _size(_outline_marker(first_n, end, next_ref(end, end), end)) + 48 + extra
             limit = max(64, cap - longest - reserve)
         kept: list[tuple[int, str]] = []
         used = 0
@@ -734,7 +1250,8 @@ def _fit_body(
             kept.append((n, row))
             used += size
         first, last = kept[0][0], kept[-1][0]
-        continuation = next_ref(last + 1, end)
+        rest = [n for n, _ in line_rows[len(kept):]]
+        continuation = rest_ref(rest) if rest_ref and rest else next_ref(last + 1, end)
         body = "\n".join(row for _, row in kept) + (
             f"\n[... truncated: showed lines {first}-{last} of {lines_total}; "
             f"read \"{continuation}\" for the rest]"
@@ -822,7 +1339,10 @@ def _artifact_request(req: ReadRequest, root: Path, cap: int, artifacts: Artifac
         meta: dict[str, object] = {"matches": count}
     else:
         selected = select_lines(lines, parse_range(req.range) if req.range else [])
-        line_rows = [(n, f"{n}: {line}") for n, line in selected]
+        # Stored rows that carry a file's line numbers keep their own too: a lone second number would be
+        # read as the file's.
+        line_rows = _number_rows(selected, (not req.range or len(selected) > LONG_READ_LINES)
+                                 and not any(_ROW_NUMBER.match(line) for _, line in selected))
         body = "\n".join(row for _, row in line_rows) or "(no lines selected)"
         shown_lines = len(selected)
         meta = {}

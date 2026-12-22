@@ -21,7 +21,7 @@ PRIORITIES = ("must", "should", "nice")
 class ReadRequest:
     """One normalized read spec."""
 
-    kind: str  # file | glob | grep | git_diff | git_changed | compare | handle | artifact | each
+    kind: str  # file | glob | grep | git_diff | git_changed | compare | handle | artifact | each | cites
     label: str = ""
     artifact: str | None = None  # artifact reference ("artifact:NAME" or NAME)
     slices: list[str] = field(default_factory=list)  # artifact reads: slice operators applied to the lines
@@ -36,6 +36,10 @@ class ReadRequest:
     handle: str | None = None
     since: str | None = None  # sha256 prefix or read handle; unchanged file -> no body
     depth: int = 1  # outline nesting depth
+
+    # cites
+    start: int = 1  # the first citation the item takes, counting from 1
+    only_if_partial: bool = False  # a cited lines read, dropped when the whole read before it shows all of the file
 
     # glob
     glob: str | None = None

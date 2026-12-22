@@ -50,7 +50,6 @@ These results are correct answers, not failures:
 | `Outcome: run an experiment first` or `Outcome: research limit reached` | `/ideate` | Run the named experiment, or accept the research limit and change the goal or the evidence. |
 | A `None:` route, or a route that stops early | `/router` | The current state already meets the target, or the next step depends on a result that does not exist yet. Ask for a fresh route once it does. |
 | A finding with missing evidence | `/diagnose` | Gather the evidence it names, then run `/diagnose` again. |
-| A gap with its next owner | `/scribe` | The named owner supplies the missing source; then write again. |
 | A charter left in `settling` | `/charter` | Answer the open questions it names, starting with any missing observable success, then run `/charter` again; it resumes the same file. |
 | A publication stop such as `charter.umbrella_differs` or `charter.issue_changed` | `/charter` | The GitHub issue holds text you have not confirmed. Read it, then decide whether to bring the charter to it or replace it. |
 

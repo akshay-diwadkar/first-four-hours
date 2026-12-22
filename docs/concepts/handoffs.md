@@ -23,11 +23,9 @@ A skill that hands work to another seals it in its own folder under `.first-four
 | `/temper` | `.first-four-hours/test-audits/<slug>/test-audit.md` |
 | `/ticket` | `.first-four-hours/ticket-scopes/<slug>/ticket-scope.md` |
 
-`/scribe` keeps its audit report the same way, in `.first-four-hours/scribes/<slug>/scribe-audit.md`. Its support bundle is a temporary file outside the repository.
-
 `/charter`'s `charter.md` is not sealed: it is a living definition revised in place, and the project's authority until `/charter` publishes it as a GitHub issue. After a verified publication the issue owns the definition and the file points to it.
 
-Deliverables you asked for are not handoffs and stay committable: `/scribe`'s documents, `/ticket`'s local work-item store, and the Learning skills' files under `.learning/<subject>/`. `/construct` and `/reason` write no artifact, and `/pr` writes its draft outside the repository.
+Deliverables you asked for are not handoffs and stay committable: `/ticket`'s local work-item store and the Learning skills' files under `.learning/<subject>/`. `/construct` and `/reason` write no artifact, and `/pr` writes its draft outside the repository.
 
 ## Project definition
 
@@ -57,7 +55,7 @@ Six skills produce work that `/blueprint` can plan from, and you decide whether 
 
 ## Reason checkpoints
 
-`/architect`, `/assess`, `/charter`, `/diagnose`, `/temper`, `/ticket`, `/scribe`, `/tutor`, and `/examiner` consult [`/reason`](../skills/reason.md) at their own judgment points, such as before committing to an approach, after a failure, and before presenting a result. These consultations happen inside the owning skill and leave no file; they are not steps you run. You can also start `/reason` yourself. `/blueprint` and `/ideate` have no checkpoints: their tiered challenge is their adversarial review, and they consult `/reason` only when judgment is stuck.
+`/architect`, `/assess`, `/charter`, `/diagnose`, `/temper`, `/ticket`, `/tutor`, and `/examiner` consult [`/reason`](../skills/reason.md) at their own judgment points, such as before committing to an approach, after a failure, and before presenting a result. These consultations happen inside the owning skill and leave no file; they are not steps you run. You can also start `/reason` yourself. `/blueprint` and `/ideate` have no checkpoints: their tiered challenge is their adversarial review, and they consult `/reason` only when judgment is stuck.
 
 ## Routing
 

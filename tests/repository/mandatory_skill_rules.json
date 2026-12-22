@@ -252,27 +252,6 @@
     "text": "Stay read-only during select"
   },
   {
-    "id": "scribe.no-compliance-claim",
-    "skill": "scribe",
-    "source": "SKILL.md",
-    "surface": "doctor",
-    "text": "never claim official ASD-STE100 compliance"
-  },
-  {
-    "id": "scribe.audit-read-only",
-    "skill": "scribe",
-    "source": "SKILL.md",
-    "surface": "doctor",
-    "text": "Audit must not modify the document"
-  },
-  {
-    "id": "scribe.audit-integrity",
-    "skill": "scribe",
-    "source": "references/audit.md",
-    "surface": "doctor",
-    "text": "A `blocked` audit is an integrity failure, not a finding"
-  },
-  {
     "id": "ideate.read-only",
     "skill": "ideate",
     "source": "SKILL.md",

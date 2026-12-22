@@ -24,7 +24,6 @@
     "tests/skills/pr/test_pr.py": 16.5,
     "tests/skills/provision/test_batch_ops.py": 46.3,
     "tests/skills/router/test_router.py": 2.7,
-    "tests/skills/scribe/test_documents.py": 5.6,
     "tests/skills/temper/test_temper.py": 13.1,
     "tests/skills/ticket/test_github_publish.py": 0.4,
     "tests/skills/ticket/test_local_persist.py": 1.7,

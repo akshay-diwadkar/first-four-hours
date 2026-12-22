@@ -68,11 +68,6 @@
         "tests/repository/test_routine_validation.py::test_live_repository_metadata"
       ]
     },
-    "scribe-guidance-contract": {
-      "test_targets": [
-        "tests/repository/test_routine_validation.py::test_live_repository_metadata"
-      ]
-    },
     "ticket-guidance-contract": {
       "test_targets": [
         "tests/repository/test_routine_validation.py::test_live_repository_metadata"
@@ -157,11 +152,6 @@
     "router-runtime-contract": {
       "test_targets": [
         "tests/skills/router/test_router.py"
-      ]
-    },
-    "scribe-runtime-contract": {
-      "test_targets": [
-        "tests/skills/scribe/test_documents.py"
       ]
     },
     "ticket-runtime-contract": {
@@ -471,6 +461,7 @@
         "tests/skills/router",
         "tests/skills/delegation",
         "tests/skills/review",
+        "tests/skills/scribe",
         "tests/skills/ticket/fixtures/fake-gh/sitecustomize.py"
       ],
       "owner": "skill-contracts"
@@ -527,22 +518,12 @@
       "owner": "repository-contract"
     },
     {
-      "id": "scribe-guidance-source",
+      "id": "retired-scribe-paths",
       "path_prefixes": [
-        "skills/sensemaking/scribe/SKILL.md",
-        "skills/sensemaking/scribe/references"
+        "skills/sensemaking/scribe",
+        "tests/skills/scribe"
       ],
-      "owner": "scribe-guidance-contract"
-    },
-    {
-      "id": "scribe-runtime-source",
-      "path_prefixes": [
-        "skills/sensemaking/scribe/scripts",
-        "skills/sensemaking/scribe/schemas",
-        "skills/sensemaking/scribe/templates",
-        "skills/sensemaking/scribe/skill-protocol.json"
-      ],
-      "owner": "scribe-runtime-contract"
+      "owner": "repository-contract"
     },
     {
       "id": "ticket-guidance-source",
@@ -640,8 +621,7 @@
         ".claude-plugin/marketplace.json",
         ".cursor-plugin/plugin.json",
         ".cursor-plugin/marketplace.json",
-        "skills/workbench/ticket/requirements.txt",
-        "skills/sensemaking/scribe/requirements.txt"
+        "skills/workbench/ticket/requirements.txt"
       ],
       "owner": "package-contract"
     },
@@ -700,7 +680,6 @@
         "invocation-policy.json",
         ".claude-plugin/marketplace.json",
         "skills/workbench/ticket/requirements.txt",
-        "skills/sensemaking/scribe/requirements.txt",
         "tools/validation/validate_repository.py",
         "tools/validation/context_tokenizer.py",
         "tools/validation/cl100k_base.tiktoken",
@@ -809,7 +788,6 @@
         "skills/sensemaking/ideate/agents/openai.yaml",
         "skills/sensemaking/reason/agents/openai.yaml",
         "skills/sensemaking/router/agents/openai.yaml",
-        "skills/sensemaking/scribe/agents/openai.yaml",
         "skills/learning/tutor/agents/openai.yaml",
         "skills/learning/examiner/agents/openai.yaml"
       ],
@@ -964,7 +942,6 @@
     "provision": "provision-runtime-contract",
     "reason": "reason-guidance-contract",
     "router": "router-runtime-contract",
-    "scribe": "scribe-runtime-contract",
     "temper": "temper-runtime-contract",
     "ticket": "ticket-runtime-contract",
     "tutor": "tutor-runtime-contract"

@@ -265,7 +265,6 @@ CANONICAL_REPLACEMENTS = {
     "design-codebase": "architect",
     "plan-change": "blueprint",
     "implement-plan": "construct",
-    "manualize": "scribe",
     "raise-issue": "ticket",
     "raise-ticket": "ticket",
     "route-work": "router",
@@ -276,10 +275,6 @@ CANONICAL_REPLACEMENTS = {
     "plan-context.md": "blueprint.md",
     "blueprint-context.md": "blueprint.md",
     "implementation.json": "construction.json",
-    "manual.md": "document.md",
-    "manual-bundle.json": "document-bundle.json",
-    "manual-audit.md": "document-audit.md",
-    "manual-audit.json": "document-audit.json",
     "ticket-handoff.md": "ticket-scope.md",
     "route-handoff.md": "route.md",
 }
@@ -387,8 +382,6 @@ CONTRACT_VERSION_DECLARATIONS = (
     ("skills/workbench/temper/templates/test-audit-bundle.json", r'^  "schema_version": "([^"]+)",$', "workbench/temper", "exact"),
     ("skills/workbench/ticket/scripts/github_common.py", r'^TICKET_VERSION = "([^"]+)"$', "workbench/ticket", "exact"),
     ("skills/sensemaking/ideate/scripts/ideation_contract.py", r'^IDEATE_VERSION = "([^"]+)"$', "sensemaking/ideate", "exact"),
-    ("skills/sensemaking/scribe/scripts/check_document.py", r'^BUNDLE_CONTRACT_VERSION = "([^"]+)"$', "sensemaking/scribe", "exact"),
-    ("skills/sensemaking/scribe/templates/document-bundle.json", r'^  "contract_version": "([^"]+)",$', "sensemaking/scribe", "exact"),
     ("skills/workbench/provision/assets/batch-ops/README.md", r'^Version: (\S+)$', "workbench/provision", "exact"),
 )
 

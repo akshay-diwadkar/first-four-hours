@@ -17,7 +17,6 @@
     "skills/workbench/temper/scripts/audit_workspace.py:git-ls-files",
     "skills/workbench/ticket/scripts/scope_workspace.py:git-ls-files",
     "skills/sensemaking/ideate/scripts/ideation_workspace.py:git-ls-files",
-    "skills/sensemaking/router/scripts/route_workspace.py:git-ls-files",
-    "skills/sensemaking/scribe/scripts/bundle_workspace.py:git-ls-files"
+    "skills/sensemaking/router/scripts/route_workspace.py:git-ls-files"
   ]
 }

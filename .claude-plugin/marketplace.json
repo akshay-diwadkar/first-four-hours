@@ -25,7 +25,6 @@
         "./skills/sensemaking/ideate",
         "./skills/sensemaking/reason",
         "./skills/sensemaking/router",
-        "./skills/sensemaking/scribe",
         "./skills/learning/examiner",
         "./skills/learning/tutor"
       ]

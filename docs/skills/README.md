@@ -23,7 +23,6 @@ Each page also says why the skill is built the way it is: the failure it exists 
 - [`/ideate`](ideate.md): research and compare options for a goal and recommend a direction you choose from.
 - [`/reason`](reason.md): check a judgment at the moments it matters, or ask what only you can answer.
 - [`/router`](router.md): lay out which skills to use, in what order, as far as that can be known now.
-- [`/scribe`](scribe.md): write or audit technical documentation that carries its sources faithfully.
 
 ## Learning
 

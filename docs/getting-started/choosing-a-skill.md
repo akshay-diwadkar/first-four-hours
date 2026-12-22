@@ -16,7 +16,6 @@ Start from the problem in front of you, not from how the suite is organized. Pic
 | Several possible directions and no clear way to choose | [`/ideate`](../skills/ideate.md) |
 | A decision that is stuck, or rests on an assumption you doubt | [`/reason`](../skills/reason.md) |
 | Not knowing which skill comes next, or work that spans several skills | [`/router`](../skills/router.md) (ask in plain words) |
-| A runbook, setup guide, error message, or other technical document that must match its sources, or a check of an existing one | [`/scribe`](../skills/scribe.md) |
 | A subject you want to understand | [`/tutor`](../skills/tutor.md) |
 | A written examination to practise for | [`/examiner`](../skills/examiner.md) |
 | A fresh install to finish, or subagents to set up or refresh on the models you choose | [`/provision`](../skills/provision.md) |

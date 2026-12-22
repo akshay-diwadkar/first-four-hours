@@ -29,7 +29,7 @@ When the next step is unclear, or the work spans several skills, `router` lays o
 
 Sessions end. Context fills up. The agent that understood your problem at noon is gone by evening, and the one that replaces it starts from nothing. Files don't forget.
 
-Skills hand work to each other through files, not through your conversation history. A skill that hands work on writes it to its own folder under `.first-four-hours/` at the repository root, which Git ignores, so a later agent or session can pick it up. Deliverables you asked for stay in your project as ordinary files: for example, a document from `scribe`, or the Learning skills' lesson records and practice papers under `.learning/`.
+Skills hand work to each other through files, not through your conversation history. A skill that hands work on writes it to its own folder under `.first-four-hours/` at the repository root, which Git ignores, so a later agent or session can pick it up. Deliverables you asked for stay in your project as ordinary files: for example, the Learning skills' lesson records and practice papers under `.learning/`.
 
 Starting a separate skill on a handoff is your decision: a handoff makes the next step possible, but never starts it. Some skills do bring in another skill within their own run, as their contract describes. For example, `blueprint` may ask `ideate` for options while planning, and the direction remains your choice; several skills also consult `reason` at judgment points. [How skills hand work to each other](handoffs.md) describes each real handoff.
 
@@ -42,7 +42,7 @@ Every skill belongs to one of three domains. The domains help you understand the
 | Domain | What its skills are for |
 | :--- | :--- |
 | Workbench | Working on a project and its changes: understanding, planning, changing, and verifying a repository. |
-| Sensemaking | Getting ready to decide: reasoning, exploring options, writing technical documents, and coordinating which skill comes next. |
+| Sensemaking | Getting ready to decide: reasoning, exploring options, and coordinating which skill comes next. |
 | Learning | Building a person's own knowledge and ability in any subject, technical or not. |
 
 Domains are not a pipeline, and they do not decide routing: `router` works with the individual skills. A skill's folder, `skills/<domain>/<skill>/`, records its domain. The [skill index](../skills/README.md) and the [repository README](https://github.com/akshay-diwadkar/first-four-hours/blob/main/README.md) list current membership.

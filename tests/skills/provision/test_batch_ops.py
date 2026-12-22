@@ -1710,6 +1710,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     assert refused["permissionDecision"] == "deny"
     assert "mcp__batch-ops__batch_read" in refused["permissionDecisionReason"]
     refusal_reason = refused["permissionDecisionReason"]
+    assert "ToolSearch" not in refusal_reason  # tools that loaded upfront need no load step
     assert guard({"command": "git status"}, tool="Bash")["permissionDecision"] == "deny"
     assert guard(inside, agent_id="sub") is None  # subagents keep native tools
     assert guard({"file_path": str(tmp_path / "outside.txt")}) is None
@@ -1763,9 +1764,28 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     deferred_only = {"type": "deferred_tools_delta", "addedNames": [
         "mcp__batch-ops__batch_edit", "mcp__batch-ops__batch_read", "mcp__batch-ops__batch_run"]}
     transcript.write_text(json.dumps({"type": "attachment", "attachment": deferred_only}) + "\n", encoding="utf-8")
-    assert guard(inside)["permissionDecision"] == "deny"  # a deferred-only announcement connects it
+    refused = guard(inside)
+    assert refused["permissionDecision"] == "deny"  # a deferred-only announcement connects it
+    assert "ToolSearch" in refused["permissionDecisionReason"]  # and deferred tools still need loading
     deferred = mutant("deferred", ', "deferred_tools_delta": "mcp__batch-ops__batch_read"')
     assert guard(inside, guard_path=deferred) is None
+
+    def deferred_delta(**changes):
+        return json.dumps({"type": "attachment", "attachment": {"type": "deferred_tools_delta", **changes}}) + "\n"
+
+    names = deferred_only["addedNames"]
+    for later in (delta("addedNames"),  # connected instructions do not mean the tools loaded upfront
+                  deferred_delta(removedNames=names) + deferred_delta(readdedNames=names)):  # deferred again on readd
+        with transcript.open("a", encoding="utf-8") as stream:
+            stream.write(later)
+        refused = guard(inside)
+        assert refused["permissionDecision"] == "deny" and "ToolSearch" in refused["permissionDecisionReason"]
+    for later in (deferred_delta(removedNames=names) + delta("addedNames"),  # reconnected with no new deferral
+                  deferred_delta(addedNames=names, surfacedNames=names)):  # connected late, loaded upfront
+        with transcript.open("a", encoding="utf-8") as stream:
+            stream.write(later)
+        refused = guard(inside)
+        assert refused["permissionDecision"] == "deny" and "ToolSearch" not in refused["permissionDecisionReason"]
     # Codex hooks see no connections, so its guard refuses the shell regardless, but not patches elsewhere.
     assert guard({"command": "git status"}, tool="Bash", codex=True)["permissionDecision"] == "deny"
     elsewhere = f"*** Begin Patch\n*** Add File: {tmp_path / 'x.txt'}\n+x\n*** End Patch"

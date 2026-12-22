@@ -29,7 +29,7 @@ In an edit, the `replace` text, and the `content` of a new file given in the lis
 Run `/provision` and answer yes when it offers batch-ops. After your yes, it:
 
 1. installs the `mcp` and `pydantic` packages ([`requirements.txt`](https://github.com/akshay-diwadkar/first-four-hours/blob/main/skills/workbench/provision/assets/batch-ops/requirements.txt)) with the agent's Python;
-2. registers a local stdio server that runs that Python on the bundled `batch_ops_server.py`;
+2. registers a local stdio server, set to load its tools upfront where your harness can, that runs that Python on the bundled `batch_ops_server.py`;
 3. checks that your harness shows the server connected;
 4. offers to add this line to your `CLAUDE.md` or `AGENTS.md`, so the agent prefers the batch-ops tools:
 
@@ -53,6 +53,8 @@ The line only asks. On Claude Code, `/provision` then offers a guard: a `PreTool
 
 On Codex, a tool call ends after `tool_timeout_sec`, 60 seconds by default. Raise that setting for longer `batch_run` calls.
 
+Many harnesses load an MCP server's tools only on demand, which costs an agent a request before its first call. So batch-ops' entry asks for its tools upfront: `alwaysLoad` on Claude Code, `omit_tools_from` on Codex, `codemode` on OpenCode, and `eager` on Antigravity. From the next new session, every session then carries the tools' descriptions, under 6 KB in all. Where a harness has no such setting, `/provision` says the tools load on demand. On Claude Code, the guard names the load step only in a session that still loads them on demand.
+
 ## With First Four Hours subagents
 
 When batch-ops is connected, `/provision` asks which `ffh-` subagents read, search, run commands, and edit only through batch-ops' tools, reading only images, PDFs, and notebooks natively, with all selected by default. On Claude Code a hook in each such subagent's file refuses its other native reads, but Claude Code skips that hook in a project folder you have not trusted, and it allows every read once the suite or its Python moves. On OpenCode the subagent's permissions refuse them, and outside Windows a mixed-case extension such as shot.Png is refused too. On Codex only its instructions do. [First Four Hours subagents](agents.md) lists the subagents. Changing that choice, or adding or removing batch-ops, takes a `/provision` rerun.
@@ -60,7 +62,7 @@ When batch-ops is connected, `/provision` asks which `ffh-` subagents read, sear
 ## Keep it working
 
 - The server entry holds absolute paths to the Python and the server script. After you move or update the suite or that Python, run `/provision` again to rewrite the entry.
-- The batch-ops version is the `Version:` line in its [README](https://github.com/akshay-diwadkar/first-four-hours/blob/main/skills/workbench/provision/assets/batch-ops/README.md), kept equal to `/provision`'s version. On a rerun, `/provision` compares it with the installed copy and offers an update when they differ.
+- The batch-ops version is the `Version:` line in its [README](https://github.com/akshay-diwadkar/first-four-hours/blob/main/skills/workbench/provision/assets/batch-ops/README.md), kept equal to `/provision`'s version. On a rerun, `/provision` compares it with the installed copy and offers an update when they differ, or when the entry could load its tools upfront and does not.
 - Each report's title names a `build` hash of the code actually running, such as `# batch_read (files) build f7d4ca4`.
 - To remove batch-ops, run `/provision` and choose **Remove**, or ask it to uninstall. Installed packages stay.
 

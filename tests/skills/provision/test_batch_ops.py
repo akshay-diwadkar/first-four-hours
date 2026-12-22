@@ -1118,6 +1118,74 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         f"{reader._clip(deep + 'a.txt')} - not found"]
     item, reads = cites("command.md", "`/usr/bin/tool --in=src/small.txt`\n")
     assert shown(reads) == [("src/small.txt", None)] and not item.body, item.body
+    # A line range is read in each of its forms; one that is not understood names the whole file.
+    item, reads = cites("forms.md", "\n\n".join([
+        "src/ranged.txt#L3-5", "[x](src/hashed.txt#L2\u2013L4)", "src/small.txt:1-L2", "src/part.txt#L2,L4",
+        "src/past.txt:2:5-4:3", "src/rev.txt:2..4", "docs/beside.md:1-2nd", "src/large.txt:12-based"]) + "\n")
+    assert shown(reads) == [
+        ("src/ranged.txt", [3, 4, 5]), ("src/hashed.txt", [2, 3, 4]), ("src/small.txt", [1, 2]),
+        ("src/part.txt", [2, 4]), ("src/past.txt", [2, 3, 4]), ("src/rev.txt", [2, 3, 4]), ("docs/beside.md", None),
+        ("src/large.txt", [12])]
+    assert not item.body, item.body
+    # A number after white space may be a count: it is read when the file has it, and listed only when a mark holds
+    # the citation and nothing else.
+    (cite_repo / "src" / "3+4.txt").write_text("sum\n", encoding="utf-8")
+    item, reads = cites("measures.md", "\n\n".join([
+        "src/small.txt:2, 75 ms per call", "src/part.txt:3, 90% of it", "src/past.txt:3, 4,000 rows",
+        "- src/rev.txt:2,\n7. next item", "src/hashed.txt:1, 3 for the rule", "src/$id.tsx:1 - 2 rows",
+        "src/ranged.txt:4, 75.", "| docs/beside.md:1, 9 | ms |\nsrc/alpha_unique.txt", "src/large.txt:1,", "3 more",
+        "tests/test_x.py:1, 3+4.txt", "url=https://example.com/blob/src/gone.txt"]) + "\n")
+    assert not item.body, item.body
+    assert shown(reads) == [
+        ("src/small.txt", [2]), ("src/part.txt", [3]), ("src/past.txt", [3, 4]), ("src/rev.txt", [2]),
+        ("src/hashed.txt", [1, 3]), ("src/$id.tsx", [1, 2]), ("src/ranged.txt", [4]), ("docs/beside.md", [1]),
+        ("src/alpha_unique.txt", None), ("src/large.txt", [1]), ("tests/test_x.py", [1]), ("src/3+4.txt", None)]
+    item, reads = cites("marked.md", "\n\n".join([
+        "`src/ranged.txt:4, 75`", "[x](docs/beside.md:1, 9)", '"src/part.txt:2 - 77"', "`src/small.txt:1, 90%`"]) + "\n")
+    assert item.body.split("\n") == [
+        "src/ranged.txt:4, 75 - lines past the end (the file has 10 line(s))",
+        "docs/beside.md:1, 9 - lines past the end (the file has 2 line(s))",
+        "src/part.txt:2 - 77 - lines past the end (the file has 5 line(s))"]
+    assert shown(reads) == [
+        ("src/ranged.txt", [4]), ("docs/beside.md", [1]), ("src/part.txt", [2, 3, 4, 5]), ("src/small.txt", [1])]
+    # A pair of _ or ~ runs around words is no part of a name; a name as written wins, and a lone run stays.
+    (cite_repo / "src" / "_init.txt").write_text("init\n", encoding="utf-8")
+    item, reads = cites("emphasis.md", "\n\n".join([
+        "_See src/small.txt_", "__src/ranged.txt:2, 4__", "_src/part.txt and src/gone.txt._",
+        "~~src/past.txt~~:3 and ~~src/nowhere.qqq~~", "_init.txt and docs/beside.md_", "_small.txt"]) + "\n")
+    assert item.body == missing("src/gone.txt", "src/nowhere.qqq", "_small.txt")
+    assert shown(reads) == [
+        ("src/small.txt", None), ("src/ranged.txt", [2, 4]), ("src/part.txt", None), ("src/past.txt", [3]),
+        ("src/_init.txt", None), ("docs/beside.md", None)]
+    # An unmarked absolute path goes on through the spaces of the folders it names, in cwd or above it.
+    for folder in ("src", "old notes", "docs"):
+        (tmp_path / "my home" / "repo" / folder).mkdir(parents=True)
+    spaced_repo = (tmp_path / "my home" / "repo").resolve()
+    for name, body in (("src/a.txt", numbered(6)), ("old notes/b.txt", "b\n"), ("old notes/c.txt", numbered(3)),
+                       ("docs/has space.txt", "spaced\n"), ("../other.txt", "other\n")):
+        (spaced_repo / name).write_text(body, encoding="utf-8")
+    gone, other = spaced_repo / "old notes" / "gone.txt", spaced_repo.parent / "other.txt"
+    doubled = f"{spaced_repo.parent.parent}{os.sep * 2}{Path('my home', 'repo', 'old notes', 'c.txt')}"
+    (spaced_repo / "doc.md").write_text(
+        f"{spaced_repo / 'src' / 'a.txt'}:3, 5 and\n\n--in={spaced_repo / 'old notes' / 'b.txt'}\n\n"
+        f"({spaced_repo / 'docs' / 'has space.txt'}).\n\n`tool {spaced_repo / 'old notes' / 'c.txt'}:2`\n\n"
+        f"{gone}\n\n{other}\n\n{doubled}:3\n", encoding="utf-8")
+    item, *reads = read_many(["doc.md@cites"], root=spaced_repo)
+    assert item.body.split("\n") == [
+        f"{reader._clip(str(gone))} - not found", f"{reader._clip(str(other))} - outside cwd"]
+    assert shown(reads) == [
+        ("src/a.txt", [3, 5]), ("old notes/b.txt", None), ("docs/has space.txt", None),
+        ("old notes/c.txt", [2, 3])]
+    # JSON with escapes that stands beside other text is read as it holds its strings.
+    item, reads = cites("beside_json.md", "".join((
+        json.dumps({"body": "```\nsrc/small.txt\nsrc/ranged.txt\n```\nSee\ndocs/beside.md"}), "\n",
+        json.dumps({"body": "src/gone.txt\nsrc/part.txt:2"}), "\n\n",
+        "A sentence.\n\n```json\n", json.dumps({"body": "first\nsrc/past.txt"}, indent=2), "\n```\n\n",
+        json.dumps("src/hashed.txt\nsrc/large.txt"), "\n\n", '"src\\rev.txt"\n')))
+    assert shown(reads) == [
+        ("src/small.txt", None), ("src/ranged.txt", None), ("docs/beside.md", None), ("src/part.txt", [2]),
+        ("src/past.txt", None), ("src/hashed.txt", None), ("src/large.txt", None), ("src/rev.txt", None)]
+    assert item.body == missing("src/gone.txt"), item.body
 
     # The scan's cost follows the document's size, in time and in memory.
     for heavy in (
@@ -1125,6 +1193,10 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         "a".join("`" * run for run in range(1, 1501)),
         "(" * 20000,
         "src/small.txt::" * 2000,
+        "_a " * 20000 + "b__ " * 20000,
+        f"{cite_repo}/x " * 3000,
+        '[{"a\\n": ' * 4000,
+        "/" * 100000,
     ):
         item, reads = cites("heavy.md", f"docs/beside.md\n{heavy}\n", Budget(time_s=10))
         assert item.status == "ok" and reads[0].path == "docs/beside.md", item.message

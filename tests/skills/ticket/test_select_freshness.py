@@ -243,6 +243,9 @@ def test_select_seals_equivalent_github_and_local_scope(tmp_path: Path, monkeypa
     exceeded_diagnostic = json.loads(result)["diagnostics"][0]
     assert code == 1 and exceeded_diagnostic["code"] == "github.unavailable", result
     assert "GitHub response budget exceeded" in exceeded_diagnostic["message"], result
+    # The repair is a larger budget, never the draft, and no rerun command repeats the budget that just failed.
+    assert "--input max_response_bytes=" in exceeded_diagnostic["required_action"], result
+    assert exceeded_diagnostic["next_command"] is None and exceeded_diagnostic["next_command_final"] is True, result
     assert github_scope.read_bytes() == scope_before_exceeded
     monkeypatch.setattr(common, "GitHubClient", recording_client)
     # The select manifest forwards the input to the sealer, so a bad value is refused through the real adapter.

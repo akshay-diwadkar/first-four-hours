@@ -13,6 +13,7 @@ import dataclasses
 import difflib
 import fnmatch
 import glob as globlib
+import itertools
 import json
 import os
 import re
@@ -20,7 +21,9 @@ import subprocess
 import threading
 import unicodedata
 import time
-from pathlib import Path, PurePosixPath
+from array import array
+from pathlib import Path
+from stat import S_ISLNK
 from urllib.parse import unquote
 
 from .artifacts import ArtifactStore, make_read_handle, parse_read_handle, since_sha as _since_sha
@@ -143,9 +146,13 @@ async def read_batch(
         return ReadResult(id=req.label or "read", kind=req.kind, label=req.label,
                           status=status, message=message)
 
+    def stopped(req: ReadRequest, message: str) -> ReadResult:
+        """A read the deadline stopped: it shows what a deferred one does, its path and its spec in next:."""
+        return dataclasses.replace(_held_back(req), status="error", message=message)
+
     async def run(req: ReadRequest, cap: int) -> ReadResult:
         if time.monotonic() >= deadline:
-            return early(req, "error", "read skipped: batch deadline reached")
+            return stopped(req, "read skipped: batch deadline reached")
         async with semaphore:
             try:
                 remaining = max(0.05, deadline - time.monotonic())
@@ -154,7 +161,7 @@ async def read_batch(
                     timeout=remaining,
                 )
             except asyncio.TimeoutError:
-                return early(req, "error", "read timed out at the batch deadline")
+                return stopped(req, "read timed out at the batch deadline")
             except Exception as exc:  # one item never kills the batch
                 return early(req, "error", f"{type(exc).__name__}: {exc}")
 
@@ -430,107 +437,253 @@ def _each_item(
 # ---------------------------------------------------------------------------
 CITES_PER_ITEM = 32  # distinct citations one item takes; next: names the rest
 _UNSCANNED = "document not scanned by the batch deadline; ask again with a larger budget time_s"
-# Marked text is taken whole before its words: a link target, a reference definition, a code span.
-_MARKED = re.compile(
+_LONGEST = 32767  # no system opens a longer path: longer text is cut, never a mark or a name
+_DEEP_NAME = 1024  # a longer name is walked first: resolving a missing one costs the square of its length
+_PART = re.compile(r"[^\\/]+" if os.sep == "\\" else r"[^/]+")  # one part of a path, as this system parts it
+_JUNCTION = 0xA0000003  # the reparse tag of a Windows folder link that is no symbolic link
+_LINKS = 40  # the folder or file links followed in one name; more is taken for a loop
+# Marked text is taken whole before its words: a link target, a reference definition, a code span. A target keeps
+# one level of brackets; the bound on them keeps the pattern's memory small, and a target past it is too long.
+_LINKED = re.compile(
     r"\]\(\s*<(?P<angled>[^<>\n]*)>[^()\n]*\)"
-    r"|\]\((?P<target>(?:[^()\n]|\([^()\n]*\))+)\)"
-    r"|^ {0,3}\[[^\]\n]+\]:[ \t]+(?P<defined><[^<>\n]*>|\S+)"
-    r"|(?<!`)(?P<ticks>`+)(?!`)(?P<span>[^\n]*?[^`\n])(?P=ticks)(?!`)",
+    r"|\]\((?!\))(?P<target>[^()\n]*(?:\([^()\n]*\)[^()\n]*){0,16383})\)"
+    r"|^ {0,3}\[[^\]\n]+\]:[ \t]+(?P<defined><[^<>\n]*>|\S+)",
     re.MULTILINE)
+_TICKS = re.compile(r"`+")
 _QUOTED = re.compile(r'"(?P<string>[^"\n]+)"')
-_TITLE = re.compile(r"""\s+(?:"[^"]*"|'[^']*')\s*$""")  # a link's title after its target
+_BRACKET_CHARS = re.compile(r"[()\[\]{}<>]")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}:(?=.)")
-# A name and its tail: line numbers (anything after a further ':' ignored), #L lines, or a dropped # or :: tail.
+# A name and its tail: what follows line numbers or #L lines, which end before any letter or digit, or a # or ::
+# tail, which cites no line.
 _LINE_PART = re.compile(
-    r"(?P<path>.+?)(?::(?P<lines>\d+(?:[-\u2013]\d+)?(?:,\s*\d+(?:[-\u2013]\d+)?)*)(?::.*)?"
-    r"|#L(?P<first>\d+)(?:-L(?P<last>\d+))?|(?:#|::).*)")
+    r"(?P<path>.+?)(?::(?P<lines>\d+(?:[-\u2013]\d+)?(?:,\s*\d+(?:[-\u2013]\d+)?)*)(?![^\W_])(?P<rest>.*)"
+    r"|#L(?P<first>\d+)(?:-L(?P<last>\d+))?(?![^\W_])(?P<after>.*)|(?P<anchor>(?:#|::).*))")
 _URL = re.compile(r"(?i)[a-z][a-z0-9+.-]*://|www\.|mailto:")
+# A URL inside a word: a scheme with ://, or data: with a media type, up to the next quote, <, > or |.
+_URL_WITHIN = re.compile(
+    r"(?i)(?:(?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*://|(?<![\w.+-])data:[a-z]+/[a-z0-9.+-]+[;,])"
+    r"[^\"'`<>|\u201c\u201d\u2018\u2019]*")
+_WORD = re.compile(r"\S+")
+_LIST_END = re.compile(r"\d[\d,\u2013-]*,")  # what follows the colon of a line list that ends in a comma
+_LIST_NEXT = re.compile(r"\d+(?:[-\u2013]\d+)?(?![^\W_])")  # the start of a word that goes on with one
+_NAME_GOES_ON = re.compile(r"[_\-/]|\.[^\W_]")  # right after a line range, this belongs to a name, not to a list
+_BREAKS = re.compile(r'[\s`"\]]')  # text without any of these is one word
+# A word that names nothing is cut in stages: at |, at most marks, then at every mark. No cut breaks a line list.
+_LIST = r":\d(?:[\d,\s\u2013-]*\d)?"
+_CUT_PIPE = re.compile(r"(?P<cut>\|)")
+_CUT_MARK = re.compile(_LIST + r"|(?P<cut>[^\w\-./\\:#+@$%~()\[\]{}])")
+_CUT_ANY = re.compile(_LIST + r"|(?P<cut>[^\w\-./\\])")
+_LINE_STARS = re.compile(r"(?<!\*)\*+(?=:\d|#L\d)")  # asterisks between a name and its line part
+_SEPARATORS = re.compile(r"[-/\\]")
+_NAMEABLE = re.compile(r"[./\\]")  # without one of these a word is no name: it has no folder and no suffix
+_CUTTABLE = re.compile(r"[^\w.]")  # without one of these no stage finds more in a word than the word
+_AMBIGUOUS = frozenset("$@%~+()[]{}")  # a name cut off at one of these may be part of a longer one
+_FOLDER_MARKS = frozenset("*?>}])%")  # a slash after one of these follows the folder that mark stands for
 # ~, a drive, or a slash whose first word holds a folder and a name; a slash command has no second slash.
 _ABSOLUTE_START = re.compile(r"~|[A-Za-z]:|[\\/]+[^\\/\s]+[\\/]+[^\\/\s]")
 _PATTERN_CHARS = frozenset("*?<>{}$|")
 _QUOTE_CHARS = "\"'`\u201c\u201d\u2018\u2019"
 _CLOSING_PUNCT = ".,;:!?\u2026"
 _BRACKETS = {"(": ")", "[": "]", "{": "}", "<": ">"}
+_OPENERS = {closer: opener for opener, closer in _BRACKETS.items()}
+_EDGES = frozenset(_CLOSING_PUNCT + _QUOTE_CHARS + "*-_()[]{}<>")  # what _unwrap may take off an end
 
 
 class _ScanTimeout(Exception):
     pass
 
 
-def _pieces(text: str, pattern: re.Pattern[str]):
-    """*text* cut at each match of *pattern*: (match, "") for a match, (None, text) for what lies between."""
-    at = 0
-    for found in pattern.finditer(text):
-        yield None, text[at:found.start()]
-        yield found, ""
-        at = found.end()
-    yield None, text[at:]
+def _code_spans(text: str):
+    """(start, end, inner start, inner end) for each backtick run that the next run of its length on its line
+    closes, in the order of the opening runs."""
+    at = text.find("`")
+    while at >= 0:
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        starts, sizes = array("l"), array("l")  # a line's runs, held as numbers to stay small
+        for run in _TICKS.finditer(text, at, end):
+            starts.append(run.start())
+            sizes.append(run.end() - run.start())
+        closers = array("l", bytes(starts.itemsize * len(starts)))
+        later: dict[int, int] = {}
+        for index in range(len(starts) - 1, -1, -1):
+            closers[index] = later.get(sizes[index], 0)
+            later[sizes[index]] = index
+        for index, closer in enumerate(closers):
+            if closer and starts[closer] - starts[index] - sizes[index] <= _LONGEST:
+                yield starts[index], starts[closer] + sizes[index], starts[index] + sizes[index], starts[closer]
+        at = text.find("`", end)
 
 
-def _candidates(text: str):
+def _untitled(target: str) -> str:
+    """*target* without a link's title after it."""
+    body = target.rstrip()
+    if body[-1:] in ('"', "'"):
+        quote = body.rfind(body[-1], 0, -1)
+        if quote > 0 and body[quote - 1].isspace():
+            return body[:quote].rstrip()
+    return target
+
+
+def _marks(text: str):
+    """(start, end, kind, inner text) of each mark in order, none overlapping: a link target, a reference
+    definition's target, a code span. One over ``_LONGEST`` is no mark."""
+    spans = _code_spans(text)
+    link, span, at = _LINKED.search(text), next(spans, None), 0
+    while True:
+        if link and link.start() < at:
+            link = _LINKED.search(text, at)
+        while span and span[0] < at:
+            span = next(spans, None)
+        if link and (span is None or link.start() < span[0]):
+            group = link.lastgroup
+            size = link.end(group) - link.start(group) if group == "defined" else link.end() - link.start() - 3
+            if size > _LONGEST:
+                at = link.start() + 1
+                continue
+            inner = link[group]
+            if group != "angled":
+                inner = _untitled(inner.strip("<>") if group == "defined" else inner)
+            yield link.start(), link.end(), "target", inner
+            at = link.end()
+        elif span:
+            yield span[0], span[1], "span", text[span[2]:span[3]]
+            at = span[1]
+        else:
+            return
+
+
+def _candidates(text: str, names: _Names, link: bool):
     """(kind, text) of every possible citation in order: link targets, code spans, quoted strings, words."""
-    for marked, between in _pieces(text, _MARKED):
-        if marked is not None:
-            if marked["span"] is not None:
-                yield "span", marked["span"]
-            elif marked["angled"] is not None:
-                yield "target", marked["angled"]
+    at = 0
+    for start, end, kind, inner in _marks(text):
+        yield from _prose(text, at, start, names, link)
+        yield kind, inner
+        at = end
+    yield from _prose(text, at, len(text), names, link)
+
+
+def _prose(text: str, begin: int, end: int, names: _Names, link: bool):
+    """The quoted strings and words between two marks."""
+    at = begin
+    for quoted in _QUOTED.finditer(text, begin, end):
+        if quoted.end("string") - quoted.start("string") > _LONGEST:
+            continue  # no mark: its text is taken word by word
+        yield from _words(text, names, link, at, quoted.start())
+        yield "string", quoted["string"]
+        at = quoted.end()
+    yield from _words(text, names, link, at, end)
+
+
+def _words(text: str, names: _Names, link: bool, begin: int = 0, stop: int | None = None):
+    """("word", text) of every word of *text* between *begin* and *stop*; a line list parted after a comma stays
+    one word. What follows the comma is no line of it when, under *names* and *link*, it may be a name."""
+    parts: list[str] = []
+    end, open_list = 0, False
+    for found in _WORD.finditer(text, begin, len(text) if stop is None else stop):
+        word = found[0]
+        more = open_list and _LIST_NEXT.match(word)
+        if more and text.count("\n", end, found.start()) <= 1 and not _own_word(names, word, link, more.end()):
+            open_list = bool(_LIST_END.fullmatch(word))
+        else:
+            if parts:
+                yield "word", " ".join(parts)
+            parts = []
+            colon = word.rfind(":")
+            open_list = colon > 0 and bool(_LIST_END.fullmatch(word, colon + 1))
+        parts.append(word)
+        end = found.end()
+    if parts:
+        yield "word", " ".join(parts)
+
+
+def _document(text: str, names: _Names):
+    """The candidates of a document. One that is all JSON is read as its decoded strings, keys included: one
+    with line breaks as a document of its own, any other as a quoted string."""
+    try:
+        parsed = json.loads(text, object_pairs_hook=list)  # pairs, so a repeated key's strings stay
+    except (ValueError, RecursionError):
+        yield from _candidates(text, names, False)
+        return
+    values = [parsed]
+    while values:
+        value = values.pop()
+        if isinstance(value, (list, tuple)):
+            values += reversed(value)
+        elif isinstance(value, str):
+            if "\n" in value or "\r" in value:
+                yield from _document(value, names)
             else:
-                target = marked["target"] if marked["target"] is not None else marked["defined"].strip("<>")
-                yield "target", _TITLE.sub("", target)
-            continue
-        for quoted, rest in _pieces(between, _QUOTED):
-            if quoted is not None:
-                yield "string", quoted["string"]
-            else:
-                for word in rest.split():
-                    yield "word", word
+                yield "string", value
 
 
-def _wraps(word: str) -> bool:
-    """Whether the bracket that opens *word* is the one that closes it."""
-    opener, closer, depth = word[0], _BRACKETS[word[0]], 0
-    for index, char in enumerate(word):
-        depth += (char == opener) - (char == closer)
-        if depth == 0:
-            return index == len(word) - 1
-    return False
+def _pairs(word: str) -> dict[int, int]:
+    """Where each opening bracket of *word* is closed, counting brackets of its own shape."""
+    opened: dict[str, list[int]] = {closer: [] for closer in _BRACKETS.values()}
+    pairs: dict[int, int] = {}
+    for found in _BRACKET_CHARS.finditer(word):
+        if found[0] in _BRACKETS:
+            opened[_BRACKETS[found[0]]].append(found.start())
+        elif opened[found[0]]:
+            pairs[opened[found[0]].pop()] = found.start()
+    return pairs
 
 
-def _unwrap(word: str) -> str:
+def _unwrap(word: str, marks: bool = False) -> str:
     """*word* without the brackets, quotes, emphasis asterisks and closing punctuation around it.
-    Brackets that belong to a name, such as ``[slug].tsx``, and a glob's leading asterisk stay."""
+    Brackets that belong to a name, such as ``[slug].tsx``, and a glob's leading asterisk stay.
+    *marks* also drops ``_`` at both ends and ``-`` at the end."""
+    if word and word[0] not in _EDGES and word[-1] not in _EDGES:
+        return word
+    count: dict[str, int] | None = None  # of the brackets left in the word, counted when one is at an end
+    pairs: dict[int, int] | None = None
     emphasised = False
-    closers = {closer: opener for opener, closer in _BRACKETS.items()}
-    while word:
-        first, last = word[0], word[-1]
+    start, stop, stars = 0, len(word), 0  # the ends move in, so no character is copied or counted twice
+    while start < stop:
+        first, last = word[start], word[stop - 1]
+        if first == "*":  # where the leading asterisks end, found once however often it is asked
+            stars = max(stars, start)
+            while stars < stop and word[stars] == "*":
+                stars += 1
+        if count is None and (first in _BRACKETS or last in _OPENERS):
+            count = {char: word.count(char) for char in (*_BRACKETS, *_OPENERS)}
         if last in _CLOSING_PUNCT or last in _QUOTE_CHARS:
-            word = word[:-1]
+            stop -= 1
         elif first in _QUOTE_CHARS:
-            word = word[1:]
+            start += 1
         elif last == "*":
-            word, emphasised = word.rstrip("*"), True
-        elif first == "*" and (emphasised or word.lstrip("*")[:1] not in tuple("._-/")):
-            word = word.lstrip("*")
-        elif first in _BRACKETS and _wraps(word):
-            word = word[1:-1]
-        elif first in _BRACKETS and word.count(first) > word.count(_BRACKETS[first]):
-            word = word[1:]
-        elif last in closers and word.count(last) > word.count(closers[last]):
-            word = word[:-1]
+            while stop > start and word[stop - 1] == "*":
+                stop -= 1
+            emphasised = True
+        elif first == "*" and (emphasised or stars >= stop or word[stars] not in "._-/"):
+            start = min(stars, stop)
+        elif first in _BRACKETS and (pairs := _pairs(word) if pairs is None else pairs).get(start) == stop - 1:
+            count[first] -= 1
+            count[_BRACKETS[first]] -= 1
+            start, stop = start + 1, stop - 1
+        elif first in _BRACKETS and count[first] > count[_BRACKETS[first]]:
+            count[first] -= 1
+            start += 1
+        elif last in _OPENERS and count[last] > count[_OPENERS[last]]:
+            count[last] -= 1
+            stop -= 1
+        elif marks and last == "-":
+            stop -= 1
+        elif marks and stop - start > 1 and first == "_" == last:
+            start, stop = start + 1, stop - 1
         else:
             break
-    return word
+    return word[start:stop]
 
 
-def _line_part(name: str) -> tuple[str, list[tuple[int, int]]]:
-    """*name* without a leading commit and its line or anchor tail, and the line ranges that tail cites."""
+def _line_part(name: str) -> tuple[str, list[tuple[int, int]], str]:
+    """*name* without a leading commit, line part and tail, the line ranges that line part cites, and the tail."""
     commit = _COMMIT.match(name)
     if commit:
         name = name[commit.end():]
-    found = _LINE_PART.fullmatch(name)
+    found = _LINE_PART.fullmatch(name) if ":" in name or "#" in name else None  # every part has one
     if not found:
-        return name, []
+        return name, [], ""
     spans: list[tuple[int, int]] = []
     if found["lines"]:
         for chunk in found["lines"].replace("\u2013", "-").split(","):
@@ -538,15 +691,17 @@ def _line_part(name: str) -> tuple[str, list[tuple[int, int]]]:
             spans.append((int(first), int(last or first)))
     elif found["first"]:
         spans.append((int(found["first"]), int(found["last"] or found["first"])))
-    return found["path"], spans
+    return found["path"], spans, found["rest"] or found["after"] or found["anchor"] or ""
 
 
 def _last_part(name: str) -> str:
-    return re.split(r"[\\/]", name)[-1]
+    return name[max(name.rfind("/"), name.rfind("\\")) + 1:]
 
 
 def _suffix(name: str) -> str:
-    return PurePosixPath(_last_part(name)).suffix
+    last = _last_part(name)  # as PurePosixPath takes a suffix, without the cost of building a path per word
+    dot = last.rfind(".")
+    return last[dot:] if 0 < dot < len(last) - 1 else ""
 
 
 def _has_slash(name: str) -> bool:
@@ -607,6 +762,9 @@ class _Names:
     def find(self, name: str, link: bool) -> tuple[str, object]:
         """("file", path), ("folder", None), ("outside", None), ("unlisted", None) when the listing was cut,
         ("many", count) or ("none", None)."""
+        if len(name) > _DEEP_NAME:  # not kept: long names that share their text would add up
+            self.check()
+            return self._find(name, link)
         if (name, link) not in self._found:
             self.check()
             self._found[name, link] = self._find(name, link)
@@ -618,11 +776,18 @@ class _Names:
         if _network_outside(self.root, name):
             return "outside", None
         name = name.replace("\\", "/")
+        # resolving drops . parts, doubled slashes and, on Windows, .. anyway, so none of them makes a name long
+        short = os.path.normpath(name) if len(name) > _DEEP_NAME else name
+        form = short if os.name == "nt" or ".." not in name else name  # elsewhere a .. follows the links before it
         bases = (self.folder, self.root) if link else (self.root, self.folder)
         folder, outside = False, 0
         for base in bases:
             try:
-                path = Path(name).expanduser()
+                stopped = self._stopped(base, form) if len(short) > _DEEP_NAME else ""
+                if stopped:
+                    outside += stopped == "outside"
+                    continue
+                path = Path(form).expanduser()
                 target = (path if path.is_absolute() else base / path).resolve()
                 if not self._within(target):
                     outside += 1  # nothing there is opened or looked for
@@ -638,11 +803,57 @@ class _Names:
             return "outside", None
         return self._find_listed(name)
 
+    def _stopped(self, base: Path, name: str) -> str:
+        """Why *name* is not to be resolved from *base*: "outside" when its path leaves cwd, by its text or through
+        a link, "missing" when it stops existing, and "" when all of it is there. Nothing past that point is asked
+        about, while resolving a name asks about all of it."""
+        path = os.path.join(base, os.path.expanduser(name))
+        top = os.path.normcase(str(self.root)).rstrip(os.sep) + os.sep
+
+        def leaves(where: str) -> bool:
+            return not (self.allow_outside or (os.path.normcase(where) + os.sep).startswith(top))
+
+        for _ in range(_LINKS):
+            if os.name == "nt":
+                path = os.path.normpath(path)  # as resolving does there: .. goes before any link is followed
+            if leaves(path):
+                return "outside"
+            walked = os.path.splitdrive(path)[0] + os.sep if self.allow_outside else str(self.root)
+            for found in _PART.finditer(path, len(walked)):
+                self.check()
+                if found[0] == ".":
+                    continue
+                if found[0] == "..":
+                    walked = os.path.dirname(walked)
+                    if leaves(walked):
+                        return "outside"
+                    continue
+                step = walked.rstrip(os.sep) + os.sep + found[0]  # not joined: a part such as a: is no drive
+                try:
+                    status = os.lstat(step)
+                    linked = S_ISLNK(status.st_mode) or getattr(status, "st_reparse_tag", 0) == _JUNCTION
+                    target = os.readlink(step) if linked else None
+                except (OSError, ValueError):
+                    return "missing"
+                if target is None:
+                    # Windows drops a folder's trailing dots and spaces when resolving it
+                    walked = step.rstrip(" .") if os.name == "nt" else step
+                    continue
+                if target.startswith("\\\\?\\UNC\\"):
+                    target = "\\\\" + target[8:]
+                elif target.startswith("\\\\?\\") and target[5:6] == ":":
+                    target = target[4:]
+                path = os.path.join(walked, target) + path[found.end():]  # the rest is walked from where it leads
+                break
+            else:
+                return ""
+        return "missing"
+
     def _find_listed(self, name: str) -> tuple[str, object]:
         """The only listed file, and a file now, whose path ends with *name*."""
         while name.startswith("./"):
             name = name[2:]
-        if name.startswith("/") or Path(name).is_absolute():
+        if name.startswith("/") or os.path.isabs(name):
             return "none", None
         listed = self._listing()
         if self.cut:
@@ -676,47 +887,282 @@ def _spaced_path(written: str) -> bool:
             and any(char.isalpha() for char in _suffix(name)))
 
 
+def _named(names: _Names, kind: str, written: str, link: bool) -> tuple[str, object, list[tuple[int, int]], str]:
+    """("file", path, lines cited, tail) or ("folder", None, [], tail) for what *written* names, as it is or
+    without its line part and tail; ("", None, [], "") when it names neither."""
+    if len(written) > _LONGEST:
+        return "", None, [], ""
+    tries = [(written, [], "")]
+    bare = _line_part(written)
+    if bare[0] != written:
+        tries.append(bare)
+    for name, spans, tail in tries:
+        plain = not _has_slash(name) and not _suffix(name)
+        if plain and kind not in ("target", "span"):
+            continue
+        state, path = names.find(name, link)
+        if state == "folder":
+            return "folder", None, [], tail
+        if state != "file" or (plain and path.name != name):
+            continue
+        return "file", path, spans, tail
+    return "", None, [], ""
+
+
+def _look(names: _Names, kind: str, written: str, link: bool, shown: str = "") -> tuple | None:
+    """("file" or "folder", path, lines cited, tail) for what *written* names, else None. *shown* is the text as
+    the document has it, when percent escapes were decoded from it."""
+    state, path, spans, tail = _named(names, kind, written, link)
+    if not state:
+        return None
+    label = shown or written
+    if spans:
+        label = label[:len(label) - len(_line_part(label)[2])]  # a row shows the citation without its tail
+    return state, path, [(label, first, last) for first, last in spans], tail
+
+
+def _tried(names: _Names, word: str, link: bool, marks: bool) -> tuple[tuple, bool] | None:
+    """What *word* names as it is or without the marks around it, and whether only dropping a ``-`` at its end
+    found it; None when it names nothing."""
+    if len(word) > _LONGEST:
+        return None
+    find = _look(names, "word", word, link)
+    if find:
+        return find, False
+    plain = _unwrap(word)
+    for shown in (plain, _unwrap(word, True)) if marks else (plain,):
+        bare = unquote(shown) if link else shown
+        if bare != word:
+            find = _look(names, "word", bare, link, shown)
+            if find:
+                return find, shown != plain and plain.endswith("-")
+    return None
+
+
+def _row(names: _Names, word: str, link: bool) -> tuple | None:
+    """("row", (the text as the document has it, the name to look up)) when *word*, which names no file, reads as
+    a citation; else None."""
+    if len(word) > _LONGEST:
+        return None
+    shown = _unwrap(word)
+    written = unquote(shown) if link else shown
+    if not written or _URL.match(written) or _PATTERN_CHARS & set(written):
+        return None
+    name, spans, tail = _line_part(written)
+    if spans and tail[:1] in ("/", "\\"):  # a host and its port look the same, so for listing it is no line part
+        commit = _COMMIT.match(written)
+        name, spans = written[commit.end():] if commit else written, []
+    suffix = _suffix(name)
+    if not any(char.isalpha() for char in suffix):
+        return None
+    state = names.find(name, link)[0]
+    if state in ("file", "folder") or not (_has_slash(name) or spans or names.lists_suffix(suffix)):
+        return None
+    return "row", (shown, name)
+
+
+def _own_word(names: _Names, word: str, link: bool, after: int) -> bool:
+    """Whether *word*, whose first line range ends at *after*, is a name of its own rather than more of the line
+    list before it: it goes on as a name does, names a file or folder, or reads as a citation."""
+    return bool(_NAME_GOES_ON.match(word, after) or _tried(names, word, link, False) or _row(names, word, link))
+
+
+def _joins(text: str, at: int) -> bool:
+    """Whether the mark at *at* stays in its name when every other mark cuts: one right after a slash, a ``#`` or
+    ``::`` that begins a tail, or a drive's colon."""
+    char, before = text[at], text[at - 1] if at else ""
+    if before in ("/", "\\"):
+        return True
+    if char == "#":
+        return bool(before)
+    if char != ":":
+        return False
+    if before == ":" or text[at + 1:at + 2] == ":":
+        return True
+    return before.isalpha() and (at == 1 or not text[at - 2].isalnum()) and text[at + 1:at + 2] in ("\\", "/")
+
+
+def _parts(text: str, cut: re.Pattern[str], joins=None):
+    """(start, part) of each part of *text* left to try once it is cut at what *cut* marks."""
+    def bounds():
+        at = 0
+        for found in cut.finditer(text):
+            if found["cut"] is None or (joins and joins(text, found.start())):
+                continue
+            yield at, found.start()
+            at = found.end()
+        yield at, len(text)
+
+    for start, end in bounds():
+        part = text[start:end]
+        folder = part[:1] in ("/", "\\") and start and text[start - 1] in _FOLDER_MARKS
+        if part and not folder:
+            yield start, part
+
+
+def _whole(row: tuple | None, events):
+    """*events*, except that a text with a row of its own that holds no file shows that row instead of theirs."""
+    if row is None:
+        yield from events
+        return
+    held: list[tuple] = []
+    found = False
+    for event in events:
+        if not found and event[0] == "row":
+            held.append(event)
+            continue
+        if not found and event[0] == "file":
+            found = True
+            yield from held
+        yield event
+    if not found:
+        yield row
+
+
+def _search(names: _Names, word: str, link: bool):
+    """What *word* names, in its order: a find, as ``_look`` gives it, for each file or folder, and a row, as
+    ``_row`` gives it, for each citation in it that leads nowhere."""
+    if "://" in word or "data:" in word.lower():  # every URL it would leave out has one of these
+        word = _URL_WITHIN.sub("", word)
+    if not word:
+        return
+    tried = _tried(names, word, link, False)
+    if tried:
+        yield tried[0]
+        return
+    if _URL.match(word):  # a www. or mailto: word that names nothing is neither cut nor listed
+        return
+    if len(word) <= _LONGEST:  # most words are plain: no stage is run on one
+        shown = _unwrap(word)
+        if not _CUTTABLE.search(shown) and not shown[:1] == "_" == shown[-1:]:
+            yield from filter(None, [_row(names, word, link)])
+            return
+    events = (event for _, piece in _parts(word, _CUT_PIPE) for event in _search_piece(names, piece, link))
+    yield from _whole(None if "|" in word else _row(names, word, link), events)
+
+
+def _search_piece(names: _Names, piece: str, link: bool):
+    """The events of one part of a word between ``|``. In one with a pattern character nothing is listed."""
+    events = _search_marks(names, piece, link)
+    if _PATTERN_CHARS & set(_unwrap(piece) if len(piece) <= _LONGEST else piece):
+        events = (event for event in events if event[0] != "row")
+    yield from events
+
+
+def _search_marks(names: _Names, piece: str, link: bool):
+    names.check()
+    tried = _tried(names, piece, link, True)
+    if tried:
+        yield tried[0]
+        if tried[1]:  # a - after a name is ambiguous, so the longer name is judged too
+            yield from filter(None, [_row(names, piece, link)])
+        return
+    if _URL.match(piece):
+        return
+    events = (event for _, part in _parts(_LINE_STARS.sub("", piece), _CUT_MARK)
+              for event in _search_part(names, part, link))
+    yield from _whole(_row(names, piece, link), events)
+
+
+def _search_part(names: _Names, part: str, link: bool):
+    """The events of one part cut at most marks: a file in it is read, and what is left beside that file is
+    judged, as the whole part is when the file may be only the start or end of its name."""
+    names.check()
+    tried = _tried(names, part, link, True)
+    if tried:
+        yield tried[0]
+        if tried[1]:
+            yield from filter(None, [_row(names, part, link)])
+        return
+    if _URL.match(part):
+        return
+    events: list[tuple] = []
+    longer = False
+    for event in _search_cut(names, part, link):
+        if event[0] == "longer":
+            longer = True
+        else:
+            events.append(event)
+    row = _row(names, part, link)
+    if not any(event[0] == "file" for event in events):
+        yield from (event for event in events if event[0] != "row")
+        yield from filter(None, [row])
+        return
+    if longer and row:
+        yield row
+    yield from events
+
+
+def _search_cut(names: _Names, part: str, link: bool):
+    """The events of *part* cut at every mark, then after each file's name in it; ("longer",) when a file found
+    may be part of a longer name."""
+    for start, piece in _parts(part, _CUT_ANY, _joins):
+        names.check()
+        after_mark = bool(start) and part[start - 1] in _AMBIGUOUS
+        tried = _tried(names, piece, link, True)
+        if tried:
+            yield tried[0]
+            if tried[0][0] == "file" and (after_mark or tried[1]):
+                yield ("longer",)
+            continue
+        if _URL.match(piece):
+            continue
+        while True:
+            names.check()
+            prefix = _file_prefix(names, piece, link)
+            if prefix is None:
+                yield from filter(None, [_row(names, piece, link)])
+                break
+            find, at = prefix
+            yield find
+            if after_mark or piece[at] == "-":
+                yield ("longer",)
+            after_mark = False
+            escaped = piece[at] == "\\"
+            piece = piece[at + 1:] if piece[at] in "/\\" else piece[at:]  # a file holds no other file
+            tried = _tried(names, piece, link, True)
+            if not tried and escaped and piece[:1] in ("n", "r", "t"):
+                piece = piece[1:]
+                tried = _tried(names, piece, link, True)
+            if tried:
+                yield tried[0]
+                if tried[1]:
+                    yield ("longer",)
+                break
+
+
+def _file_prefix(names: _Names, piece: str, link: bool) -> tuple[tuple, int] | None:
+    """(find, where it ends) of the longest file's name, line part included, that *piece* starts with and a ``-``
+    or a slash follows."""
+    best = None
+    named = _NAMEABLE.search(piece)
+    for found in _SEPARATORS.finditer(piece, named.start() + 1 if named else len(piece)):
+        at = found.start()
+        if at > _LONGEST:
+            break
+        if piece[at - 1] in "/\\":
+            continue
+        names.check()
+        tried = _tried(names, piece[:at], link, False)
+        if tried and tried[0][0] == "file":
+            best = tried[0], at
+            if piece[at] != "-":
+                break  # no file lies inside another
+    return best
+
+
 def _citations(text: str, names: _Names) -> list[dict]:
     """Every distinct citation of *text* in order of first mention: a file, with whether it is named whole and
     the lines cited, or a name that does not resolve, with the reason."""
     entries: dict[tuple[str, str], dict] = {}
 
-    def named(kind: str, written: str, link: bool) -> tuple[str, object, list[tuple[int, int]]]:
-        """("file", path, lines cited) or ("folder", None, []) for what *written* names, as it is or
-        without its line part; ("", None, []) when it names neither."""
-        tries = [(written, [])]
-        bare = _line_part(written)
-        if bare != (written, []):
-            tries.append(bare)
-        for name, spans in tries:
-            plain = not _has_slash(name) and not _suffix(name)
-            if plain and kind not in ("target", "span"):
-                continue
-            state, path = names.find(name, link)
-            if state == "folder":
-                return "folder", None, []
-            if state != "file" or (plain and path.name != name):
-                continue
-            return "file", path, spans
-        return "", None, []
-
-    def take(kind: str, written: str, link: bool, shown: str = "") -> bool:
-        """Whether *written* names a file or folder; a file is recorded. *shown* is the text as the
-        document has it, when percent escapes were decoded from it."""
-        state, path, spans = named(kind, written, link)
+    def record(find: tuple) -> None:
+        state, path, lines, _ = find
         if state == "file":
             entry = entries.setdefault(
                 ("file", os.path.normcase(str(path))), {"path": path, "whole": False, "lines": []})
-            if spans:
-                entry["lines"] += [(shown or written, first, last) for first, last in spans]
-            else:
-                entry["whole"] = True
-        return bool(state)
-
-    def forms(written: str, link: bool) -> tuple[str, str, str]:
-        """*written*, the text without the marks around it, and that with percent escapes decoded."""
-        shown = _unwrap(written)
-        return written, shown, unquote(shown) if link else shown
+            entry["lines"] += lines
+            entry["whole"] = entry["whole"] or not lines
 
     def unresolved(shown: str, name: str, link: bool) -> None:
         """Record *shown* with the reason *name* leads to no file."""
@@ -725,47 +1171,65 @@ def _citations(text: str, names: _Names) -> list[dict]:
                   "many": f"{count} listed files end with it"}.get(state, "not found")
         entries.setdefault(("name", shown), {"written": shown, "reason": reason})
 
-    def judge(written: str, link: bool, shown: str) -> None:
-        """Record *written*, which names no file, when it reads as a citation."""
-        if not written or _URL.match(written) or _PATTERN_CHARS & set(written):
-            return
-        name, spans = _line_part(written)
-        suffix = _suffix(name)
-        if not any(char.isalpha() for char in suffix):
-            return
-        state = names.find(name, link)[0]
-        if state in ("file", "folder") or not (_has_slash(name) or spans or names.lists_suffix(suffix)):
-            return
-        unresolved(shown, name, link)
-
-    def visit(kind: str, written: str, link: bool) -> None:
-        names.check()
-        written = written.strip()
+    def holds_file(kind: str, part: str, link: bool) -> bool:
+        """Whether some file is named in *part*, searched as ``visit`` searches it."""
+        if kind == "word":
+            return any(event[0] == "file" for event in _search(names, part, link))
         link = link or kind == "target"
-        if kind != "word":
-            if take(kind, written, link):
-                return
-            # it names no file as a whole: take it word by word, unless it is one absolute path
-            words = [("word", word) for word in written.split()]
-            parts = words if kind == "target" else list(_candidates(written))
-            # a word that names a file makes it a command line, so that file is not lost
-            if _spaced_path(written) and not any(
-                    named(inner, form, link)[0] == "file"
-                    for inner, part in parts + words for form in forms(part, link or inner == "target")):
-                unresolved(written, _line_part(written)[0], link)
-                return
-            for inner, part in parts:
-                visit(inner, part, link)
-            return
-        if take(kind, written, link):
-            return
-        _, shown, bare = forms(written, link)
-        if bare != written and take(kind, bare, link, shown):
-            return
-        judge(bare, link, shown)
+        shown = _unwrap(part)
+        return any(_named(names, kind, form, link)[0] == "file"
+                   for form in (part, shown, unquote(shown) if link else shown))
 
-    for kind, written in _candidates(text):
-        visit(kind, written, False)
+    def visit(kind: str, written: str, link: bool):
+        """Record what *written* names, and yield the (kind, text, link) of what in it is still to visit."""
+        while True:
+            names.check()
+            written = written.strip()
+            link = link or kind == "target"
+            tails: list[str] = []
+            if kind == "word":
+                for event in _search(names, written, link):
+                    if event[0] == "row":
+                        unresolved(*event[1], link)
+                    else:
+                        record(event)
+                        tails.append(event[3])
+            else:
+                find = _look(names, kind, written, link)
+                if find is None:
+                    if not _BREAKS.search(written):
+                        kind = "word"  # it is one word, with no mark in it
+                        continue
+                    # it names no file as a whole: take it word by word, unless it is one absolute path
+                    def parts():
+                        split = _words if kind == "target" else _candidates
+                        return split(written, names, link)
+
+                    # a word that names a file makes it a command line, so that file is not lost
+                    if len(written) <= _LONGEST and _spaced_path(written) and not any(
+                            holds_file(inner, part, link)
+                            for inner, part in itertools.chain(parts(), _words(written, names, link))):
+                        unresolved(written, _line_part(written)[0], link)
+                        return
+                    yield from ((inner, part, link) for inner, part in parts())
+                    return
+                record(find)
+                tails.append(find[3])
+            tails = [tail for tail in (tail.lstrip(":#").strip() for tail in tails) if tail]
+            if len(tails) != 1 or _BREAKS.search(tails[0]):
+                break
+            kind, written = "word", tails[0]  # one word is left: it is read here, so tails never nest
+        for tail in tails:
+            yield from ((inner, part, link) for inner, part in _candidates(tail, names, link))
+
+    # a stack of what is left to visit, so text nested in text costs no recursion
+    pending = [((kind, written, False) for kind, written in _document(text, names))]
+    while pending:
+        item = next(pending[-1], None)
+        if item is None:
+            pending.pop()
+        else:
+            pending.append(visit(*item))
     return list(entries.values())
 
 
@@ -836,7 +1300,7 @@ def _cites_item(req: ReadRequest, root: Path, deadline: float) -> tuple[ReadResu
         taken = entries[req.start - 1:req.start - 1 + CITES_PER_ITEM]
         rows: list[str] = []
         reads: list[ReadRequest] = []
-        cited = read = 0
+        cited = follow = 0
         for entry in taken:
             names.check()
             if "reason" in entry:
@@ -850,7 +1314,7 @@ def _cites_item(req: ReadRequest, root: Path, deadline: float) -> tuple[ReadResu
             if lines:
                 planned.append(_cited_read(req, display, lines))
                 planned[-1].only_if_partial = entry["whole"]
-            read += bool(planned)
+            follow += bool(planned)
             reads += planned
     except FileNotFoundError:
         return _missing_result(req, root), []
@@ -861,7 +1325,7 @@ def _cites_item(req: ReadRequest, root: Path, deadline: float) -> tuple[ReadResu
     except Exception as exc:
         return failed(f"{type(exc).__name__}: {exc}")
 
-    message = f"{cited} file(s) cited; {read} read; {len(rows)} unresolved"
+    message = f"{cited} file(s) cited; {follow} follow; {len(rows)} unresolved"
     if taken and (len(entries) > CITES_PER_ITEM or req.start > 1):
         message += f"; citations {req.start}-{req.start + len(taken) - 1} of {len(entries)}"
     meta: dict[str, object] = {}

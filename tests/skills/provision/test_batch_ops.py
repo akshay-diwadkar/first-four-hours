@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -966,7 +967,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     ]
     assert item.body.split("\n") == rows_before_outside + [
         "../../outside_cite.txt - outside cwd", "../../no_outside.txt - outside cwd", "//host/share/x.txt - outside cwd"]
-    assert item.message == "12 file(s) cited; 10 read; 10 unresolved"
+    assert item.message == "12 file(s) cited; 10 follow; 10 unresolved"
     assert not any("SECRET_OUTSIDE" in (r.body or "") for r in (item, *cited))
 
     hosts_reached: list = []
@@ -1044,6 +1045,117 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         m.setattr(reader, "SUGGEST_SCAN_LIMIT", 1)
         (uncounted,) = read_many(["doc.md@cites"], root=plain_dir.resolve())
     assert uncounted.body == "short.txt - not looked up"
+
+    # A name that touches other text is read, a name joined into a longer one never is, and a JSON document's
+    # strings are read as it holds them.
+    def cites(name, document, budget=None):
+        (cite_repo / name).write_text(document, encoding="utf-8")
+        item, *reads = read_many([f"{name}@cites"], budget, root=home_cites)
+        return item, reads
+
+    def shown(reads):
+        return [(r.path, None if r.range is None else [int(row.split(":")[0]) for row in r.body.split("\n")])
+                for r in reads]
+
+    def missing(*names):
+        return "\n".join(f"{name} - not found" for name in names)
+
+    item, reads = cites("ticket.json", json.dumps({
+        "path": "docs/has space.txt",
+        "body": "- src/small.txt\n- src/$id.tsx:2\n- src/gone.txt\nThen src/ranged.txt:1, 3-4\nSee docs/beside.md",
+    }))
+    assert shown(reads) == [
+        ("docs/has space.txt", None), ("src/small.txt", None), ("src/$id.tsx", [2]), ("src/ranged.txt", [1, 3, 4]),
+        ("docs/beside.md", None)]
+    assert item.body == missing("src/gone.txt")
+    item, reads = cites(
+        "touching.md",
+        "alpha_unique.txt's see\u2014hashed.txt **src/ranged.txt**:5 |src/part.txt|src/nowhere.qqq| "
+        "HEAD:src/past.txt src/rev.txt-style @docs/beside.md tests/test_x.py\\nsrc/small.txt\n")
+    assert shown(reads) == [
+        ("src/alpha_unique.txt", None), ("src/hashed.txt", None), ("src/ranged.txt", [5]), ("src/part.txt", None),
+        ("src/past.txt", None), ("src/rev.txt", None), ("docs/beside.md", None), ("tests/test_x.py", None),
+        ("src/small.txt", None)]
+    assert item.body == missing("src/nowhere.qqq", "src/rev.txt-style", "@docs/beside.md")
+    longer = ["_small.txt", "src/small.txt.bak", "docs/gone/beside.md", "docs/@small.txt", "tools\\nsmall.txt"]
+    item, reads = cites(
+        "longer.md", " ".join([*longer, "src/*.txt", "*/small.txt", "https://example.com/?f=src/large.txt"]) + "\n")
+    assert not reads and item.body == missing(*longer), item.body
+    item, reads = cites("two.md", "|src/gone.txt|src/nowhere.qqq|\n")
+    assert not reads and item.body == missing("src/gone.txt", "src/nowhere.qqq")
+    item, reads = cites(
+        "tails.md",
+        "`tests/test_x.py::test_a src/hashed.txt::test_b`\n`docs/has space.txt:1: a | b`\n"
+        '"src/ranged.txt:10: the caller in src/part.txt changes too"\n'
+        "src/small.txt::a,src/past.txt:2|src/rev.txt:3\n")
+    assert shown(reads) == [
+        ("tests/test_x.py", None), ("src/hashed.txt", None), ("docs/has space.txt", [1]), ("src/ranged.txt", [10]),
+        ("src/part.txt", None), ("src/small.txt", None), ("src/past.txt", [2]), ("src/rev.txt", [3])]
+    assert not item.body, item.body
+    item, reads = cites(
+        "lists.md", "src/ranged.txt:1, 3-4 and (src/hashed.txt:1,\n3). |src/part.txt:1, 3|\n")
+    assert shown(reads) == [("src/ranged.txt", [1, 3, 4]), ("src/hashed.txt", [1, 3]), ("src/part.txt", [1, 3])]
+    assert not item.body, item.body
+    # A name after a line list and a comma is not taken for a line, whatever digit it starts with.
+    for name, body in (("src/2.txt", "two\n"), ("src/001_init.txt", "init\n"), ("www.conf", "conf\n")):
+        (cite_repo / name).write_text(body, encoding="utf-8")
+    item, reads = cites(
+        "after_lists.md",
+        "docs/beside.md:1, 2.txt\nsrc/ranged.txt:4, 001_init.txt\nsrc/part.txt:2, 9-gone.txt\n"
+        "src/past.txt:3, 3.5 MB\nsrc/rev.txt:1, 2|\nsrc/hashed.txt:1, 3-4\\n-\n"
+        "src/small.txt:2/3\nexample.com:8080/path\nedit www.conf first\n")
+    assert shown(reads) == [
+        ("docs/beside.md", [1]), ("src/2.txt", None), ("src/ranged.txt", [4]), ("src/001_init.txt", None),
+        ("src/part.txt", [2]), ("src/past.txt", [3]), ("src/rev.txt", [1, 2]), ("src/hashed.txt", [1, 3, 4]),
+        ("src/small.txt", [2]), ("www.conf", None)]
+    assert item.body == missing("9-gone.txt"), item.body
+    # A long name resolves as a short one does, and nothing outside cwd is asked about however long it is.
+    pad, deep = "./" * 600, "x/" * 600
+    leaving = [f"../{pad}outside_cite.txt", f"../{pad}no_outside.txt", f"../{deep}a.txt"]
+    item, reads = cites("long_names.md", "\n".join([f"src/{pad}small.txt", *leaving, f"{deep}a.txt"]) + "\n")
+    assert shown(reads) == [("src/small.txt", None)], item.body
+    assert item.body.split("\n") == [f"{reader._clip(name)} - outside cwd" for name in leaving] + [
+        f"{reader._clip(deep + 'a.txt')} - not found"]
+    item, reads = cites("command.md", "`/usr/bin/tool --in=src/small.txt`\n")
+    assert shown(reads) == [("src/small.txt", None)] and not item.body, item.body
+
+    # The scan's cost follows the document's size, in time and in memory.
+    for heavy in (
+        "".join(f"[link](a{' ' * 30000}b)\n" for _ in range(5)),
+        "a".join("`" * run for run in range(1, 1501)),
+        "(" * 20000,
+        "src/small.txt::" * 2000,
+    ):
+        item, reads = cites("heavy.md", f"docs/beside.md\n{heavy}\n", Budget(time_s=10))
+        assert item.status == "ok" and reads[0].path == "docs/beside.md", item.message
+    (cite_repo / "image.md").write_text(
+        f"docs/beside.md ![inline](data:image/png;base64,{'A' * (1 << 20)})\n", encoding="utf-8")
+    tracemalloc.start()
+    try:
+        item, _ = reader._cites_item(parse_read_spec("image.md@cites"), home_cites, time.monotonic() + 30)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert item.status == "ok" and peak < 50 << 20, (item.message, peak)
+
+    # A listed path that now runs through a link out of the root is not a file to read, to count the lines of, or
+    # to take a suffix from.
+    jump_repo, far_jump = tmp_path / "jump_repo", tmp_path / "far_jump"
+    seed_git(jump_repo, {"jump/inner.zzl": "in\n", "doc.md": "inner.zzl:99 absent.zzl\n"})
+    far_jump.mkdir()
+    (far_jump / "inner.zzl").write_text("row\n" * 7, encoding="utf-8")
+    shutil.rmtree(jump_repo / "jump")
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(far_jump), str(jump_repo / "jump"))
+    else:
+        (jump_repo / "jump").symlink_to(far_jump, target_is_directory=True)
+    item, *reads = read_many(["doc.md@cites"], root=jump_repo.resolve())
+    assert not reads and item.body == "inner.zzl:99 - outside cwd", (item.body, reads)
+    (jump_repo / "long.md").write_text(f"jump/{deep}a.txt\n", encoding="utf-8")
+    item, *reads = read_many(["long.md@cites"], root=jump_repo.resolve())
+    assert not reads and item.body == f"{reader._clip(f'jump/{deep}a.txt')} - outside cwd", (item.body, reads)
 
     # p. edit text may be a list of parts copied from files as read and from kept results, all resolved first.
     types_mod = importlib.import_module("batch_ops.types")
@@ -1196,6 +1308,25 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         assert all(f"cwd: omit for {elsewhere_cwd.resolve()}, else absolute." in text for text in listed())
         report = served(server.batch_read, specs=["only_here.txt"])
         assert report[1] == f"root: {elsewhere_cwd.resolve()}" and "1: here" in report
+
+    # A read stopped at the deadline keeps its path, and next: repeats it.
+    (cite_repo / "slow.md").write_text("src/small.txt and src/ranged.txt:2-3\n", encoding="utf-8")
+    real_read = reader._read_one
+
+    def slow_read(*args):
+        time.sleep(1.5)  # past the 1 s floor on a read batch's deadline
+        return real_read(*args)
+
+    with monkeypatch.context() as m:
+        m.setattr(reader, "_read_one", slow_read)
+        report = served(server.batch_read, specs=["slow.md@cites"], budget={"time_s": 1}, cwd=str(cite_repo))
+    assert [line for line in report if line.startswith(("[R2]", "[R3]"))] == [
+        "[R2] error src/small.txt src/small.txt", "[R3] error src/ranged.txt:2-3 src/ranged.txt"], report
+    (again,) = [line.partition("specs=")[2] for line in report if line.startswith("next: ")]
+    assert json.loads(again) == ["src/small.txt", "src/ranged.txt:2-3"]
+    assert "  2 file(s) cited; 2 follow; 0 unresolved" in report
+    report = served(server.batch_read, specs=json.loads(again), cwd=str(cite_repo))
+    assert {"1: row 1", "3: row 3", "2: row 2"} <= set(report) and not any(" error " in line for line in report)
 
     async def session_run():
         async with stdio_client(params) as (read, write):

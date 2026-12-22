@@ -11,6 +11,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from check_issue_plan import (
     HandoffContractError,
@@ -48,11 +49,11 @@ def _receipt_free(text: str) -> str:
     return body
 
 
-def _fail(message: str, code: str = "ticket-scope.invalid") -> int:
+def _fail(message: str, code: str = "ticket-scope.invalid", **fields: Any) -> int:
     from _diagnostic_contract import Diagnostic
 
     diagnostic = Diagnostic(
-        code=code, message=message, skill="ticket", phase="run", artifact="ticket-scope.md", path="."
+        code=code, message=message, skill="ticket", phase="run", artifact="ticket-scope.md", path=".", **fields
     ).to_dict()
     print(json.dumps({"valid": False, "diagnostics": [diagnostic]}, sort_keys=True, separators=(",", ":")))
     return 1
@@ -127,9 +128,23 @@ def main() -> int:
             verify_result = fetch_mod.verify_readset(client, payload, inputs, selected)
         except Exception as exc:
             from github_common import ConfigError as _ConfigError
+            from github_common import ResponseBudgetExceeded
 
             if isinstance(exc, _ConfigError):
                 return _fail(str(exc))
+            if isinstance(exc, ResponseBudgetExceeded):
+                # The default rerun command repeats the budget that just failed, so offer none.
+                return _fail(
+                    str(exc),
+                    "github.unavailable",
+                    category="unavailable_prerequisite",
+                    why_it_matters="The seal cannot confirm the snapshot is current within this response budget.",
+                    required_action=(
+                        "Run the seal again with a larger --input max_response_bytes=<bytes>, at least the "
+                        "--max-response-bytes verify passed with; the draft is not the cause."
+                    ),
+                    extensions={"next_command_final": True},
+                )
             return _fail(str(exc), "github.unavailable")
     if not verify_result.get("fresh"):
         return _fail(

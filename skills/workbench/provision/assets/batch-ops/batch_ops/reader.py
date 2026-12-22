@@ -520,6 +520,11 @@ _BESIDE_RUN = _CLOSING_PUNCT + _QUOTE_CHARS + "()[]{}<>*_~|"  # marks that may s
 _RUN = re.compile(r"_+|~+")
 _PART_START = re.compile(r":|#L")
 _CLOSED_PART = re.compile(rf"(?::|#L){_RANGES}(?::\d+)*")  # a line part that may follow a closing run
+# What shows that a quoted string with an escape is not one path, and how one that may be a file ends.
+_NEVER_IN_PATH = frozenset('"*?<>|')
+_DRIVE = re.compile(r"[A-Za-z]:")
+_COLON_BREAK = re.compile(r":(?=[\s\\])")  # a colon right before white space or an escape
+_ENDS_IN_SUFFIX = re.compile(r"\.\w*[^\W\d_]\w*$")
 
 
 class _ScanTimeout(Exception):
@@ -560,7 +565,7 @@ def _untitled(target: str) -> str:
 
 class _Values:
     """The JSON values of one text that are decoded: an object or array with an escape in one of its strings, and a
-    string with an escape that is alone on its line and names no file as written."""
+    string with an escape that is alone on its line and names no file or folder as written."""
 
     def __init__(self, text: str, names: _Names, link: bool) -> None:
         self.text, self.names, self.link = text, names, link
@@ -569,8 +574,8 @@ class _Values:
         # by where a bracket opens: its end, whether a string in it has an escape, and which strings are its own
         self.parsed: dict[int, tuple[int, bool, int, int] | None] = {}
 
-    def after(self, at: int) -> tuple[int, int, list[str]] | None:
-        """(start, end, its strings) of the first such value at or after *at*."""
+    def after(self, at: int) -> tuple[int, int, list] | None:
+        """(start, end, its strings, as ``_decoded`` takes them) of the first such value at or after *at*."""
         if not self.escapes:
             return None
         while found := _VALUE_START.search(self.text, at):
@@ -587,17 +592,18 @@ class _Values:
                 at = found.end() + 1
         return None
 
-    def _alone(self, at: int) -> tuple[int, str] | None:
-        """(end, decoded string) of the string at *at*, when it is one of these."""
+    def _alone(self, at: int) -> tuple[int, tuple[str, str]] | None:
+        """(end, (text between its quotes, decoded string)) of the string at *at*, when it is one of these."""
         found = _JSON_STRING.match(self.text, at)
         if not found or "\\" not in found[0]:
             return None
         line = self.text.find("\n", found.end())
         if self.text[found.end():len(self.text) if line < 0 else line].strip():
             return None
-        if _named(self.names, "string", found[0][1:-1].strip(), self.link)[0] == "file":
+        written = found[0][1:-1].strip()
+        if _named(self.names, "string", written, self.link)[0]:
             return None  # a name as written wins
-        return found.end(), scanstring(self.text, at + 1)[0]
+        return found.end(), (written, scanstring(self.text, at + 1)[0])
 
     def _bracket(self, start: int) -> tuple[int, bool, int, int] | None:
         """What ``parsed`` holds for the object or array that opens at *start*; None when none does. Each one met on
@@ -687,7 +693,7 @@ def _candidates(text: str, names: _Names, link: bool):
     for start, end, kind, inner in _marks(text, values):
         yield from _prose(text, at, start, names, link, paired)
         if kind == "json":
-            yield from _decoded(inner, names)
+            yield from _decoded(inner, names, link)
         else:
             yield kind, inner
         at = end
@@ -728,13 +734,22 @@ def _runs(word: str):
 def _paired(text: str, names: _Names, link: bool, values: _Values | None = None) -> tuple[list[int], dict[int, int]]:
     """Where each run of _ or ~ that is one of a pair starts, in order, and its length: a run that opens a word and
     the next of the same character and length that closes that word or a later one of its paragraph, nearest open
-    one first. Marked text and decoded JSON, the *values*, hold none."""
+    one first. Marked text and decoded JSON, the *values*, hold none. A closing _ run that may be a name's own
+    leaves open an opening one that belongs to a name."""
     sizes: dict[int, int] = {}
     if "_" not in text and "~" not in text:
         return [], sizes
     pieces = _marks(text, values)
     piece = next(pieces, None)
-    opened: dict[str, list[int]] = {}  # the open runs of each kind, the nearest last
+    # the open runs of each kind, the nearest last: where each starts, its word, and where in the word it ends
+    opened: dict[str, list[tuple[int, str, int]]] = {}
+    given: dict[str, bool] = {}  # by text searched as a word, whether it gives a file or a row
+
+    def gives(word: str) -> bool:
+        if word not in given:
+            given[word] = any(event[0] in ("file", "row") for event in _search(names, word, link))
+        return given[word]
+
     end = 0
     for found in _WORD.finditer(text):
         names.check()
@@ -750,9 +765,15 @@ def _paired(text: str, names: _Names, link: bool, values: _Values | None = None)
             if piece and piece[0] <= at:
                 continue
             if opens:
-                opened.setdefault(run, []).append(at)
+                opened.setdefault(run, []).append((at, word, offset + len(run)))
             elif opened.get(run):
-                sizes[opened[run].pop()] = sizes[at] = len(run)
+                start, opener, after = opened[run][-1]
+                # doubtful: it ends what reads as a word and no more (test_), and the opener is a name (_small.txt)
+                if (run[0] == "_" and word[offset - 1].isalnum() and any(map(str.isalpha, word[:offset]))
+                        and not gives(word[:offset]) and not _ROOT.match(opener, after) and gives(opener)):
+                    continue
+                opened[run].pop()
+                sizes[start] = sizes[at] = len(run)
     return sorted(sizes), sizes
 
 
@@ -886,6 +907,13 @@ def _document(text: str, names: _Names):
     except (ValueError, RecursionError):
         yield from _candidates(text, names, False)
         return
+    if isinstance(parsed, str) and "\\" in text:  # one string with an escape, decoded by itself
+        written = text.strip()[1:-1].strip()
+        if _named(names, "string", written, False)[0]:
+            yield "string", written  # a name as written wins
+        else:
+            yield from _decoded(((written, parsed),), names)
+        return
     values = [parsed]
     while values:
         value = values.pop()
@@ -895,10 +923,33 @@ def _document(text: str, names: _Names):
             yield from _decoded((value,), names)
 
 
-def _decoded(strings, names: _Names):
+def _may_be_path(written: str, names: _Names, link: bool) -> bool:
+    """Whether *written*, the text between the quotes of a string with an escape, may be one path as it is."""
+    if len(written) > _LONGEST or _NEVER_IN_PATH & set(written):
+        return False
+    if any(len(part) > _NAME_MAX for part in _SLASHES.split(written)):
+        return False
+    if any(colon.start() != 1 or not _DRIVE.match(written) for colon in _COLON_BREAK.finditer(written)):
+        return False
+    before = written[:written.index("\\")]
+    if before[-1:].isspace() or (before.endswith(".") and _last_part(before) not in (".", "..")):
+        return False
+    return _named(names, "string", before, link)[0] != "file"
+
+
+def _decoded(strings, names: _Names, link: bool = False):
     """The candidates of decoded JSON *strings*: one with line breaks as a document of its own, any other as a quoted
-    string."""
+    string. A pair is a string decoded by itself that names nothing as written, as (text between its quotes, decoded
+    string): where it may be one path as much as JSON, the candidate is ("either", pair)."""
     for value in strings:
+        if isinstance(value, tuple):
+            written, value = value
+            if _named(names, "string", value.strip(), link)[0] == "file":
+                yield "string", value.strip()  # it names a file as a whole, whatever line breaks stand around it
+                continue
+            if _may_be_path(written, names, link):
+                yield "either", (written, value)
+                continue
         if "\n" in value or "\r" in value:
             yield from _document(value, names)
         else:
@@ -1534,6 +1585,8 @@ def _citations(text: str, names: _Names) -> list[dict]:
 
     def holds_file(kind: str, part: str, link: bool) -> bool:
         """Whether some file is named in *part*, searched as ``visit`` searches it."""
+        if kind == "either":
+            return any(holds_file(inner, piece, link) for inner, piece in _decoded((part[1],), names))
         if kind == "word":
             return any(event[0] == "file" for event in _search(names, part, link))
         link = link or kind == "target"
@@ -1543,6 +1596,25 @@ def _citations(text: str, names: _Names) -> list[dict]:
 
     def visit(kind: str, written: str, link: bool):
         """Record what *written* names, and yield the (kind, text, link) of what in it is still to visit."""
+        if kind == "either":
+            # it may be one path or JSON: the files its decoded text names are read, and one row, as written,
+            # stands for the names in that text that lead nowhere
+            quoted, decoded = written
+            outer = missed[-1]
+            clipped = _clip(quoted) != quoted  # then the decoded rows are listed too
+            found: list[bool] = []
+
+            def instead(shown: str, name: str, link: bool) -> None:
+                found.append(True)
+                if clipped:
+                    outer(shown, name, link)
+
+            missed.append(instead)
+            yield from ((inner, part, link) for inner, part in _decoded((decoded,), names))
+            missed.pop()
+            if found or _ENDS_IN_SUFFIX.search(_last_part(quoted)):
+                outer(quoted, _line_part(quoted)[0], link)
+            return
         while True:
             names.check()
             written = written.strip()
@@ -1551,7 +1623,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
             if kind == "word":
                 for event in _search(names, written, link):
                     if event[0] == "row":
-                        unresolved(*event[1], link)
+                        missed[-1](*event[1], link)
                     else:
                         record(event, False)
                         tails.append(event[3])
@@ -1570,7 +1642,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
                     if len(written) <= _LONGEST and _spaced_path(written) and not any(
                             holds_file(inner, part, link)
                             for inner, part in itertools.chain(parts(), _words(written, names, link))):
-                        unresolved(written, _line_part(written)[0], link)
+                        missed[-1](written, _line_part(written)[0], link)
                         return
                     yield from ((inner, part, link) for inner, part in parts())
                     return
@@ -1583,6 +1655,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
         for tail in tails:
             yield from ((inner, part, link) for inner, part in _candidates(tail, names, link))
 
+    missed = [unresolved]  # who takes a name that leads nowhere, the innermost last
     # a stack of what is left to visit, so text nested in text costs no recursion
     pending = [((kind, written, False) for kind, written in _document(text, names))]
     while pending:

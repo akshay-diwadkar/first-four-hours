@@ -995,6 +995,19 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
             raise FileNotFoundError(path)
         return real_stat(path, *args, **kwargs)
 
+    # Without allow_outside, nothing under tmp_path but outside cite_repo is asked whether it is a file or folder.
+    asked_outside: list = []
+    around, inside = (os.path.normcase(str(folder)) + os.sep for folder in (tmp_path.resolve(), home_cites))
+
+    def watched(real):
+        def asked(path):
+            if isinstance(path, (str, os.PathLike)):
+                text = os.path.normcase(os.path.normpath(os.fsdecode(path))) + os.sep
+                if text != around and text.startswith(around) and not text.startswith(inside):
+                    asked_outside.append(path)
+            return real(path)
+        return asked
+
     with monkeypatch.context() as m:
         m.setattr(os.path, "realpath", watched_realpath)
         m.setattr(os, "stat", watched_stat)
@@ -1004,12 +1017,16 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         allowed_request.allow_outside = True
         allowed_item, *allowed = asyncio.run(read_batch(
             [allowed_request], root=home_cites, tracker=BudgetTracker(Budget()), artifacts=alias_store))
-        spaced, *spaced_reads = read_many(["docs/spaced.md@cites"], root=home_cites)
+        with monkeypatch.context() as watching:
+            for name in ("isfile", "isdir"):
+                watching.setattr(os.path, name, watched(getattr(os.path, name)))
+            spaced, *spaced_reads = read_many(["docs/spaced.md@cites"], root=home_cites)
         allowed_request = parse_read_spec("docs/spaced.md@cites")
         allowed_request.allow_outside = True
         spaced_far, *far_reads = asyncio.run(read_batch(
             [allowed_request], root=home_cites, tracker=BudgetTracker(Budget()), artifacts=alias_store))
     assert not hosts_reached and inside_only.body == item.body == object_form.body
+    assert not asked_outside, asked_outside
     missing_through, host_row = f"{reader._clip(through)} - not found", "//host/share dir/x.txt - outside cwd"
     assert spaced.body.split("\n") == [
         f"{reader._clip(far.as_posix())} - outside cwd", missing_through,
@@ -1109,6 +1126,11 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         ("src/part.txt", [2]), ("src/past.txt", [3]), ("src/rev.txt", [1, 2]), ("src/hashed.txt", [1, 3, 4]),
         ("src/small.txt", [2]), ("www.conf", None)]
     assert item.body == missing("9-gone.txt"), item.body
+    # In a code span too, a name after a line list is read as a name; a path inside a URL is none.
+    item, reads = cites("listed_name.md", "`src/ranged.txt:4, 001_init.txt`\n")
+    assert shown(reads) == [("src/ranged.txt", [4]), ("src/001_init.txt", None)] and not item.body, item.body
+    item, reads = cites("url_path.md", "x=https://example.com/a=/src/small.txt\n")
+    assert not reads and not item.body, (item.body, reads)
     # A long name resolves as a short one does, and nothing outside cwd is asked about however long it is.
     pad, deep = "./" * 600, "x/" * 600
     leaving = [f"../{pad}outside_cite.txt", f"../{pad}no_outside.txt", f"../{deep}a.txt"]
@@ -1157,6 +1179,13 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     assert shown(reads) == [
         ("src/small.txt", None), ("src/ranged.txt", [2, 4]), ("src/part.txt", None), ("src/past.txt", [3]),
         ("src/_init.txt", None), ("docs/beside.md", None)]
+    # A name keeps its own _ when no run can be told to close a pair, though the name without it exists.
+    item, reads = cites("own_underscore.md", "\n\n".join([
+        "Edit _small.txt:2 and keep every test_ name.", "See _ranged.txt's head; names end in rows_*.",
+        "_src/past.txt is the entry point_", "_hashed.txt is old.", "This too._", "_rev.txt and `a._`",
+        "_src/part.txt is the old (one)_", f"_{home_cites / 'docs' / 'beside.md'} is the entry point_"]) + "\n")
+    assert item.body == missing("_small.txt:2", "_ranged.txt", "_src/past.txt", "_hashed.txt", "_rev.txt"), item.body
+    assert shown(reads) == [("src/part.txt", None), ("docs/beside.md", None)]
     # An unmarked absolute path goes on through the spaces of the folders it names, in cwd or above it.
     for folder in ("src", "old notes", "docs"):
         (tmp_path / "my home" / "repo" / folder).mkdir(parents=True)
@@ -1176,6 +1205,10 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
     assert shown(reads) == [
         ("src/a.txt", [3, 5]), ("old notes/b.txt", None), ("docs/has space.txt", None),
         ("old notes/c.txt", [2, 3])]
+    # An absolute path with a space ends before a ; that a second name follows.
+    (spaced_repo / "joined.md").write_text(f"`{spaced_repo / 'old notes' / 'c.txt'};src/a.txt`\n", encoding="utf-8")
+    item, *reads = read_many(["joined.md@cites"], root=spaced_repo)
+    assert shown(reads) == [("old notes/c.txt", None), ("src/a.txt", None)] and not item.body, item.body
     # JSON with escapes that stands beside other text is read as it holds its strings.
     item, reads = cites("beside_json.md", "".join((
         json.dumps({"body": "```\nsrc/small.txt\nsrc/ranged.txt\n```\nSee\ndocs/beside.md"}), "\n",
@@ -1186,6 +1219,20 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         ("src/small.txt", None), ("src/ranged.txt", None), ("docs/beside.md", None), ("src/part.txt", [2]),
         ("src/past.txt", None), ("src/hashed.txt", None), ("src/large.txt", None), ("src/rev.txt", None)]
     assert item.body == missing("src/gone.txt"), item.body
+    # A quoted string that may be a path or JSON is listed as written, and the files its decoded text names are read.
+    item, reads = cites("quoted.md", "\n\n".join([
+        r'"src\new.txt"', r'`"src\tools\rows.txt:4"`', r'"old notes\new.txt"', r'"src\new.txt\readme"',
+        r'"\temp\notes.txt"', r'"..\new.txt"', r'"src/3\u002b4.txt"', r'"See\ndocs/beside.md"',
+        r'"Steps:\nsrc/gone.txt"']) + "\n")
+    assert item.body.split("\n") == [
+        *missing(r"src\new.txt", r"src\tools\rows.txt:4", r"old notes\new.txt", r"src\new.txt\readme").split("\n"),
+        r"\temp\notes.txt - outside cwd", r"..\new.txt - outside cwd",
+        *missing(r"See\ndocs/beside.md", "src/gone.txt").split("\n")]
+    assert shown(reads) == [("src/3+4.txt", None), ("docs/beside.md", None)]
+    item, reads = cites("only_path.md", r'"src\rev.txt"' + "\n")
+    assert shown(reads) == [("src/rev.txt", None)] and not item.body, item.body
+    item, reads = cites("only_gone.md", r'"src\new.txt"' + "\n")
+    assert not reads and item.body == missing(r"src\new.txt"), item.body
 
     # The scan's cost follows the document's size, in time and in memory.
     for heavy in (
@@ -1197,6 +1244,7 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         f"{cite_repo}/x " * 3000,
         '[{"a\\n": ' * 4000,
         "/" * 100000,
+        '"' + "a\\n" * 10000 + '"',
     ):
         item, reads = cites("heavy.md", f"docs/beside.md\n{heavy}\n", Budget(time_s=10))
         assert item.status == "ok" and reads[0].path == "docs/beside.md", item.message

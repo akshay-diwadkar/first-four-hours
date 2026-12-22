@@ -1774,6 +1774,12 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         return json.dumps({"type": "attachment", "attachment": {"type": "deferred_tools_delta", **changes}}) + "\n"
 
     names = deferred_only["addedNames"]
+    for later in (delta("addedNames"),  # connected instructions do not mean the tools loaded upfront
+                  deferred_delta(removedNames=names) + deferred_delta(readdedNames=names)):  # deferred again on readd
+        with transcript.open("a", encoding="utf-8") as stream:
+            stream.write(later)
+        refused = guard(inside)
+        assert refused["permissionDecision"] == "deny" and "ToolSearch" in refused["permissionDecisionReason"]
     for later in (deferred_delta(removedNames=names) + delta("addedNames"),  # reconnected with no new deferral
                   deferred_delta(addedNames=names, surfacedNames=names)):  # connected late, loaded upfront
         with transcript.open("a", encoding="utf-8") as stream:

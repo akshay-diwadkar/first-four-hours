@@ -440,7 +440,8 @@ def _each_item(
 CITES_PER_ITEM = 32  # distinct citations one item takes; next: names the rest
 _UNSCANNED = "document not scanned by the batch deadline; ask again with a larger budget time_s"
 _LONGEST = 32767  # no system opens a longer path: longer text is cut, never a mark or a name
-_DEEP_NAME = 1024  # a longer name is walked first: resolving a missing one costs the square of its length
+_DEEP_NAME = 1024  # a longer name is not kept, and is walked first, as is one with more slashes than _DEEP_PARTS:
+_DEEP_PARTS = 32  # resolving a missing name costs the square of its depth
 _PART = re.compile(r"[^\\/]+" if os.sep == "\\" else r"[^/]+")  # one part of a path, as this system parts it
 _JUNCTION = 0xA0000003  # the reparse tag of a Windows folder link that is no symbolic link
 _LINKS = 40  # the folder or file links followed in one name; more is taken for a loop
@@ -1058,6 +1059,11 @@ def _has_slash(name: str) -> bool:
     return "/" in name or "\\" in name
 
 
+def _is_deep(name: str) -> bool:
+    """Whether *name* is walked before it is resolved."""
+    return len(name) > _DEEP_NAME or name.count("/") + name.count("\\") > _DEEP_PARTS
+
+
 def _network_outside(root: Path, name: str) -> bool:
     """Whether *name* names a network host outside *root*, judged from its text so no host is contacted."""
     if not re.match(r"[\\/]{2}", name):
@@ -1128,13 +1134,13 @@ class _Names:
             return "outside", None
         name = name.replace("\\", "/")
         # resolving drops . parts, doubled slashes and, on Windows, .. anyway, so none of them makes a name long
-        short = os.path.normpath(name) if len(name) > _DEEP_NAME else name
+        short = os.path.normpath(name) if _is_deep(name) else name
         form = short if os.name == "nt" or ".." not in name else name  # elsewhere a .. follows the links before it
         bases = (self.folder, self.root) if link else (self.root, self.folder)
         folder, outside = False, 0
         for base in bases:
             try:
-                stopped = self._stopped(base, form) if len(short) > _DEEP_NAME else ""
+                stopped = self._stopped(base, form) if _is_deep(short) else ""
                 if stopped:
                     outside += stopped == "outside"
                     continue

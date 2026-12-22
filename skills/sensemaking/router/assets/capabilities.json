@@ -63,11 +63,6 @@
       "description": "Consult at every judgment checkpoint: before committing to an approach, after a failure or direction change, and before presenting a result. Also unblocks decisions, challenges consequential claims, or asks irreducible user-owned questions. Skip only mechanical work with nothing left to judge."
     },
     {
-      "name": "scribe",
-      "invocation": "both",
-      "description": "Write source-grounded technical documentation such as runbooks, procedures, setup guides, notices, error messages, and reference pages, or audit an existing document read-only. Use when a document must faithfully carry supplied commands, paths, values, warnings, and recovery without invented facts."
-    },
-    {
       "name": "temper",
       "invocation": "both",
       "description": "Audit an existing test suite to cut its run cost while keeping or raising the faults it catches, proving each finding with replayed mutants and sealing test-audit.md for blueprint. Use when asked to audit, slim, or speed up a test suite, or when a suite is visibly bloated or slow; skip writing or fixing individual tests."

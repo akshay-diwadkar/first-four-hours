@@ -101,16 +101,6 @@
       "rationale": "Delegation would add overhead to one short route decision."
     },
     {
-      "skill": "scribe",
-      "mode": "direct",
-      "owner": "Scribe owns source-grounded authoring or audit judgment and the final controlled document or audit.",
-      "lifecycle": "An invocation remains the documentation-stage owner under its operation and profile authority.",
-      "workers": "No worker seam is earned; source grounding and language decisions are tightly coupled.",
-      "specialists": "No separate specialist branch is currently earned.",
-      "writes": "Only an authorized write operation may modify documentation; audits never modify documents and write only their ignored report.",
-      "rationale": "Deterministic validators already own cheap mechanical checks, leaving no useful agent-worker seam."
-    },
-    {
       "skill": "pr",
       "mode": "direct",
       "owner": "PR owns the description content, its mechanical check, and the confirmed publication.",

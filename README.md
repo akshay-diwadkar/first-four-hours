@@ -95,7 +95,7 @@ Below it, the plan cites the files its facts come from, gives ordered instructio
 
 ## The skills
 
-Seventeen skills in three domains. Each name links to its page; each contract is the `SKILL.md` the agent follows.
+Sixteen skills in three domains. Each name links to its page; each contract is the `SKILL.md` the agent follows.
 
 <details>
 <summary><b>Workbench</b>: working on a project and its changes</summary>
@@ -124,7 +124,6 @@ Seventeen skills in three domains. Each name links to its page; each contract is
 - [`/ideate`](docs/skills/ideate.md): research and compare options for a goal and recommend a direction you choose from. [Contract](skills/sensemaking/ideate/SKILL.md)
 - [`/reason`](docs/skills/reason.md): check a judgment at the moments it matters, or ask what only you can answer. [Contract](skills/sensemaking/reason/SKILL.md)
 - [`/router`](docs/skills/router.md): lay out which skills to use, in what order, as far as that can be known now. [Contract](skills/sensemaking/router/SKILL.md)
-- [`/scribe`](docs/skills/scribe.md): write or audit technical documentation that carries its sources faithfully. [Contract](skills/sensemaking/scribe/SKILL.md)
 
 </details>
 

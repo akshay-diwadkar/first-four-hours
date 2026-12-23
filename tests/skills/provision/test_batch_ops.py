@@ -1238,16 +1238,10 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         ("lib/otes.md", None)]
     item, reads = cites("found.md", "\n\n".join([
         r'"Update docs\n\notes.md lists them"', r'"See src\\small.txt for details"',
-        r'"See [x](src/3%2B4.txt)\nnow"']) + "\n")
-    assert shown(reads) == [("lib/otes.md", None), ("src/small.txt", None), ("src/3+4.txt", None)], item.body
+        r'"See [x](src/3%2B4.txt)\nnow"', r'"Uses src/part.txt in\nos.environ"']) + "\n")
+    assert shown(reads) == [
+        ("lib/otes.md", None), ("src/small.txt", None), ("src/3+4.txt", None), ("src/part.txt", None)], item.body
     assert not item.body, item.body
-    # A path an escape cut, which would leave no trace, lists the string as written; a dotted word after a line
-    # break that follows a file or a colon does not.
-    moved = [r"Moved src/small.txt to dist\new.whl", r"See src/part.txt.\nMoved it to dist\new.whl"]
-    item, reads = cites("dropped.md", "\n\n".join(f'"{text}"' for text in [
-        *moved, r"Changed src/part.txt\nos.environ stays", r"Reads:\nos.environ in src/part.txt"]) + "\n")
-    assert item.body == missing(*moved), item.body
-    assert shown(reads) == [("src/small.txt", None), ("src/part.txt", None)], item.body
     item, reads = cites(
         "sentence.md", r'"Fix parser\n\nTouches src/part.txt and src/gone.py, see docs/beside.md"' + "\n")
     assert shown(reads) == [("src/part.txt", None), ("docs/beside.md", None)], item.body

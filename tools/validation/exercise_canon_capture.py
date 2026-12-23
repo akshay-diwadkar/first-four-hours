@@ -192,6 +192,187 @@ that run onto a pale ground</span></p>
 <span class="cell" id="cell3" style="color:#aaaaaa">Cell three</span></p>
 <div id="menu" class="menu">A menu label that is cut</div>
 <script>document.getElementById("host").attachShadow({mode:"open"}).innerHTML='<span id="inner" style="color:#cccccc">Shadow words</span>';</script>""")
+# Sound twins of what the next page does wrong: scaled, turned, shaped, zoomed, typed, filled, outlined and parked content.
+PAGE_SOUND = defect_page("sound", """#grown{width:200px;height:24px;margin:8px 40px 24px;overflow:hidden;white-space:nowrap;
+transform:scale(1.5);transform-origin:left top}
+#leaning{width:300px;margin:16px 40px;overflow:hidden;transform:rotate(-3deg)}
+#slant{height:90px;padding-top:42px;box-sizing:border-box;clip-path:polygon(0 0,100% 0,100% calc(100% - 40px),0 calc(100% - 20px))}
+#framed{clip-path:inset(0 calc(50% - 150px));text-align:center}
+#field{width:190px;font:18px "Exercise Face"}
+#field::placeholder{font-size:12px}
+#send{width:160px;padding:0;border:1px solid #333;font:16px "Exercise Face";letter-spacing:-1px}
+#grad::after{content:"Gradient words";background:linear-gradient(90deg,#000,#333);-webkit-background-clip:text;color:transparent}
+#drawer{position:fixed;top:0;right:0;width:200px;height:400px;background:#ddd;transform:translateX(100%)}
+#sheet{position:fixed;left:0;bottom:0;width:640px;height:80px;background:#ddd;transform:translateY(100%)}
+.window{position:absolute;left:330px;width:300px;overflow:hidden}
+.track{display:flex}
+.track>div{flex:0 0 300px}""", """<div id="grown">Scaled words that still fit</div>
+<div id="leaning"><div>A short first line</div><div>and a second one</div></div>
+<section id="slant"><div style="margin:0 40px">Above the slanted edge</div></section>
+<div id="framed">Centred words</div>
+<div style="zoom:1.5;margin:8px 40px"><div style="font-size:32px;line-height:0.8;overflow:hidden">HEADLINE</div>
+<div style="color:#949494">Grey words under zoom</div></div>
+<p><input id="field" placeholder="Search the archive by name"> <input id="send" type="submit" value="Send the monthly report"></p>
+<p id="grad"></p>
+<p style="color:#fff;-webkit-text-stroke:2px #111">White words with a dark edge</p>
+<div id="drawer">A closed drawer</div>
+<div id="sheet">A closed bottom sheet</div>
+<span style="position:absolute;left:-9999px">Off the left edge</span>
+<div style="text-indent:-9999px;height:20px">An indented label</div>
+<div style="width:250px;margin-left:-250px">A collapsed sidebar</div>
+<div class="window" style="top:8px"><div class="track" style="transform:translateX(0)"><div>Slide one</div><div>Slide two</div>
+<div>Slide three</div></div></div>
+<div class="window" style="top:40px"><div class="track" style="transform:translateX(-100%)"><div>Slide one</div><div>Slide two</div>
+<div>Slide three</div></div></div>
+<div style="margin:8px 0;padding:8px 40px;background:#fff;color:#222;filter:invert(1)">Dark words in an inverted wrapper</div>""")
+PAGE_LOST = defect_page("lost", """body{height:1000px}
+.row{position:absolute;left:40px;width:560px}
+#closed{position:fixed;left:0;bottom:0;width:640px;height:80px;color:#111;transform:translateY(100%)}
+.bar{position:fixed;height:24px;background:#222;color:#fff;white-space:nowrap}
+.bar span,.bar a{display:inline-block}
+#spaced{width:150px;font:16px "Exercise Face"}
+#spaced::placeholder{letter-spacing:6px}
+#gradp::after{content:"Pale gradient words";background:linear-gradient(90deg,#ccc,#ddd);-webkit-background-clip:text;
+color:transparent}""", """<div class="bar" style="left:0;top:0;width:640px"><span style="width:660px">A visible entry</span><a id="link1">First</a>
+<a id="link2" style="transform:translateY(-1px)">Second</a></div>
+<div class="bar" style="left:50%;top:24px;width:800px;transform:translateX(-50%)"><a id="first-link" style="width:72px">Start</a><span
+style="padding-left:16px">A middle entry</span></div>
+<div class="row" style="top:70px"><div style="width:400px;height:60px;overflow:hidden;transform:scale(.5);transform-origin:left top">
+<div id="halved" style="font-size:32px;white-space:nowrap">A long title that its small frame cuts off</div></div></div>
+<div class="row" style="top:120px"><div style="width:200px;height:20px;overflow:hidden;transform:rotate(8deg);white-space:nowrap">
+<div id="tilted">A turned line that runs past its box</div></div></div>
+<section style="position:absolute;left:0;top:180px;width:640px;height:200px;
+clip-path:polygon(0 0,100% 0,100% calc(100% - 150px),0 calc(100% - 150px))"><div id="below" style="margin-left:40px;padding-top:90px">A line
+below the shape</div></section>
+<div id="closed"><div style="padding:8px 40px">A dark line of the closed sheet, as long as any line<br>Another dark line of the sheet,
+as long as the first one</div></div>
+<div class="row" id="under-sheet" style="top:408px;color:#ccc">Pale words over it</div>
+<div class="row" style="top:460px"><div style="zoom:1.5"><div id="zoomed" style="height:14px;font-size:32px;overflow:hidden">HEADLINE</div>
+</div></div>
+<div class="row" style="top:500px"><div style="width:160px;height:24px;overflow:hidden;white-space:nowrap"><span id="hollow"
+style="color:transparent;-webkit-text-stroke:1px #111">A hollow title cut by its box</span></div></div>
+<div class="row" style="top:540px;left:0;width:640px;height:24px"><div style="position:absolute;inset:0;overflow:hidden;display:flex">
+<div style="flex:0 0 320px">Column one</div><div style="flex:0 0 320px">Column two</div><div id="third" style="flex:0 0 320px">Column
+three</div></div></div>
+<div class="row" style="top:580px"><input id="spaced" placeholder="Search by name"></div>
+<div class="row" style="top:620px"><div style="position:absolute;color:transparent">Clear words under the pale ones</div>
+<div id="over-clear" style="position:absolute;color:#ccc">Pale words over clear ones</div></div>
+<div class="row" style="top:660px"><span id="outline" style="color:transparent;-webkit-text-stroke:1px #eee">A pale outline only</span></div>
+<div class="row" style="top:700px"><div style="margin-left:60px;height:24px;filter:opacity(.25)">
+<div id="filtered" style="position:absolute;left:0;top:0">Words faded by a filter</div></div></div>
+<div class="row" style="top:740px"><div id="masked" class="under-mask" style="mask-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.2))">Words under a
+mask</div></div>
+<div class="row" style="top:780px;background:#fff;filter:invert(1)"><div id="inverted" style="color:#ddd">Pale once inverted</div></div>
+<div class="row" style="top:820px"><div id="gradp"></div></div>
+<div style="position:fixed;left:40px;top:340px;width:0;height:0"><span id="zero" style="white-space:nowrap;color:#ccc">Pale words from
+a box of no size</span></div>
+<div class="row" style="top:900px;left:0;width:300px;overflow:hidden"><div style="display:flex;transform:translateX(-100%)">
+<div style="flex:0 0 300px">First slide</div><div id="second" style="flex:0 0 300px;color:#ccc">Second slide words</div></div></div>""")
+SLIDES = "<div>Slide one</div><div>Slide two</div><div>Slide three</div>"
+GROUP = "<div>" + "<div>Item</div>" * 5 + "</div>"
+# A row that has finished rising, whose last card the page's edge cuts: its label shows and its number is lost.
+CARD_CSS = """@keyframes rise{from{transform:translateY(20px)}to{transform:translateY(0)}}
+.cards{display:flex;gap:10px;line-height:20px;white-space:nowrap;animation:rise 400ms linear both}
+.cards>div{display:flex;flex:0 0 240px;justify-content:space-between;background:#222;color:#fff}"""
+CARDS = """<div class="cards"><div><span>Alpha</span><span>10</span></div><div><span>Beta</span><span>20</span></div>
+<div id="last-card" class="h"><span>Gamma</span><span id="sum" class="i">30</span></div></div>"""
+WORDS = '<div class="words"><div>One</div><div>Two</div><div>Three</div></div>'
+# Slides and ticker groups wait in moved rows and labels are indented away; what else lies past an edge is lost.
+PAGE_ROWS = defect_page("rows", CARD_CSS + """
+body{overflow-x:hidden;padding-top:20px;line-height:20px}
+.track>.words{display:flex;flex:0 0 480px}
+.words>div{flex:0 0 160px}
+.r{position:relative;height:20px;white-space:nowrap}
+.track{display:flex}
+.track>div{flex:0 0 640px}
+.six>div{flex:0 0 200px;box-sizing:border-box}
+.ticker>div{display:flex;flex:0 0 800px}
+.ticker>div>div{flex:0 0 160px}
+.bar{left:0;width:640px;height:20px;background:#eee;white-space:nowrap;transform:translateZ(0)}
+.bar span,.bar a{display:inline-block}
+.label{display:block;width:120px;height:20px;margin:0 0 0 40px;padding:0;border:0;overflow:hidden;font:inherit}""", f"""<div class="bar" style="position:fixed;top:0"><span style="width:660px">Home</span><a id="fixed-link" class="a">Last</a></div>
+<div class="r"><div class="track" style="transform:translateX(0)">{SLIDES}</div></div>
+<div class="r"><div class="track" style="transform:translateX(-100%)">{SLIDES}</div></div>
+<div class="r"><div class="track six" style="translate:-170px"><div>One</div><div>Two</div><div>Three</div><div>Four</div>
+<div style="padding-left:60px">Five</div><div>Six</div></div></div>
+<div class="r"><div class="track" style="position:absolute;left:0;top:0;width:640px;transform:translateX(0)">{SLIDES}</div></div>
+<div class="r"><div class="track ticker" style="transform:translateX(0)">{GROUP}{GROUP}</div></div>
+<div class="label" style="text-indent:-9999px">A first label</div>
+<div class="label" style="text-indent:-999px;white-space:nowrap">Menu <span>and more</span></div>
+<div class="label" style="text-indent:100%;white-space:nowrap">A third label</div>
+<div class="label"><div style="text-indent:-9999px">A fourth label</div></div>
+<button class="label" style="text-indent:-9999px;white-space:nowrap">A button label</button>
+<input class="label" type="submit" value="Send it" style="text-indent:100%">
+<div class="bar" style="position:sticky;top:20px"><span style="width:660px">Docs</span><a id="sticky-link" class="b">End</a></div>
+<div class="r"><div class="track"><div>First</div><div id="plain" class="c">Second</div></div></div>
+<section style="height:20px;transform:translateY(0)"><div style="display:flex;width:900px"><div style="flex:0 0 640px">Column
+one</div><div id="column" class="d" style="flex:0 0 640px">Column two</div></div></section>
+<div class="r"><div class="track six" style="transform:translateX(-20px)"><div id="cut" class="e">Cut words</div></div></div>
+<div id="ended" class="label f" style="text-indent:20px;white-space:nowrap">A line whose last words are lost</div>
+<div class="r"><div id="veiled" class="g" style="position:absolute;left:40px;top:0;mask-image:linear-gradient(transparent,transparent)">Veiled
+words</div><div style="position:absolute;left:40px;top:0;font-size:20px">Plain words printed over them</div></div>
+{CARDS}
+<div style="display:flex;transform:translateX(0)"><div style="flex:0 0 100px">Side</div>
+<div style="display:grid;flex:0 0 900px;grid-template-columns:450px 450px"><div>Left</div>
+<div id="second-column" class="j" style="padding-left:100px">Right</div></div></div>
+<section style="transform:translateY(0)"><div>A title</div>
+<div id="aside" class="k" style="width:620px;margin-left:200px;text-align:right">Far words</div></section>
+<div class="r"><div class="track" style="transform:translateX(0)">{WORDS}{WORDS}{WORDS}</div></div>""")
+# In print only: a fixed dark ground behind two sections and a fixed band over the foot of each page.
+PAGE_GROUND = defect_page("ground", CARD_CSS + """
+@page{size:640px 400px;margin:0}
+@media screen{.print{display:none}}
+#dusk{position:fixed;inset:0;z-index:-1;background:#222}
+#foot{position:fixed;left:0;right:0;bottom:0;height:40px;background:#036}
+section p{color:#fff}""", f"""<div class="print"><div id="dusk"></div>
+<section><p id="dark1" class="a" style="color:#111">Dark words on the first page</p><p>White words on the first page</p>
+{CARDS}</section>
+<section style="break-before:page"><p id="dark2" class="b" style="color:#111">Dark words on the second page</p>
+<p>White words on the second page</p>
+<div id="veiled" class="c" style="position:absolute;left:40px;margin-top:290px;mask-image:linear-gradient(transparent,transparent)">Veiled
+words</div></section>
+<div id="foot"></div></div>""")
+
+
+def print_page(title: str, css: str, body: str) -> str:
+    """A page that shows its content in print only, on a plain first page, a `broad` named page, and ordinary ones."""
+    return defect_page(title, f"""{css}
+@page :first{{margin:0}}
+@page broad{{size:A5 landscape;margin:0 20px}}
+@media screen{{.print{{display:none}}}}
+.broad{{page:broad}}
+.lines{{line-height:21px}}""", f'<div class="print">\n{body}\n</div>')
+
+
+def text_lines(count: int) -> str:
+    return "".join(f"<div>Line {number} of the text</div>" for number in range(1, count + 1))
+
+
+def long_text(count: int) -> str:
+    return "<br>".join(f"Line {number} of one long text" for number in range(1, count + 1))
+
+
+PAGE_LEAF = print_page("leaf", """@page{size:640px 400px;margin:48px}
+#foot{position:fixed;left:0;right:0;bottom:0;height:30px;line-height:30px;background:#222;color:#fff}
+table{width:400px;border-collapse:collapse}
+td{padding:0;height:24px}
+tfoot td{height:40px}""", f"""<div id="foot">A footer label</div>
+<div style="width:640px;height:200px;break-after:page;background:#eee">A cover</div>
+<div class="lines">{text_lines(13)}</div>
+<div class="broad"><div style="width:740px;background:#ddd">A block on a broad page</div></div>
+<table><tbody>{"".join(f"<tr><td>Row {number}</td></tr>" for number in range(1, 31))}</tbody>
+<tfoot><tr><td>The foot of the table</td></tr></tfoot></table>""")
+PAGE_SHEET = print_page("sheet", """@page{margin:48px}
+@page{size:640px 400px}
+#band{position:fixed;left:0;right:0;bottom:0;height:30px;background:#222}
+#tab{position:fixed;left:470px;top:calc(100% + 4px);width:70px;height:20px;background:#222}
+.leaf{break-after:page}""", f"""<div id="band"></div><div id="tab"></div>
+<div id="cover" style="width:700px;height:200px;break-after:page;background:#eee"></div>
+<div class="leaf"><div id="six" style="width:600px;height:20px;background:#ccc"></div></div>
+<div class="broad"><div id="wider" style="width:780px;height:20px;background:#ccc"></div></div>
+<div class="lines leaf">{text_lines(13)}<div id="last">The last line of the section</div></div>
+<div class="lines leaf" id="long">{long_text(30)}</div>
+<div class="lines"><div id="opening" style="padding-left:460px">Opening</div>{text_lines(3)}</div>""")
 
 
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
@@ -248,7 +429,8 @@ def write_pages(temp: Path, font: Path) -> Path:
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
                        ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F),
-                       ("clean", PAGE_CLEAN), ("short", PAGE_SHORT), ("bad", PAGE_BAD)):
+                       ("clean", PAGE_CLEAN), ("short", PAGE_SHORT), ("bad", PAGE_BAD), ("sound", PAGE_SOUND), ("lost", PAGE_LOST),
+                       ("leaf", PAGE_LEAF), ("sheet", PAGE_SHEET), ("rows", PAGE_ROWS), ("ground", PAGE_GROUND)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -575,18 +757,35 @@ def scenario_h(temp: Path, browser: str | None) -> None:
     require(min(pixel(rows, channels, 60, 370)) > 200, f"H: f--fold.png at (60, 370) is {pixel(rows, channels, 60, 370)}, not light")
 
 
+def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
+    """(kind, element, context) for each element id, or id::pseudo, named under its kind."""
+    return [(kind, f"#{name}", context) for kind, names in faults.items() for name in names.split()]
+
+
 def scenario_i(temp: Path, browser: str | None) -> None:
-    pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True)]
+    pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
+             entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
+             entry_of("ground", pdf=True)]
     out = temp / "out-i"
     code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
     require(code == 0 and envelope.get("status") == "complete", f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
     defects: list[dict[str, Any]] = envelope["result"]["defects"]
     keys = {"id", "context", "kind", "element", "text", "count", "detail"}
-    require(all(set(item) == keys and item["id"] in ("clean", "short", "bad") for item in defects), f"I: the entries are {defects}")
-    of_clean = [item for item in defects if item["id"] == "clean"]
-    require(not of_clean, f"I: the clean page has {of_clean}")
-    short = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == "short"]
-    require(short == [("overlapped", "#line", "640x400")], f"I: the short page has {short}")
+    idents = tuple(item["id"] for item in pages)
+    require(all(set(item) == keys and item["id"] in idents for item in defects), f"I: the entries are {defects}")
+    mismatches: list[str] = []
+    for ident, exact in (
+        ("clean", []), ("short", [("overlapped", "#line", "640x400")]), ("sound", []),
+        ("lost", expected("640x400", clipped="halved tilted below zoomed hollow third spaced", overflow="link1 link2 first-link",
+                          contrast="under-sheet over-clear outline filtered masked inverted gradp::after zero second")),
+        ("leaf", []), ("sheet", expected("640x400 in print", overflow="cover six wider", overlapped="last long opening")),
+        ("rows", expected("640x400", overflow="fixed-link sticky-link plain column cut sum second-column aside",
+                          clipped="ended", contrast="veiled")),
+        ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled"))):
+        found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
+        if sorted(found) != sorted(exact):
+            mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
+                              f"{[item for item in defects if item['id'] == ident and (item['kind'], item['element'], item['context']) not in exact]}")
     faults = [("overlapped", "#under"), ("overlapped", "#first"), ("overlapped", "#turned"), ("contrast", "#faint"),
               ("contrast", "#split"), ("contrast", "#mark"), ("contrast", "#gen::before"), ("contrast", "#host >>> #inner"),
               ("contrast", "#cell1"), ("clipped", "#two"), ("clipped", "#field")]
@@ -596,15 +795,18 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("640x400 in print", [*faults, ("overflow", "#print-wide"), ("clipped", "#scroller")])) for kind, element in found]
     bad = [item for item in defects if item["id"] == "bad"]
     got = [(item["kind"], item["element"], item["context"]) for item in bad]
-    require(sorted(got) == sorted(wanted), f"I: missing {sorted(set(wanted) - set(got))}, extra {sorted(set(got) - set(wanted))}, in {bad}")
+    if sorted(got) != sorted(wanted):
+        mismatches.append(f"bad: missing {sorted(set(wanted) - set(got))}, extra {sorted(set(got) - set(wanted))}, in {bad}")
+    require(not mismatches, "I: " + "; ".join(mismatches))
     for item in bad:
         element, detail = item["element"], item["detail"]
         require(item["count"] == (3 if element == "#cell1" else 1), f"I: the count of {element} is {item}")
         require(element != "#under" or "#badge" in detail, f"I: the covered text's detail is {item}")
         require(element != "#faint" or detail == "2.3:1, needs 4.5:1", f"I: the faint text's detail is {item}")
     listing = sorted(path.name for path in out.iterdir())
-    require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf"]),
-            f"I: out holds {listing}")
+    require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
+                               "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
+                               "ground.pdf"]), f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
     width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())
     require((width, height) == (look_width, look_height), f"I: bad--open.png is {width}x{height}, the look {look_width}x{look_height}")

@@ -527,6 +527,9 @@ _DRIVE = re.compile(r"[A-Za-z]:")
 _COLON_BREAK = re.compile(r":(?=[\s\\])")  # a colon right before white space or an escape
 _ENDS_IN_SUFFIX = re.compile(r"\.\w*[^\W\d_]\w*$")
 _ESCAPE = re.compile(r'\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})')  # one JSON escape
+# one JSON escape as the character it makes: the two halves of a surrogate pair are one
+_ESCAPED_CHAR = re.compile(r'\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|' + _ESCAPE.pattern)
+_ALL_WORD = re.compile(r"\w+")
 
 
 class _ScanTimeout(Exception):
@@ -950,20 +953,94 @@ def _glued(name: str, written: str, ends: set[int]) -> bool:
 def _decoded(strings, names: _Names, link: bool = False):
     """The candidates of decoded JSON *strings*: one with line breaks as a document of its own, any other as a quoted
     string. A pair is a string decoded by itself that names nothing as written, as (text between its quotes, decoded
-    string): where it may be one path as much as JSON, the candidate is ("either", pair)."""
+    string): where it may be one path as much as JSON, the candidate is ("either", pair). After what a pair decodes
+    to, ("cut", its text between the quotes) has the paths its escapes dropped looked for."""
     for value in strings:
+        written = None
         if isinstance(value, tuple):
             written, value = value
             if _named(names, "string", value.strip(), link)[0] == "file":
                 yield "string", value.strip()  # it names a file as a whole, whatever line breaks stand around it
                 continue
-            if _may_be_path(written, names, link):
-                yield "either", (written, value)
-                continue
-        if "\n" in value or "\r" in value:
+        if written is not None and _may_be_path(written, names, link):
+            yield "either", (written, value)
+        elif "\n" in value or "\r" in value:
             yield from _document(value, names)
         else:
             yield "string", value
+        if written is not None:
+            yield "cut", written
+
+
+def _cutting(escape: str) -> bool:
+    """Whether *escape*, as ``_ESCAPED_CHAR`` takes it, makes a character that ends a word and so can cut a path."""
+    if escape[1] != "u":
+        return escape[1] in "bfnrt"
+    return unicodedata.category(scanstring(escape + '"', 0)[0]) in ("Cs", "Co", "Cn")
+
+
+def _dropped(written: str, names: _Names, link: bool):
+    """Each word of *written*, the text between a quoted string's quotes, that holds a path an escape dropped: what
+    follows a cutting escape ends in a suffix, and nothing would show it."""
+    for word in _WORD.finditer(written):
+        names.check()
+        if _drops_a_path(word[0], names, link):
+            yield word[0]
+
+
+def _drops_a_path(word: str, names: _Names, link: bool) -> bool:
+    """Whether some piece of *word*, from one cutting escape to the next, is a dropped path."""
+    if "\\" not in word:
+        return False
+    escapes = list(_ESCAPED_CHAR.finditer(word))
+    cuts = [at for at, escape in enumerate(escapes) if _cutting(escape[0])]
+    # where the run of cutting escapes here starts, where the one before it ends, and where the last one ends
+    run = after = end = 0
+    before: bool | None = None  # whether the text before this run lets a piece after it be a dropped path
+    for first, last in zip(cuts, [*cuts[1:], len(escapes)]):
+        names.check()
+        if escapes[first].start() != end:
+            after, run, before = end, escapes[first].start(), None
+        end = escapes[first].end()
+        chunks: list[str] = []
+        made: list[int] = []  # which of the letters and digits, counted from the piece's start, a \uXXXX made
+        count, at = 0, escapes[first].start()
+        for escape in escapes[first:last]:
+            literal, char = word[at:escape.start()], scanstring(escape[0] + '"', 0)[0]
+            count += sum(map(str.isalnum, literal))
+            if char.isalnum():
+                if escape[0][1] == "u":
+                    made.append(count)
+                count += 1
+            chunks += literal, char
+            at = escape.end()
+        chunks.append(word[at:escapes[last].start() if last < len(escapes) else len(word)])
+        decoded = _LINE_STARS.sub("", "".join(chunks))
+        start, part = next(_parts(decoded, _CUT_MARK, _held), (0, ""))
+        if len(part) > _LONGEST:
+            continue
+        text = _unwrap(part)
+        name = _last_part(_line_part(text)[0])
+        dot = name.rfind(".")
+        # the pattern is tried only on a suffix made of word characters, which keeps it from backtracking at length
+        if dot < 0 or not _ALL_WORD.fullmatch(name, dot + 1) or not _ENDS_IN_SUFFIX.match(name, dot):
+            continue
+        if _URL.match(text) or _PATTERN_CHARS & set(text):
+            continue
+        if _tried(names, text, link, True) or _row(names, text, link):
+            continue
+        if made:
+            low = sum(map(str.isalnum, decoded[:start]))
+            if any(low <= ordinal < low + sum(map(str.isalnum, part)) for ordinal in made):
+                return True  # a \uXXXX is in no plain Windows path, so what stands before the escape says nothing
+        if before is None:
+            tail = word[after:run]
+            found = _tried(names, tail, link, True) if run else None
+            before = bool(run) and not (found and found[0][0] == "file") and (
+                tail[-1] not in ".,;:!?" or bool(_DRIVE.fullmatch(tail)) or _last_part(tail) in (".", ".."))
+        if before:
+            return True
+    return False
 
 
 def _pairs(word: str) -> dict[int, int]:
@@ -1586,7 +1663,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
         state, path, lines, tail = find
         if state == "file":
             if reading:
-                reading[-1].add(path.name)
+                reading[-1] = True
             entry = entries.setdefault(
                 ("file", os.path.normcase(str(path))), {"path": path, "whole": False, "lines": []})
             entry["lines"] += [(label, first, last, not parted or (marked and not tail))
@@ -1602,6 +1679,8 @@ def _citations(text: str, names: _Names) -> list[dict]:
 
     def holds_file(kind: str, part: str, link: bool) -> bool:
         """Whether some file is named in *part*, searched as ``visit`` searches it."""
+        if kind == "cut":
+            return False  # it only adds a row
         if kind == "either":
             return any(holds_file(inner, piece, link) for inner, piece in _decoded((part[1],), names))
         if kind == "word":
@@ -1622,7 +1701,6 @@ def _citations(text: str, names: _Names) -> list[dict]:
             clipped = _clip(quoted) != quoted  # then the rows an escape touched are listed too
             ends = {escape.end() for escape in _ESCAPE.finditer(quoted)}
             rows: dict[str, bool] = {}  # the names of the decoded rows, and whether an escape touched each
-            files: set[str] = set()  # the names of the files the decoded text reads
 
             def instead(shown: str, name: str, link: bool) -> None:
                 bare = _line_part(shown)[0]
@@ -1632,17 +1710,22 @@ def _citations(text: str, names: _Names) -> list[dict]:
                     outer(shown, name, link)
 
             missed.append(instead)
-            reading.append(files)
+            reading.append(False)
             yield from ((inner, part, link) for inner, part in _decoded((decoded,), names))
-            reading.pop()
+            read = reading.pop()
             missed.pop()
-            # a file's name is as the disk has it, so it is compared as this system compares names, unless that
-            # would move the escapes
-            fold = os.path.normcase if len(os.path.normcase(quoted)) == len(quoted) else str
-            folded = fold(quoted)
-            if (any(rows.values()) or any(_glued(fold(file), folded, ends) for file in files)
-                    or (not rows and not files and _ENDS_IN_SUFFIX.search(_last_part(quoted)))):
+            if any(rows.values()) or (not rows and not read and _ENDS_IN_SUFFIX.search(_last_part(quoted))):
                 outer(quoted, _line_part(quoted)[0], link)
+            return
+        if kind == "cut":
+            # a path its escapes dropped, which leaves no other trace, is shown by the string as written, or by
+            # its own word when that row would be clipped
+            words = _dropped(written, names, link)
+            if _clip(written) != written:
+                for word in words:
+                    missed[-1](word, _line_part(word)[0], link)
+            elif next(words, None):
+                missed[-1](written, _line_part(written)[0], link)
             return
         while True:
             names.check()
@@ -1685,7 +1768,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
             yield from ((inner, part, link) for inner, part in _candidates(tail, names, link))
 
     missed = [unresolved]  # who takes a name that leads nowhere, the innermost last
-    reading: list[set[str]] = []  # the file names read for each string that may be a path, the innermost last
+    reading: list[bool] = []  # whether each string that may be a path had a file read, the innermost last
     # a stack of what is left to visit, so text nested in text costs no recursion
     pending = [((kind, written, False) for kind, written in _document(text, names))]
     while pending:

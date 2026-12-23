@@ -1219,16 +1219,26 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
         ("src/small.txt", None), ("src/ranged.txt", None), ("docs/beside.md", None), ("src/part.txt", [2]),
         ("src/past.txt", None), ("src/hashed.txt", None), ("src/large.txt", None), ("src/rev.txt", None)]
     assert item.body == missing("src/gone.txt"), item.body
-    # A quoted string that may be a path or JSON is listed as written, and the files its decoded text names are read.
+    # A quoted string that may be a path or JSON gets a row as written only when an escape cut or made a name its
+    # decoded text gives, or that text names nothing and the string ends in a suffix. The files it names are read.
+    (cite_repo / "lib").mkdir()
+    (cite_repo / "lib" / "otes.md").write_text("otes\n", encoding="utf-8")
     item, reads = cites("quoted.md", "\n\n".join([
         r'"src\new.txt"', r'`"src\tools\rows.txt:4"`', r'"old notes\new.txt"', r'"src\new.txt\readme"',
         r'"\temp\notes.txt"', r'"..\new.txt"', r'"src/3\u002b4.txt"', r'"See\ndocs/beside.md"',
-        r'"Steps:\nsrc/gone.txt"']) + "\n")
+        r'"Steps:\nsrc/gone.txt"', r'"We changed src/small.txt\nand docs/beside.md"',
+        r'`"Changed src/part.txt\nChanged src/gone.py\n"`', r'"docs\notes.md"', r'"src\n.txt"']) + "\n")
     assert item.body.split("\n") == [
         *missing(r"src\new.txt", r"src\tools\rows.txt:4", r"old notes\new.txt", r"src\new.txt\readme").split("\n"),
         r"\temp\notes.txt - outside cwd", r"..\new.txt - outside cwd",
-        *missing(r"See\ndocs/beside.md", "src/gone.txt").split("\n")]
-    assert shown(reads) == [("src/3+4.txt", None), ("docs/beside.md", None)]
+        *missing("src/gone.txt", "src/gone.py", r"docs\notes.md", r"src\n.txt").split("\n")]
+    assert shown(reads) == [
+        ("src/3+4.txt", None), ("docs/beside.md", None), ("src/small.txt", None), ("src/part.txt", None),
+        ("lib/otes.md", None)]
+    item, reads = cites(
+        "sentence.md", r'"Fix parser\n\nTouches src/part.txt and src/gone.py, see docs/beside.md"' + "\n")
+    assert shown(reads) == [("src/part.txt", None), ("docs/beside.md", None)], item.body
+    assert item.body == missing("src/gone.py"), item.body
     item, reads = cites("only_path.md", r'"src\rev.txt"' + "\n")
     assert shown(reads) == [("src/rev.txt", None)] and not item.body, item.body
     item, reads = cites("only_gone.md", r'"src\new.txt"' + "\n")

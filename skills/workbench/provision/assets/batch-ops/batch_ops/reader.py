@@ -526,6 +526,7 @@ _NEVER_IN_PATH = frozenset('"*?<>|')
 _DRIVE = re.compile(r"[A-Za-z]:")
 _COLON_BREAK = re.compile(r":(?=[\s\\])")  # a colon right before white space or an escape
 _ENDS_IN_SUFFIX = re.compile(r"\.\w*[^\W\d_]\w*$")
+_ESCAPE = re.compile(r'\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})')  # one JSON escape
 
 
 class _ScanTimeout(Exception):
@@ -936,6 +937,14 @@ def _may_be_path(written: str, names: _Names, link: bool) -> bool:
     if before[-1:].isspace() or (before.endswith(".") and _last_part(before) not in (".", "..")):
         return False
     return _named(names, "string", before, link)[0] != "file"
+
+
+def _glued(name: str, written: str, ends: set[int]) -> bool:
+    """Whether *name* occurs in *written* only where an escape ends, if at all: an escape cut or made it."""
+    at = written.find(name)
+    while at in ends:
+        at = written.find(name, at + 1)
+    return at < 0
 
 
 def _decoded(strings, names: _Names, link: bool = False):
@@ -1576,6 +1585,8 @@ def _citations(text: str, names: _Names) -> list[dict]:
         white space may be a count, unless the list ends text that is *marked* as a whole."""
         state, path, lines, tail = find
         if state == "file":
+            if reading:
+                reading[-1].add(path.name)
             entry = entries.setdefault(
                 ("file", os.path.normcase(str(path))), {"path": path, "whole": False, "lines": []})
             entry["lines"] += [(label, first, last, not parted or (marked and not tail))
@@ -1603,22 +1614,34 @@ def _citations(text: str, names: _Names) -> list[dict]:
     def visit(kind: str, written: str, link: bool):
         """Record what *written* names, and yield the (kind, text, link) of what in it is still to visit."""
         if kind == "either":
-            # it may be one path or JSON: the files its decoded text names are read, and one row, as written,
-            # stands for the names in that text that lead nowhere
+            # it may be one path or JSON: the files its decoded text names are read. A name in that text that an
+            # escape cut or made is the path's, and one row, as written, stands for it; a name no escape touched
+            # is the text's own, so it is listed as such when it leads nowhere
             quoted, decoded = written
             outer = missed[-1]
-            clipped = _clip(quoted) != quoted  # then the decoded rows are listed too
-            found: list[bool] = []
+            clipped = _clip(quoted) != quoted  # then the rows an escape touched are listed too
+            ends = {escape.end() for escape in _ESCAPE.finditer(quoted)}
+            rows: dict[str, bool] = {}  # the names of the decoded rows, and whether an escape touched each
+            files: set[str] = set()  # the names of the files the decoded text reads
 
             def instead(shown: str, name: str, link: bool) -> None:
-                found.append(True)
-                if clipped:
+                bare = _line_part(shown)[0]
+                if bare not in rows:
+                    rows[bare] = _glued(bare, quoted, ends)
+                if clipped or not rows[bare]:
                     outer(shown, name, link)
 
             missed.append(instead)
+            reading.append(files)
             yield from ((inner, part, link) for inner, part in _decoded((decoded,), names))
+            reading.pop()
             missed.pop()
-            if found or _ENDS_IN_SUFFIX.search(_last_part(quoted)):
+            # a file's name is as the disk has it, so it is compared as this system compares names, unless that
+            # would move the escapes
+            fold = os.path.normcase if len(os.path.normcase(quoted)) == len(quoted) else str
+            folded = fold(quoted)
+            if (any(rows.values()) or any(_glued(fold(file), folded, ends) for file in files)
+                    or (not rows and not files and _ENDS_IN_SUFFIX.search(_last_part(quoted)))):
                 outer(quoted, _line_part(quoted)[0], link)
             return
         while True:
@@ -1662,6 +1685,7 @@ def _citations(text: str, names: _Names) -> list[dict]:
             yield from ((inner, part, link) for inner, part in _candidates(tail, names, link))
 
     missed = [unresolved]  # who takes a name that leads nowhere, the innermost last
+    reading: list[set[str]] = []  # the file names read for each string that may be a path, the innermost last
     # a stack of what is left to visit, so text nested in text costs no recursion
     pending = [((kind, written, False) for kind, written in _document(text, names))]
     while pending:

@@ -211,7 +211,10 @@ DEFECT_STYLES = (
     "zoom", "-webkit-text-stroke-width", "-webkit-text-stroke-color", "stroke-width", "stroke-opacity", "mask-image",
     "mix-blend-mode", "margin-top", "margin-left", "left", "right", "text-indent", "letter-spacing", "word-spacing",
     "text-transform", "font-variant-caps", "page", "break-before", "break-after", "break-inside", "text-align",
+    "line-height", "orphans", "widows", "box-decoration-break", "-webkit-box-decoration-break",
 )
+# Boxes a page break moves whole.
+REPLACED = ("img", "video", "canvas", "iframe", "object", "embed", "input", "select", "textarea", "svg")
 # What a form control's placeholder is painted in, which its element's styles do not say.
 PLACEHOLDER_STYLES = (
     "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "word-spacing", "text-transform",
@@ -1190,7 +1193,8 @@ class Node:
     client: Box = (0, 0, 0, 0)
     scroll: Box = (0, 0, 0, 0)
     paint: int = 0
-    runs: list[tuple[str, Box, int, dict[str, str], int]] = field(default_factory=list)
+    # Each run's text, box, paint order, style, text node, and where its last visible character ends in that node's text.
+    runs: list[tuple[str, Box, int, dict[str, str], int, int]] = field(default_factory=list)
 
     def chain(self) -> Iterator[Node]:
         node: Node | None = self
@@ -1218,6 +1222,7 @@ class Line:
     stroke: list[float] | None = None
     outline: str = ""  # the stroke width of a text whose fill is clear
     faded: bool = False
+    end: int = 1  # where the line's last visible character ends in its text node's text
 
 
 @dataclass(frozen=True)
@@ -1260,6 +1265,40 @@ class Fault:
     like: tuple[Any, ...]  # what two like elements share
     words: str
     clipper: str | None
+
+
+@dataclass
+class Areas:
+    """The page areas of a document that prints on more than one, and what the first area's pass put on page one."""
+
+    first: tuple[int, int]
+    named: dict[str, tuple[int, int]]
+    taken: dict[int, int] = field(default_factory=dict)  # for each text node, where its characters on page one end
+    whole: set[int] = field(default_factory=set)  # the nodes that end on page one
+
+
+@dataclass(frozen=True)
+class Page:
+    """One printed page, down the laid-out document."""
+
+    top: float
+    first: float  # where its own content starts, below any repeated head
+    last: float  # where the next page's starts
+    long: bool  # whether its stretch is longer than a page
+
+    def holds(self, box: tuple[int, int, int, int]) -> bool:
+        return self.first - 0.5 <= (box[1] + box[3]) / 2 < self.last - 0.5
+
+
+@dataclass(frozen=True)
+class Atom:
+    """What a page break does not cut in two: a line, a picture, or a box that avoids a break inside it."""
+
+    node: Node
+    top: float
+    bottom: float
+    block: Node | None = None  # the block a line belongs to
+    left_over: bool = False  # not on page one
 
 
 def box_of(values: list[float]) -> Box:
@@ -1352,14 +1391,13 @@ def contains(style: dict[str, str], position: str) -> bool:
             or position == "absolute" and style["position"] != "static")
 
 
-def moved(node: Node, stop: Node | None) -> bool:
-    """Whether the node, or an ancestor inside `stop`, is transformed or positioned out of flow."""
-    for item in node.chain():
-        if item is stop:
-            break
-        if item.style and (transformed(item.style) or item.style["position"] in ("absolute", "fixed")):
-            return True
-    return False
+def cloned(node: Node) -> bool:
+    """Whether every page a box is cut over repeats its padding and border."""
+    return bool(node.style and "clone" in (node.style["box-decoration-break"], node.style["-webkit-box-decoration-break"]))
+
+
+def out_of_flow(node: Node) -> bool:
+    return any(item.style and item.style["position"] in ("absolute", "fixed") for item in node.chain())
 
 
 def opacity_of(node: Node) -> float:
@@ -1433,11 +1471,10 @@ def css_name(value: str) -> str:
 class Layout:
     """The page as currently laid out: its nodes, its lines of text, and what is wrong with them.
 
-    In print, `pages` holds the first page's area and each name's, where the document prints on more than one area.
+    In print, `pages` holds the areas of a document that prints on more than one.
     """
 
-    def __init__(self, page: Connection, width: int, height: int, printing: bool,
-                 pages: tuple[tuple[int, int], dict[str, tuple[int, int]]] | None = None) -> None:
+    def __init__(self, page: Connection, width: int, height: int, printing: bool, pages: Areas | None = None) -> None:
         self.page = page
         self.width = width
         self.height = height
@@ -1553,11 +1590,13 @@ class Layout:
             if style is None:
                 continue
             units = string.encode("utf-16-le", "surrogatepass")
-            parts = [(units[start * 2:(start + length) * 2].decode("utf-16-le", "replace"), box)
+            parts = [(units[start * 2:(start + length) * 2].decode("utf-16-le", "replace"), box, start)
                      for box, start, length in lines.get(at, [])]
             if node.svg:
-                parts = [(string, box_of(layout["bounds"][at]))]
-            node.runs.extend((part, box, layout["paintOrders"][at], style, backend) for part, box in parts if part.strip())
+                parts = [(string, box_of(layout["bounds"][at]), 0)]
+            node.runs.extend((part, box, layout["paintOrders"][at], style, backend,
+                              start + len(part.rstrip().encode("utf-16-le", "surrogatepass")) // 2)
+                             for part, box, start in parts if part.strip())
         self.controls(nodes)
 
     def controls(self, nodes: dict[str, Any]) -> None:
@@ -1594,7 +1633,7 @@ class Layout:
             frame = self.frame(node)
             quad = frame.corners(inner)
             box = around(quad)
-            node.runs = [(value, box, node.paint, style, 0)]
+            node.runs = [(value, box, node.paint, style, 0, 1)]
             node.words = [value]
             self.lines.append(Line(node, value, box, node.paint, style, control="placeholder" if placeholder else "value",
                                    quad=quad if frame.turned else None))
@@ -1921,7 +1960,8 @@ class Layout:
                         self.dented.update(node.chain())
                         return None
                     if high <= first or low >= last:
-                        if moved(node, clipper):
+                        side = (("left", "right"), ("top", "bottom"))[axis][0 if high <= first else 1]
+                        if self.put_away(node, clipper, side, limits, frame if turned else None):
                             return None
                         gone = True
                     if cutter is None and max(first - low, high - last) * (math.hypot(*step) if turned else 1) > 1:
@@ -1940,6 +1980,30 @@ class Layout:
             if self.parked(node, reach, text):
                 return None
         return showing, cutter
+
+    def put_away(self, node: Node, clipper: Node, side: str, edges: Box, turned: Frame | None) -> bool:
+        """Whether what lies wholly past an edge of the box that clips it was put there on purpose.
+
+        Between the text and that box, the text's own element included, a transform did it, or an absolutely or fixed
+        positioned box that lies wholly past the same edge. A column that shows and loses its last lines lost them.
+        `turned` is the clipping box's frame where it stands on a slant, in which `edges` are given.
+        """
+        for item in node.chain():
+            if item is clipper:
+                break
+            style = item.style
+            if style is None:
+                continue
+            if transformed(style):
+                return True
+            if style["position"] in ("absolute", "fixed"):
+                box = item.bounds
+                if turned:
+                    own = self.frame(item)
+                    box = turned.local(own.corners((0, 0, own.width, own.height)))
+                if beyond(box, side, edges):
+                    return True
+        return False
 
     def scale(self, node: Node) -> float:
         total = 1.0
@@ -1992,24 +2056,46 @@ class Layout:
     def boundary(self) -> float:
         """Where what prints on the first page ends."""
         assert self.pages
-        return min([*self.breaks[:1], self.pages[0][1]])
+        return min([*self.breaks[:1], self.pages.first[1]])
 
-    def takes(self, node: Node, box: Box) -> bool:
-        """Whether this layout judges what lies at `box`: it prints on a page of this layout's area."""
+    def later_pass(self) -> bool:
+        """Whether this layout is at another area than the first page's, so that it judges nothing of page one."""
+        return self.pages is not None and (self.width, self.height) != self.pages.first
+
+    def takes(self, node: Node, box: Box, key: int = 0, stop: int = 0) -> bool:
+        """Whether this layout judges what lies at `box`: it prints on a page of this layout's area.
+
+        A line gives its text node as `key` and where its last character ends there as `stop`: page one is divided from
+        the rest by character, which every area wraps in its own way.
+        """
         if self.pages is None:
             return True
-        first, named = self.pages
         area, end = (self.width, self.height), self.boundary()
         if self.fixed_root(node) is not None:  # on every page: judged wherever this area is printed on
-            return area == first or self.content[1] > end + 1
-        later = named.get(self.page_name(node), named[""])
-        return box[1] < end - 1 and area == first or box[3] > end + 1 and area == later
+            return not self.later_pass() or self.content[1] > end + 1
+        later = self.pages.named.get(self.page_name(node), self.pages.named[""])
+        if not self.later_pass():
+            return box[1] < end - 1 or area == later
+        left = stop > self.pages.taken.get(key, 0) if key else node.backend not in self.pages.whole
+        return left and area == later
+
+    def take_page_one(self, lines: list[Line]) -> None:
+        """Note what starts above page one's end, for the passes at the other areas to leave out."""
+        if self.pages is None or self.later_pass():
+            return
+        end = self.boundary()
+        for line in lines:
+            if line.box[1] < end - 1 and self.fixed_root(line.node) is None:
+                key = line.source or line.node.backend
+                self.pages.taken[key] = max(line.end, self.pages.taken.get(key, 0))
+        self.pages.whole.update(node.backend for node in self.nodes if node.style and node.bounds[3] <= end + 1)
 
     def read_lines(self) -> None:
         """Keep each line that is not deliberately hidden, with its ink, its colours, and what shows of it."""
-        lines = self.lines + [Line(node, text, box, paint, style, source) for node in self.nodes
+        lines = self.lines + [Line(node, text, box, paint, style, source, end=end) for node in self.nodes
                               if node.tag not in ("input", "textarea", "select") or node.pseudo
-                              for text, box, paint, style, source in node.runs]
+                              for text, box, paint, style, source, end in node.runs]
+        self.take_page_one(lines)
         fonts = [["{font-style} {font-weight} {font-size} {font-family}".format(**line.style), line.text,
                   *((line.style[name] for name in ("letter-spacing", "word-spacing", "font-variant-caps", "text-transform"))
                     if line.control else ("normal", "normal", "normal", "none"))] for line in lines]
@@ -2037,7 +2123,9 @@ class Layout:
             natural = above + below
             tall = (line.box[3] - line.box[1]) / natural if natural else 1
             line.size = pixels(style["font-size"])
-            if node.svg:
+            if node.svg and not line.control and self.turned(node):  # its box stands on the slant, not the letters
+                line.size *= self.painted_scale(node)
+            elif node.svg:
                 line.size *= 1 if abs(tall - 1) < 0.03 else tall
             else:
                 line.size *= self.scale(node)
@@ -2068,7 +2156,7 @@ class Layout:
                 unread.add(node)
                 continue
             line.seen, cutter = shown
-            if not self.takes(node, line.box):
+            if not self.takes(node, line.box, line.source or node.backend, line.end):
                 self.elsewhere.append(line)
                 continue
             if cutter is not None:
@@ -2078,6 +2166,15 @@ class Layout:
             kept.append(line)
         self.lines = kept
         self.unpainted = unread - {line.node for line in [*kept, *self.elsewhere]}
+
+    def painted_scale(self, node: Node) -> float:
+        """The painted size of one px of a drawn element, a `viewBox` included, along its letters' own upright."""
+        handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+        value = float(self.page.call("Runtime.callFunctionOn", {
+            "objectId": handle, "returnByValue": True,
+            "functionDeclaration": "function () { const m = this.getScreenCTM(); return m ? Math.hypot(m.c, m.d) : 1; }",
+        })["result"]["value"])
+        return 1 if abs(value - 1) < 0.03 else value
 
     def line_quad(self, line: Line, top: float, bottom: float) -> list[Point] | None:
         """The painted corners of a turned line's ink, which lies from `top` to `bottom` of the line's own height."""
@@ -2211,15 +2308,51 @@ class Layout:
                 return item
         return node
 
+    def scroller(self, node: Node) -> tuple[Node, Box] | None:
+        """The nearest box that scrolls the node up and down and has room to, and where it shows what it holds."""
+        return next(((item, rect) for item, rect, _, down, _, _ in self.clips(node)
+                     if down in ("auto", "scroll") and item.scroll[3] - item.client[3] > 1), None)
+
+    def scrolls_clear(self, line: Line, pinned: Node, scroller: Node, view: Box, top: float, bottom: float) -> bool:
+        """Whether scrolling the line's own box, the page, or both brings the whole line into view, clear of a box from
+        `top` to `bottom` that its own box does not move."""
+        size = self.scale(scroller)
+        at, room = scroller.scroll[1] * size, (scroller.scroll[3] - scroller.client[3]) * size
+        # No page scroll moves what is held to the viewport.
+        travel = max(0.0, float(self.content[1] - self.height)) if self.fixed_root(line.node) is None else 0.0
+        first, last = line.box[1], line.box[3]
+        # How far the scroller may move the line and keep it in its view, and how far both may, with it on screen.
+        low, high = max(-at, last - view[3] - 0.5), min(room - at, first - view[1] + 0.5)
+        screen = (last - self.height - 0.5, first + 0.5)
+        assert pinned.style
+        for above in (True, False):
+            one, other = low, high
+            if pinned.style["position"] == "absolute":  # the page moves it with the line
+                one, other = (max(one, last - top - 0.5), other) if above else (one, min(other, first - bottom + 0.5))
+                both = (max(one, screen[0]), min(other + travel, screen[1]))
+            else:
+                both = (max(one, screen[0]), min(other + travel, screen[1]))
+                both = (max(both[0], last - top - 0.5), both[1]) if above else (both[0], min(both[1], first - bottom + 0.5))
+            if one <= other and both[0] <= both[1]:
+                return True
+        return False
+
     def cleared(self, line: Line, cover: Node) -> bool:
-        """Whether a fixed or sticky box covers the line only until the page is scrolled."""
-        pinned = next((item for item in cover.chain() if item.style and item.style["position"] in ("fixed", "sticky")), None)
-        if pinned is None or pinned.style is None or pinned in line.node.chain() or line.seen is None:
+        """Whether a box covers the line only until the page, or the box that scrolls the line, is scrolled."""
+        if line.seen is None:
+            return False
+        own = None if self.printing else self.scroller(line.node)
+        apart = [item for item in cover.chain() if item.style and item not in line.node.chain()]  # what holds no part of the line
+        pinned = next((item for item in apart if item.style and item.style["position"] in ("fixed", "sticky")), None)
+        if pinned is None and own:
+            pinned = next((item for item in apart if item.style and item.style["position"] == "absolute"), None)
+        if pinned is None or pinned.style is None:
             return False
         if self.parked(pinned, pinned.bounds):
             return True
         if self.printing:
             return False
+        held = own is not None and any(item is own[0] for item, *_ in self.clips(pinned))
         top, bottom = pinned.bounds[1], pinned.bounds[3]
         first, last, travel = 0.0, float(self.height), float(self.content[1] - self.height)
         if pinned.style["position"] == "sticky":
@@ -2234,6 +2367,10 @@ class Layout:
             elif pinned.style["bottom"] != "auto":
                 bottom = last - pixels(pinned.style["bottom"]) * self.unit(pinned)
                 top = bottom - tall
+        if own and not held and self.scrolls_clear(line, pinned, own[0], own[1], top, bottom):
+            return True
+        if pinned.style["position"] == "absolute":  # it moves with the page, so only the line's own box could clear it
+            return False
         y0, y1 = line.seen[1], line.seen[3]
         above = max(0, y1 - top) <= min(travel, y0 - first)
         below = max(0, y1 - last) <= min(travel, y0 - bottom)
@@ -2452,8 +2589,8 @@ class Layout:
 
             asked = []
             for line, box in tile:
-                others = {other: rect for band in range(box[1] // 64, box[3] // 64 + 1) for other, rect in near.get(band, [])
-                          if other.node is not line.node and meet(rect, box)}.items()
+                others = {other: rect for band in range((box[1] - 2) // 64, (box[3] + 2) // 64 + 1) for other, rect in near.get(band, [])
+                          if other.node is not line.node and meet(reach(rect), box)}.items()
                 rank = (line.paint, line.node.order)
                 asked.append({
                     "box": local(box), "colour": line.colour, "stroke": line.stroke, "faded": line.faded,
@@ -2565,10 +2702,9 @@ class Layout:
             self.page.evaluate("window.__ffhProbe.done()")
 
     def paged(self, shot: Any, texts: list[tuple[Line, tuple[int, int, int, int]]], boxes: list[Node]) -> None:
-        """A fixed box prints on every page: judge the page's text without it, then against each stretch's first page.
+        """A fixed box prints on every page: judge the page's text without it, then against every page.
 
-        A stretch is the content between two forced breaks, set at the top of a page. What of a box lies below the
-        page area prints at the top of the next page.
+        What of a box lies below the page area prints at the top of every page after the document's first.
         """
         for index, box in enumerate(boxes):
             self.mark(box, "fixed", str(index))
@@ -2578,48 +2714,231 @@ class Layout:
         held = [node for node in self.nodes if node.style and self.fixed_root(node) in boxes]
         extents = {box: around([corner for node in held if self.fixed_root(node) is box and not undisplayed(node)
                                 for corner in corners(node.bounds)]) for box in boxes}
-        starts = [0.0, *self.breaks, float(self.content[1])]
+        pages = self.print_pages()
         self.judge(shot, flow, [pair for pair in self.meeting if pair[0].node not in fixed and pair[1].node not in fixed],
                    [node for node in self.nodes if self.fixed_root(node) is None],
                    f"[data-ffh-fixed]{SURE}{{opacity:0!important}}",
-                   painted=self.in_place(shot, flow, own, boxes, list(extents.values()), starts))
+                   painted=self.in_place(shot, flow, own, boxes, list(extents.values()), pages))
         self.judge(shot, own, [pair for pair in self.meeting if pair[0].node in fixed and pair[1].node in fixed], self.nodes,
                    drawn=texts)
-        for at, (start, end) in enumerate(zip(starts, starts[1:])):
-            if not at and self.pages and (self.width, self.height) != self.pages[0]:
-                continue  # the first page has another area
-            last = min(start + self.height, end)
-            page = [item for item in flow if item[1][1] >= start - 1 and item[1][3] <= last + 1
-                    and not any(node.style and node.style["break-inside"].startswith("avoid")
-                                and node.bounds[3] > start + self.height + 0.5 for node in item[0].node.chain())]
-            for below in (False, True) if at else (False,):
-                offset = start - self.height if below else start
-                parts: dict[Node, Box] = {}  # what of each box prints on this stretch's first page, in page coordinates
+        for number, page in enumerate(pages):
+            on_page = [item for item in flow if page.holds(item[1])]
+            for below in (False, True) if number or self.later_pass() else (False,):
+                offset = page.top - self.height if below else page.top
+                parts: dict[Node, Box] = {}  # what of each box prints on this page, in the page's own coordinates
                 for box, (x0, y0, x1, y1) in extents.items():
                     part = (x0, max(y0, self.height), x1, y1) if below else (x0, y0, x1, min(y1, self.height))
                     if part[3] > part[1]:
                         parts[box] = lower(part, -self.height) if below else part
-                long = end - start > self.height
-                met = [item for item in page if any(
-                    meet(item[1], lower(part, start)) and not (long and self.repeated(item[0].node, part))
+                met = [item for item in on_page if any(
+                    meet(item[1], lower(part, page.top)) and not self.reserved(item[0].node, part, page.long)
                     for part in parts.values())]
                 if met:
-                    self.over(shot, met, flow, own, boxes, held, offset, parts if long else {})
+                    self.over(shot, met, flow, own, boxes, held, offset, parts, page.long)
+
+    def print_pages(self) -> list[Page]:
+        """The pages this pass judges, a stretch between two forced breaks at a time, each stretch starting a page.
+
+        In a later pass the first stretch's page two starts at the first line or box left over from page one.
+        """
+        atoms = self.atoms()
+        starts = [0.0, *self.breaks, float(self.content[1])]
+        pages: list[Page] = []
+        for at, (start, end) in enumerate(zip(starts, starts[1:])):
+            inside = [atom for atom in atoms if start - 0.5 <= atom.top < end - 0.5]
+            top = first = start
+            if not at and self.later_pass():
+                left = [atom for atom in inside if atom.left_over]
+                if not left:
+                    continue
+                opening = min(left, key=lambda atom: atom.top)
+                first = opening.top
+                top = first - self.head_room(opening.node, first)
+            found = self.page_starts(top, first, end, inside)
+            lasts = [*(following for _, following in found[1:]), end]
+            pages.extend(Page(top, first, last, end - start > self.height) for (top, first), last in zip(found, lasts))
+        return pages
+
+    def atoms(self) -> list[Atom]:
+        """Everything in the flow that a page break does not cut in two."""
+        taken: dict[int, int] = self.pages.taken if self.pages else {}
+        whole: set[int] = self.pages.whole if self.pages else set()
+        atoms: list[Atom] = []
+        rows: dict[Node, list[int]] = {}
+        for line in self.readable:
+            node = line.node
+            if line.control or line.seen is None or out_of_flow(node):
+                continue
+            block = self.block(node)
+            heights = [pixels(item.style["line-height"]) * self.scale(item) for item in (node, block)
+                       if item.style and item.style["line-height"] != "normal"]
+            top, bottom = line.box[1], line.box[3]
+            if heights and not node.svg:  # the page breaks between line boxes, not between the glyphs in them
+                middle, half = (top + bottom) / 2, max(heights) / 2
+                top, bottom = middle - half, middle + half
+            row = next((item for item in node.chain() if item.tag == "tr"), None)
+            if row:
+                rows.setdefault(row, []).append(len(atoms))
+            atoms.append(Atom(node, top, bottom, block, line.end > taken.get(line.source or node.backend, 0)))
+        for row, inside in rows.items():  # a row moves whole with its first line, and ends with its last
+            highest, lowest = min(atoms[at].top for at in inside), max(atoms[at].bottom for at in inside)
+            for at in inside:
+                atom = atoms[at]
+                atoms[at] = replace(atom, top=min(row.bounds[1], atom.top) if atom.top <= highest + 1 else atom.top,
+                                    bottom=max(row.bounds[3], atom.bottom) if atom.bottom >= lowest - 1 else atom.bottom)
+        for node in self.nodes:
+            if node.style is None or node.pseudo or undisplayed(node) or out_of_flow(node):
+                continue
+            replaced = node.tag in REPLACED and not (node.svg and node.parent and node.parent.svg)
+            avoids = not node.svg and node.style["break-inside"].startswith("avoid")
+            top, bottom = node.bounds[1], node.bounds[3]
+            if (replaced or avoids) and 0 < bottom - top <= self.height + 0.5:
+                atoms.append(Atom(node, top, bottom, left_over=node.backend not in whole))
+        return atoms
+
+    def page_starts(self, top: float, first: float, end: float, atoms: list[Atom]) -> list[tuple[float, float]]:
+        """The top and the first content of each page of a stretch, from the page that `top` and `first` begin.
+
+        A page holds what ends within its height, less the heads, feet, and cloned edges that each page of a box it
+        cuts repeats. The next page starts at the first line, picture, or box avoiding a break that does not fit,
+        moved back as Chrome keeps lines and headings together. An estimate, which floats, grids, and columns can miss.
+        """
+        found = [(top, first)]
+        while True:
+            top, first = found[-1]
+            limit = top + self.height
+            unfit = [atom for atom in atoms
+                     if atom.top > first + 0.5 and atom.bottom > limit - self.foot_room(atom.node) + 0.5]
+            atom = min(unfit, key=lambda item: item.top, default=None)
+            if atom is None and end <= limit + 0.5 or limit <= first + 0.5:
+                return found
+            if atom is None or atom.top - self.margin_above(atom) > limit + 0.5:  # the page ends inside an empty box
+                found.append((limit, limit))
+            else:
+                cut = self.kept_together(atom, first, atoms)
+                found.append((cut - self.head_room(atom.node, cut), cut))
+
+    def margin_above(self, atom: Atom) -> float:
+        """The margin over what starts where the atom does, which a page starting there drops."""
+        return max((pixels(item.style["margin-top"]) for item in atom.node.chain()
+                    if item.style and abs(item.bounds[1] - atom.top) <= 2), default=0.0)
+
+    def kept_together(self, atom: Atom, first: float, atoms: list[Atom]) -> float:
+        """Where the next page starts when `atom` is the first that does not fit: moved back to what Chrome moves with it."""
+        cut = atom.top
+        block = atom.block
+        if block is not None and block.style:
+            rows: list[float] = []
+            for top in sorted(item.top for item in atoms if item.block is block):
+                if not rows or top - rows[-1] > 4:
+                    rows.append(top)
+            here = [top for top in rows if top >= first - 0.5]
+            fit = sum(top < atom.top - 4 for top in here)
+            orphans, widows = int(block.style["orphans"] or 2), int(block.style["widows"] or 2)
+            if fit < orphans and len(here) == len(rows):  # the whole paragraph moves
+                cut = block.bounds[1] if first + 0.5 < block.bounds[1] < cut else here[0]
+            elif len(here) - fit < widows and len(here) - widows >= orphans:
+                cut = here[len(here) - widows]
+            if cut <= first + 0.5:  # already at the top of its page, so it is cut where it stops fitting
+                cut = atom.top
+        for item in atom.node.chain():  # a table or cloned box whose first content does not fit moves whole
+            if ((item.tag == "table" or cloned(item)) and first + 0.5 < item.bounds[1] < cut and not any(
+                    other.top < cut - 0.5 and item in other.node.chain() and not self.in_table_part(other.node, item, "thead")
+                    for other in atoms)):
+                cut = item.bounds[1]
+        kept = [node for node in self.nodes if node.style and not node.pseudo and not node.svg and not undisplayed(node)
+                and (node.style["break-after"].startswith("avoid") or node.style["break-before"].startswith("avoid"))
+                and not out_of_flow(node)]
+        while True:
+            above = [item for item in atoms if first - 0.5 <= item.top < cut - 0.5]
+            back = cut
+            for node in kept:
+                assert node.style
+                top, bottom = node.bounds[1], node.bounds[3]
+                if (node.style["break-after"].startswith("avoid") and first + 0.5 < top < back - 0.5 and bottom <= back + 0.5
+                        and not any(bottom - 0.5 <= item.top < back - 0.5 for item in above)):
+                    back = top
+                elif node.style["break-before"].startswith("avoid") and abs(top - back) <= 1 and above:
+                    previous = max(item.top for item in above)
+                    back = previous if previous > first + 0.5 else back
+            if back >= cut - 0.5:
+                return cut
+            cut = back
+
+    def in_table_part(self, node: Node, table: Node, *tags: str) -> bool:
+        chain = set(node.chain())
+        return any(child.tag in tags and child in chain for child in table.children)
+
+    def repeat_depth(self, table: Node, tag: str) -> float:
+        """How deep the head or foot is that each page of a table repeats: none where it is over a quarter of a page."""
+        heights = (child.bounds[3] - child.bounds[1] for child in table.children if child.tag == tag and child.style)
+        return sum(height for height in heights if height <= self.height / 4 + 0.5)
+
+    def clone_depth(self, node: Node, side: str) -> float:
+        assert node.style
+        return (pixels(node.style[f"padding-{side}"]) + pixels(node.style[f"border-{side}-width"])) * self.scale(node)
+
+    def head_room(self, node: Node, cut: float) -> float:
+        """How much of a page's top is taken by what the boxes around `node` repeat when they are cut at `cut`."""
+        room = 0.0
+        for item in node.chain():
+            if item.bounds[1] >= cut - 0.5:
+                continue
+            if item.tag == "table" and not self.in_table_part(node, item, "thead", "tfoot"):
+                room += self.repeat_depth(item, "thead")
+            elif cloned(item):
+                room += self.clone_depth(item, "top")
+        return room
+
+    def foot_room(self, node: Node) -> float:
+        """How much of a page's foot is taken by what the boxes around `node` repeat on each page they are on."""
+        room = 0.0
+        for item in node.chain():
+            if item.tag == "table" and not self.in_table_part(node, item, "thead", "tfoot"):
+                room += self.repeat_depth(item, "tfoot")
+            elif cloned(item):
+                room += self.clone_depth(item, "bottom")
+        return room
+
+    def reserved(self, node: Node, part: Box, long: bool) -> bool:
+        """Whether room that pages reserve keeps the node clear of `part` of a fixed box, at least as deep as the box
+        reaches from that edge: a table's repeated head or foot, on a stretch longer than a page, or a cloned edge."""
+        bottom = (part[1] + part[3]) / 2 > self.height / 2
+        reach = self.height - part[1] if bottom else part[3]
+        return any(cloned(item) and self.clone_depth(item, "bottom" if bottom else "top") >= reach - 0.5
+                   or long and item.tag == "table" and self.repeat_depth(item, "tfoot" if bottom else "thead") >= reach - 0.5
+                   for item in node.chain())
 
     def in_place(self, shot: Any, flow: list[tuple[Line, tuple[int, int, int, int]]],
                  own: list[tuple[Line, tuple[int, int, int, int]]], boxes: list[Node], extents: list[Box],
-                 starts: list[float]) -> dict[Line, float]:
-        """Each line's contrast where a fixed box lies behind or over it on the line's own page, as it prints there."""
-        pages: dict[float, list[tuple[Line, tuple[int, int, int, int]]]] = {}
+                 pages: list[Page]) -> dict[Line, float]:
+        """Each line's contrast where a fixed box lies behind or over it on the line's own page, as it prints there.
+
+        A box that the room a table or a cloned edge reserves keeps clear of the line is left out of its reading.
+        """
+        read: dict[tuple[float, tuple[int, ...]], list[tuple[Line, tuple[int, int, int, int]]]] = {}
         for item in flow:
-            box = item[1]
-            start = max(value for value in starts[:-1] if value <= box[1] + 1)
-            offset = start + self.height * math.floor(((box[1] + box[3]) / 2 - start) / self.height)
-            if any(meet(box, lower((x0, y0, x1, min(y1, self.height)), offset)) for x0, y0, x1, y1 in extents if y0 < self.height):
-                pages.setdefault(offset, []).append(item)
+            page = next((one for one in pages if one.holds(item[1])), None)
+            if page is None:
+                continue
+            met, spared = [], []
+            for index, (x0, y0, x1, y1) in enumerate(extents):
+                if y0 >= self.height:
+                    continue
+                part = (x0, y0, x1, min(y1, self.height))
+                if page.long and self.reserved(item[0].node, part, True):
+                    spared.append(index)
+                elif meet(item[1], lower(part, page.top)):
+                    met.append(index)
+            if met:
+                read.setdefault((page.top, tuple(spared)), []).append(item)
         worst: dict[Line, float] = {}
-        for offset, lines in pages.items():
-            results, _ = self.analyse(shot, lines, [], self.moves(boxes, offset), drawn=[*flow, *self.lowered(own, offset)])
+        for (offset, left_out), lines in read.items():
+            hidden = "".join(f'[data-ffh-fixed="{index}"]{SURE}{{opacity:0!important}}' for index in left_out)
+            gone = [boxes[index] for index in left_out]
+            shown = [item for item in own if self.fixed_root(item[0].node) not in gone]
+            results, _ = self.analyse(shot, lines, [], self.moves(boxes, offset) + hidden,
+                                      drawn=[*flow, *self.lowered(shown, offset)])
             # A line wholly covered shows no ratio here and keeps the one read without the boxes.
             worst.update((line, result["worst"]) for line, _, result in results if result["worst"] is not None)
         return worst
@@ -2649,20 +2968,10 @@ class Layout:
                     result.append((replace(line, box=lower(line.box, offset), seen=lower(line.seen, offset)), box))
         return result
 
-    def repeated(self, node: Node, part: Box) -> bool:
-        """Whether the node's table repeats a head or foot at least as deep as `part` of a fixed box reaches."""
-        table = next((item for item in node.chain() if item.tag == "table"), None)
-        if table is None:
-            return False
-        bottom = (part[1] + part[3]) / 2 > self.height / 2
-        depth = sum(child.bounds[3] - child.bounds[1] for child in table.children
-                    if child.tag == ("tfoot" if bottom else "thead"))
-        return depth >= (self.height - part[1] if bottom else part[3]) - 0.5
-
     def over(self, shot: Any, met: list[tuple[Line, tuple[int, int, int, int]]], flow: list[tuple[Line, tuple[int, int, int, int]]],
              own: list[tuple[Line, tuple[int, int, int, int]]], boxes: list[Node], held: list[Node], offset: float,
-             repeating: dict[Node, Box]) -> None:
-        """Render the fixed boxes `offset` px lower and record what they then cover of a stretch's first page."""
+             parts: dict[Node, Box], long: bool) -> None:
+        """Render the fixed boxes `offset` px lower and record what they then cover of one page."""
         shifted = self.lowered(own, offset)
         pairs: list[tuple[Line, Line, Box]] = []
         for one, _ in met:
@@ -2673,7 +2982,7 @@ class Layout:
                     pairs.append((under, above, shared))
 
         def spared(line: Line, box: Node | None) -> bool:
-            return box is not None and box in repeating and self.repeated(line.node, repeating[box])
+            return box is not None and box in parts and self.reserved(line.node, parts[box], long)
 
         results, struck = self.analyse(shot, met + shifted, pairs, self.moves(boxes, offset), ground=False, drawn=flow + shifted)
         content = {line for line, _ in met}
@@ -2791,7 +3100,7 @@ class Capturer:
         return name
 
     def check_defects(self, entry: Entry, where: str, width: int, printing: bool = False, height: int = 0,
-                      pages: tuple[tuple[int, int], dict[str, tuple[int, int]]] | None = None) -> list[Fault]:
+                      pages: Areas | None = None) -> list[Fault]:
         """The page's faults as it is now laid out; `where` follows the entry's size in their context."""
         context = f"{entry.width}x{entry.height}{where}"
 
@@ -2847,14 +3156,14 @@ class Capturer:
             first: tuple[int, int] = tuple(areas["first"])
             named: dict[str, tuple[int, int]] = {name: tuple(area) for name, area in areas["named"].items()}
             passes = list(dict.fromkeys([first, *named.values()]))
+            areas_of = Areas(first, named) if len(passes) > 1 else None  # the first pass fills in what page one took
             faults: list[Fault] = []
             for area in passes:
                 self.page.call("Emulation.setDeviceMetricsOverride",
                                {"width": area[0], "height": area[1], "deviceScaleFactor": 1, "mobile": False})
                 self.ready()
                 self.settle()
-                faults += self.check_defects(entry, " in print", area[0], printing=True, height=area[1],
-                                             pages=(first, named) if len(passes) > 1 else None)
+                faults += self.check_defects(entry, " in print", area[0], printing=True, height=area[1], pages=areas_of)
             self.report(entry, " in print", faults)
         finally:
             self.restore("Emulation.setEmulatedMedia", {"media": ""})

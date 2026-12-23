@@ -375,6 +375,85 @@ PAGE_SHEET = print_page("sheet", """@page{margin:48px}
 <div class="lines"><div id="opening" style="padding-left:460px">Opening</div>{text_lines(3)}</div>""")
 
 
+PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
+.frame{position:relative;width:300px;height:60px;margin:8px 40px;overflow:hidden}
+.column{position:absolute;left:0;top:0}
+.list{height:100%;overflow-y:auto}
+.bar{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222}""", """<div class="frame"><div class="column"><div>One</div><div>Two</div><div>Three</div><div id="fourth" class="a">Four</div></div></div>
+<div class="frame"><div style="transform:translateY(0)"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div></div>
+<div class="frame"><div style="position:absolute;top:100%">A caption waiting below its frame</div></div>
+<div class="frame"><div class="list"><div>One</div><div>Two</div><div>Three</div><div>Four</div><div style="height:20px"></div></div>
+<div class="bar"></div></div>
+<div class="frame"><div class="list"><div>One</div><div>Two</div><div id="third" class="b">Three</div><div style="height:10px"></div></div>
+<div class="bar"></div></div>
+<svg width="300" height="200" style="display:block;margin:0 40px" fill="#888">
+<text id="small" class="c" x="30" y="190" font-size="12" transform="rotate(-90 30 190)">Turned label</text>
+<text id="middle" class="d" x="80" y="190" font-size="22" transform="rotate(-90 80 190)">Turned label</text></svg>
+<svg width="100" height="200" viewBox="0 0 50 100" style="display:block;margin:0 40px" fill="#888">
+<text x="20" y="90" font-size="12" transform="rotate(-90 20 90)">Doubled</text></svg>""")
+PAGE_APP = defect_page("app", """body{line-height:20px}
+.list{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}
+#bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222}""", '<div class="list">'
+                       + "".join(f"<div>Line {number} of the list</div>" for number in range(1, 31)) + '<div id="bar"></div></div>')
+
+
+def paper_page(title: str, css: str, body: str) -> str:
+    """A page of 20 px lines on 640x400 sheets that shows its content in print only."""
+    return defect_page(title, f"""body{{line-height:20px}}
+@page{{size:640px 400px;margin:0}}
+@media screen{{.print{{display:none}}}}
+table{{width:300px;border-collapse:collapse}}
+td,th{{padding:0;height:20px}}
+{css}""", f'<div class="print">\n{body}\n</div>')
+
+
+def named_lines(part: str, count: int, tag: str = "div") -> str:
+    """Lines that are each an element with an id and a class of its own, so that no two entries group."""
+    cell = ("<tr>", "</tr>") if tag == "td" else ("", "")
+    return "".join(f'{cell[0]}<{tag} id="{part}{number}" class="{part}{number}">Line {number} of the text</{tag}>{cell[1]}'
+                   for number in range(1, count + 1))
+
+
+def table_of(head: int, rows: str, foot: int = 0) -> str:
+    parts = f'<thead><tr><th style="height:{head}px"></th></tr></thead>' if head else ""
+    parts += f"<tbody>{rows}</tbody>"
+    parts += f'<tfoot><tr><td style="height:{foot}px"></td></tr></tfoot>' if foot else ""
+    return f"<table>{parts}</table>"
+
+
+def titled(height: int, down: int) -> str:
+    return f'<div style="height:{height}px;box-sizing:border-box;padding-top:{down}px">The words of a title</div>'
+
+
+def part_of(body: str) -> str:
+    return f'<section style="break-before:page">{body}</section>'
+
+
+TOP_BAR = "#head{position:fixed;left:0;right:0;top:0;height:40px;background:#222}"
+PAGE_RUNS = paper_page("runs", TOP_BAR, '<div id="head"></div>' + titled(110, 60) + named_lines("a", 40)
+                       + part_of(titled(60, 40) + named_lines("b", 14) + '<svg width="300" height="200" style="display:block">'
+                                 '<rect width="300" height="200" fill="#ddd"/></svg><div>A caption</div>')
+                       + part_of('<div style="padding-top:50px;-webkit-box-decoration-break:clone;box-decoration-break:clone">'
+                                 + named_lines("c", 30) + "</div>")
+                       + part_of(table_of(50, named_lines("row", 20, "td")) + named_lines("d", 30))
+                       + part_of(table_of(101, named_lines("e", 20, "td")))
+                       + part_of(titled(60, 40) + named_lines("f", 15)
+                                 + '<h3 id="heading" class="h" style="font-size:16px;font-weight:400;margin:0;break-after:avoid">A heading</h3>'
+                                 '<p style="margin:0"><span id="span1" class="g">The first line</span><br><span>The second line</span>'
+                                 '<br><span>The third line</span></p>'))
+PAGE_WRAP = paper_page("wrap", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}\n" + TOP_BAR,
+                       '<div id="head"></div>' + titled(100, 60) + '<div id="long" class="a" style="white-space:pre-line">'
+                       + "\n".join(f"Line {number} of one long text" for number in range(1, 26)) + "</div>")
+PAGE_FEET = paper_page("feet", """#foot{position:fixed;left:0;right:0;bottom:0;height:40px;background:#036;color:#fff}
+#foot div{position:absolute;left:40px;top:10px}""", '<div id="foot"><div>A footer label</div></div>'
+                       + table_of(0, '<tr><td style="height:22px">The first row</td></tr>' + named_lines("row", 40, "td"), foot=44))
+PAGE_BEHIND = paper_page("behind", "#back{position:fixed;left:0;top:0;width:640px;height:40px;background:#222;z-index:-1}",
+                         '<div id="back"></div>' + table_of(44, named_lines("row", 40, "td")))
+PAGE_BAND = paper_page("band", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}", '<div style="height:100vh;background:#eee">'
+                       '</div><div id="pale1" class="a" style="color:#ccc">A first pale line</div>'
+                       '<div id="pale2" class="b" style="margin-top:100px;color:#ccc">A second pale line</div>')
+
+
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
 PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
 PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
@@ -430,7 +509,9 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
                        ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F),
                        ("clean", PAGE_CLEAN), ("short", PAGE_SHORT), ("bad", PAGE_BAD), ("sound", PAGE_SOUND), ("lost", PAGE_LOST),
-                       ("leaf", PAGE_LEAF), ("sheet", PAGE_SHEET), ("rows", PAGE_ROWS), ("ground", PAGE_GROUND)):
+                       ("leaf", PAGE_LEAF), ("sheet", PAGE_SHEET), ("rows", PAGE_ROWS), ("ground", PAGE_GROUND),
+                       ("slips", PAGE_SLIPS), ("app", PAGE_APP), ("runs", PAGE_RUNS), ("wrap", PAGE_WRAP), ("feet", PAGE_FEET),
+                       ("behind", PAGE_BEHIND), ("band", PAGE_BAND)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -765,7 +846,8 @@ def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
 def scenario_i(temp: Path, browser: str | None) -> None:
     pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
-             entry_of("ground", pdf=True)]
+             entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"),
+             *(entry_of(ident, pdf=True) for ident in ("runs", "wrap", "feet", "behind", "band"))]
     out = temp / "out-i"
     code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
     require(code == 0 and envelope.get("status") == "complete", f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
@@ -781,7 +863,11 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("leaf", []), ("sheet", expected("640x400 in print", overflow="cover six wider", overlapped="last long opening")),
         ("rows", expected("640x400", overflow="fixed-link sticky-link plain column cut sum second-column aside",
                           clipped="ended", contrast="veiled")),
-        ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled"))):
+        ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled")),
+        ("slips", expected("640x400", clipped="fourth", overlapped="third", contrast="small middle")), ("app", []),
+        ("runs", expected("640x400 in print", overlapped="a15 a16 a35 a36 d15 d16 e15 e16 heading span1")),
+        ("wrap", expected("640x400 in print", overlapped="long")), ("feet", []), ("behind", []),
+        ("band", expected("640x400 in print", contrast="pale1 pale2"))):
         found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
         if sorted(found) != sorted(exact):
             mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
@@ -806,7 +892,9 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     listing = sorted(path.name for path in out.iterdir())
     require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
                                "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
-                               "ground.pdf"]), f"I: out holds {listing}")
+                               "ground.pdf", "slips.png", "app.png",
+                               *(f"{ident}.{kind}" for ident in ("runs", "wrap", "feet", "behind", "band") for kind in ("png", "pdf"))]),
+            f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
     width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())
     require((width, height) == (look_width, look_height), f"I: bad--open.png is {width}x{height}, the look {look_width}x{look_height}")

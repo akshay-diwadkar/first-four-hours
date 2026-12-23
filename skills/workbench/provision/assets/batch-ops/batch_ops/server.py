@@ -11,9 +11,11 @@ machine-readable summary envelope in _meta["batch_ops/envelope"] (see BatchToolR
 
 from __future__ import annotations
 
+import functools
+import inspect
 import os
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
@@ -116,8 +118,16 @@ class _SlimFastMCP(FastMCP):
 
     async def list_tools(self) -> list[Any]:
         tools = await super().list_tools()
+        try:
+            root = _root(None)
+        except (OSError, ValueError):
+            root = None  # the old wording stays; a call without cwd reports the error
         for tool in tools:
             tool.inputSchema = _slim_schema(tool.inputSchema)
+            tool.description = inspect.cleandoc(tool.description or "")  # docstring indentation costs tokens
+            if root:
+                tool.description = tool.description.replace(
+                    "cwd: absolute working directory.", f"cwd: omit for {root}, else absolute.")
         return tools
 
 
@@ -140,8 +150,15 @@ mcp = _SlimFastMCP(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _left_out(cwd: str | None) -> bool:
+    return not (cwd and cwd.strip())
+
+
 def _root(cwd: str | None) -> Path:
-    raw = cwd or os.environ.get("BATCH_OPS_ROOT") or os.getcwd()
+    """The folder a call runs in: `cwd`, else CLAUDE_PROJECT_DIR, else the server process's folder."""
+    raw = cwd
+    if _left_out(raw):
+        raw = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     path = Path(raw).expanduser()
     if not path.is_absolute():
         path = Path.cwd() / path
@@ -151,6 +168,27 @@ def _root(cwd: str | None) -> Path:
     if not path.is_dir():
         raise ValueError(f"cwd is not a directory: {path}")
     return path
+
+
+def _names_root(tool: Callable[..., Any]) -> Callable[..., Any]:
+    """Name the folder used, as the second line of every report of a call that left out `cwd`."""
+
+    @functools.wraps(tool)
+    async def call(*args: Any, **kwargs: Any) -> BatchToolResult:
+        cwd = inspect.signature(tool).bind(*args, **kwargs).arguments.get("cwd")
+        root = None
+        if _left_out(cwd):
+            try:
+                root = _root(cwd)
+            except (OSError, ValueError):
+                pass  # the report is the error that the root cannot be used
+        result = await tool(*args, **kwargs)
+        if root:
+            title, _, rest = str(result).partition("\n")
+            result.content[0] = TextContent(type="text", text=f"{title}\nroot: {root}\n{rest}")
+        return result
+
+    return call
 
 
 def _unknown_budget_keys(budget_arg: dict[str, Any], allowed: tuple[str, ...]) -> None:
@@ -317,9 +355,10 @@ async def _read_specs(
         openWorldHint=False,
     )
 )
+@_names_root
 async def batch_read(
     specs: list[Spec] | None = None,
-    cwd: str = ".",
+    cwd: str | None = None,
     mode: Literal["files", "survey", "batch", "auto"] = "files",
     focus: list[str] | None = None,
     budget: int | dict[str, Any] | None = None,
@@ -330,10 +369,10 @@ async def batch_read(
 
     cwd: absolute working directory. specs (strings): "a.txt" | "a.txt:10-50" | "a.txt@outline" |
     "a.txt@outline:RE" (lines matching RE) | "a.txt@block:RE" or "a.txt@block:N" (the block or
-    section opened there) | "a.txt@context:RE:3" | "a.txt@target:10-20" (edit search text) |
+    section opened there) | "a.txt@context:RE:3" | "a.txt@target:10-20" (edit search text) | "a.md@cites" (every file and range a.md names, and names that no longer resolve) |
     "grep:RE [in PATH..]" | "glob:src/**/*.txt" | "git:diff" | "git:changed" | "git:log:PATH[:N-M]" |
     "git:cochange:PATH" (files often changed with PATH) | "artifact:NAME[:N-M] ||| slices".
-    Non-regex patterns, and @ patterns matching nothing, match literally.
+    Whole files, and ranges over 60 lines, number only the first and every 10th line. Non-regex patterns, and @ patterns matching nothing, match literally.
     {"each": NAME, "read": "@outline", "limit": 8} reads each file an earlier glob, grep, git changed or cochange spec labelled NAME lists.
     Objects: {"path": p, "since": SHA} omits an unchanged file's body;
     {"grep": RE, "paths": [..], "exclude": [..], "ignored": true, "context": 2, "ignore_case": true,
@@ -468,9 +507,10 @@ async def batch_read(
         openWorldHint=True,
     )
 )
+@_names_root
 async def batch_run(
     commands: list[Spec] | None = None,
-    cwd: str = ".",
+    cwd: str | None = None,
     parallel: int = 4,
     fail_fast: bool = False,
     dry_run: bool = False,
@@ -630,13 +670,14 @@ async def batch_run(
         openWorldHint=False,
     )
 )
+@_names_root
 async def batch_edit(
     edits: list[dict[str, Any]] | None = None,
     new_files: dict[str, str] | list[dict[str, Any]] | None = None,
     deletes: list[str] | None = None,
     renames: list[dict[str, Any]] | None = None,
     manifest: str | None = None,
-    cwd: str = ".",
+    cwd: str | None = None,
     dry_run: bool = False,
     full_diff: bool = False,
     diff: Literal["stat", "hunks", "full"] | None = None,

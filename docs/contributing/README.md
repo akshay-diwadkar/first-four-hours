@@ -56,7 +56,7 @@ Skill contracts remain authoritative for implemented behavior. If intended behav
 
 ## Measure batch-ops on real sessions
 
-To see what a batch-ops change did, run [the transcript report](https://github.com/akshay-diwadkar/first-four-hours/blob/main/tools/batch_ops_report.py) twice: before the change, over recent sessions, and later, over only the sessions that used the changed build. Compare the rates per 1,000 requests and the shares, not the counts, because the two ranges hold different numbers of requests. The report reads the Claude Code transcripts of the project it runs in and prints how often agents followed a batch-ops result with another request, how often the guard refused a native tool, and which batch-ops features and skills agents used.
+To see what a batch-ops change did, run [the transcript report](https://github.com/akshay-diwadkar/first-four-hours/blob/main/tools/batch_ops_report.py) twice: before the change, over recent sessions, and later, over only the sessions that used the changed build. Compare the rates per 1,000 requests and the shares, not the counts, because the two ranges hold different numbers of requests. The report reads the Claude Code transcripts of the project it runs in and prints how often agents followed a batch-ops result with another request, how often the guard refused a native tool, how often a read returned lines an earlier read had already returned, and which batch-ops features and skills agents used.
 
 ```bash
 python tools/batch_ops_report.py --since 2026-11-13 --until 2026-11-29

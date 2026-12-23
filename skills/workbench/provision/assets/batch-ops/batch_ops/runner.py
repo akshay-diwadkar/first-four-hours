@@ -273,6 +273,7 @@ async def _run_one(req: RunRequest, *, root: Path, deadline: float) -> _Executed
         return done
 
     env = os.environ.copy()
+    env.pop("CLAUDE_PROJECT_DIR", None)  # as in Claude Code's own shell; another agent CLI would take it as root
     env.update(req.env)
 
     stdout_cap = _Captured(bytearray(), 0, 0)

@@ -31,16 +31,22 @@ GREP_HEADER = re.compile(r"^=== (.+) \(\d+(?: of \d+)?\) ===$")
 RANGE_TAIL = re.compile(r":\d+(?:-\d+)?$")
 SPEC_PART = re.compile(r"@(outline|block|context|target)(?=$|:)")
 LABEL_HEAD = re.compile(r"^\s*@[^\s:]+:\s*")
+CITES_SPEC = re.compile(r"@cites(?::\d+)?$")
 OTHER_SPECS = ("grep:", "glob:", "git:", "artifact:")
+# What a batch_read item prints about the lines it shows.
+READ_HEAD = re.compile(r"\((?:lines (\d+)-(\d+), )?(\d+) of (\d+) line\(s\)(?:, file [^()]*)?\)$")
+CUT_MARKER = re.compile(r"^\[\.\.\. truncated: showed lines (\d+)-(\d+) of \d+;")
+ROW_NUMBER = re.compile(r"^(\d+): ")
+MATCH_NUMBER = re.compile(r"^(\d+)[:-] ")
 SLICE_JOIN = " ||| "
 READ_FEATURES = (
     "grep", "grep with blocks", "grep with context", "each", "label", "since", "compare", "survey mode",
-    "@outline", "@block", "@context", "@target", "git", "git:cochange", "artifact:", "budget",
+    "@outline", "@block", "@context", "@target", "@cites", "git", "git:cochange", "artifact:", "budget", "no cwd",
 )
-RUN_FEATURES = ("slices", "label", "argv", "parallel", "fail_fast", "dry_run", "timeout")
+RUN_FEATURES = ("slices", "label", "argv", "parallel", "fail_fast", "dry_run", "timeout", "no cwd")
 EDIT_FEATURES = (
     "verify", "range edits", "replace as parts", "replace_all", "new_files", "manifest", "dry_run",
-    "rollback_on_failure",
+    "rollback_on_failure", "no cwd",
 )
 FEATURES = {"batch_read": READ_FEATURES, "batch_run": RUN_FEATURES, "batch_edit": EDIT_FEATURES}
 ROLES = ("main", "subagent")
@@ -55,6 +61,7 @@ class Call:
     outlines: list[str] = field(default_factory=list)  # files named by outline-only items
     trimmed: list[tuple[str, str | None]] = field(default_factory=list)  # artifact name, label
     grep_files: set[str] = field(default_factory=set)
+    reads: list[tuple[str, set[int]]] = field(default_factory=list)  # file version, lines an item showed
 
 
 @dataclass
@@ -127,10 +134,19 @@ def spec_text(spec: Any) -> str | None:
     return spec.split(SLICE_JOIN)[0].strip() if isinstance(spec, str) else None
 
 
-def spec_path(spec: Any) -> str | None:
-    """The file a path spec names, without its range or @ part, or None for any other spec."""
+def is_cites(spec: Any) -> bool:
+    """Whether a spec reads what a document cites: PATH@cites, PATH@cites:N or {"path": PATH, "mode": "cites"}."""
+    if isinstance(spec, dict):
+        return spec.get("mode") == "cites" and isinstance(spec.get("path"), str)
     text = spec_text(spec)
-    if not text or text.startswith(OTHER_SPECS):
+    return text is not None and not text.startswith(OTHER_SPECS) and CITES_SPEC.search(text) is not None
+
+
+def spec_path(spec: Any) -> str | None:
+    """The file a path spec names, without its range or @ part, or None for any other spec. A cites read
+    is no read of its document."""
+    text = spec_text(spec)
+    if not text or text.startswith(OTHER_SPECS) or is_cites(spec):
         return None
     part = SPEC_PART.search(text)
     if part:
@@ -219,6 +235,44 @@ def scan_read(text: str, grepped: bool) -> tuple[list[str], set[str]]:
     return outlines, files
 
 
+def shown_lines(item: Item) -> tuple[str, set[int]] | None:
+    """The file version a batch_read item shows and the line numbers it shows of it, or None when it is no read
+    of a file's lines. A row's own number is trusted only where the head cannot give the lines."""
+    words = item.head.split()
+    status = words[1] if len(words) > 1 else ""
+    sha = next((line[len("  sha: "):].strip() for line in item.pre if line.startswith("  sha: ")), "")
+    if status not in ("ok", "truncated", "lossy") or not sha or any("outline only:" in line for line in item.pre):
+        return None
+    head = READ_HEAD.search(item.head)
+    rows = item.bodies[0][1] if item.bodies else []
+    end = len(rows)
+    span: tuple[int, int] | None = None
+    if status == "truncated":
+        for index, row in enumerate(rows):
+            marker = CUT_MARKER.match(row)
+            if marker:
+                span, end = (int(marker.group(1)), int(marker.group(2))), index
+    if span is None and head and head.group(1):
+        span = (int(head.group(1)), int(head.group(2)))
+    lines: set[int] = set()
+    if span and head:
+        first, last = span[0], min(span[1], int(head.group(4)))
+        if int(head.group(3)) == last - first + 1:
+            lines = set(range(first, last + 1))
+        else:  # gaps or another order: a numbered row sets the position, each other row follows the one above
+            at: int | None = None
+            for row in rows[:end]:
+                number = ROW_NUMBER.match(row)
+                at = int(number.group(1)) if number else (None if at is None else at + 1)
+                if at is not None:
+                    lines.add(at)
+    elif any(line.startswith("  matches: ") for line in item.pre):
+        lines = {int(number.group(1)) for row in rows if (number := MATCH_NUMBER.match(row))}
+    elif head and head.group(3) == head.group(4):
+        lines = set(range(1, int(head.group(4)) + 1))
+    return (sha, lines) if lines else None
+
+
 def scan_run(text: str) -> list[tuple[str, str | None]]:
     """Artifact name and label of every command whose passing stdout was trimmed."""
     found: list[tuple[str, str | None]] = []
@@ -245,6 +299,7 @@ def attach_result(call: Call, block: dict[str, Any]) -> None:
                     and "goes through mcp__batch-ops__" in text)
     if call.tool == "batch_read":
         call.outlines, call.grep_files = scan_read(text, has_grep(call.data))
+        call.reads = [shown for item in split_items(text) if (shown := shown_lines(item))]
     elif call.tool == "batch_run":
         call.trimmed = scan_run(text)
 
@@ -312,6 +367,8 @@ def read_features(data: dict[str, Any]) -> set[str]:
     if used(data.get("budget")):
         found.add("budget")
     for spec in specs_of(data):
+        if is_cites(spec):
+            found.add("@cites")
         if isinstance(spec, dict):
             if "grep" in spec:
                 found.add("grep")
@@ -380,10 +437,17 @@ def edit_features(data: dict[str, Any]) -> set[str]:
 
 def features_of(call: Call) -> set[str]:
     if call.tool == "batch_read":
-        return read_features(call.data)
-    if call.tool == "batch_run":
-        return run_features(call.data)
-    return edit_features(call.data) if call.tool == "batch_edit" else set()
+        found = read_features(call.data)
+    elif call.tool == "batch_run":
+        found = run_features(call.data)
+    elif call.tool == "batch_edit":
+        found = edit_features(call.data)
+    else:
+        return set()
+    cwd = call.data.get("cwd")
+    if cwd is None or isinstance(cwd, str) and not cwd.strip():
+        found.add("no cwd")
+    return found
 
 
 def names_batch_ops(call: Call) -> bool:
@@ -406,9 +470,20 @@ def add_session(role: Role, requests: list[Request], fresh: set[str]) -> None:
               for r in requests]
     followed: dict[str, set[int]] = {"outline": set(), "trimmed": set(), "grep": set()}
     loaded: set[str] = set()
+    shown: defaultdict[str, set[int]] = defaultdict(set)  # lines this transcript has shown, by file version
     for index, request in enumerate(requests):
+        repeating = False
+        for sha, lines in (read for call in request.calls for read in call.reads):
+            if request.id in fresh:
+                role.counts["reads_total"] += 1
+                if not lines.isdisjoint(shown[sha]):
+                    role.counts["reads_repeated"] += 1
+                    repeating = True
+            shown[sha] |= lines
         if request.id not in fresh:
             continue
+        if repeating:
+            role.costs["reads_repeated"] += request.cost
         role.requests += 1
         role.cost += request.cost
         calls = request.calls
@@ -482,6 +557,8 @@ def report_role(role: Role, title: str) -> list[str]:
     out.append(figure("guard refusals", "refusal", "refusal"))
     out.append(figure("greps then read", "grep_followed", "grep_followed",
                       f" of {role.counts['grep_total']} grep requests"))
+    out.append(figure("reads repeating lines", "reads_repeated", "reads_repeated",
+                      f" of {role.counts['reads_total']} reads"))
     out.append("  feature use (share of that tool's calls):")
     for tool, features in FEATURES.items():
         calls = role.calls[tool]

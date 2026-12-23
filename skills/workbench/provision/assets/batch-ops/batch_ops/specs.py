@@ -43,6 +43,7 @@ READ_MODES = {
     "changed",
     "compare",
     "handle",
+    "cites",
 }
 SHELLS = {"auto", "bash", "sh", "cmd", "powershell", "direct"}
 PRIORITIES = {"must", "should", "nice"}
@@ -138,6 +139,11 @@ def _parse_read_string(value: str) -> ReadRequest:
 
     if "@" in s:
         base, suffix = s.rsplit("@", 1)
+        if suffix == "cites" or suffix.startswith("cites:"):
+            start = suffix[len("cites:"):] if ":" in suffix else "1"
+            if not base or not re.fullmatch(r"[0-9]+", start) or int(start) < 1:
+                raise SpecError(f"a cites spec is PATH@cites or PATH@cites:N with N at least 1: {value}")
+            return ReadRequest(kind="cites", path=base, start=int(start))
         handled = False
         for prefix, op_mode in (
             ("target:", "target"),
@@ -264,6 +270,8 @@ def _parse_read_dict(data: dict[str, Any]) -> ReadRequest:
     priority = str(data.get("priority") or "should")
     if priority not in PRIORITIES:
         raise SpecError(f"unknown priority: {priority}")
+    if mode == "cites" and kind_key != "path":
+        raise SpecError("mode cites applies only to a path")
 
     common: dict[str, Any] = dict(
         label=str(data.get("label") or ""),
@@ -281,6 +289,8 @@ def _parse_read_dict(data: dict[str, Any]) -> ReadRequest:
         path = str(data["path"])
         if not path:
             raise SpecError("path must not be empty")
+        if mode == "cites":
+            return ReadRequest(kind="cites", path=path, **common)
         range_value = data.get("range", data.get("lines"))
         pattern = data.get("pattern")
         if mode == "grep":

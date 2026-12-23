@@ -36,7 +36,7 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
-SCENARIOS = 8
+SCENARIOS = 9
 
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
@@ -117,6 +117,83 @@ def range_page(title: str, unicode_range: str, text: str) -> str:
     )
 
 
+DEFECT_CSS = (f'{FACE}\nhtml,body{{margin:0}}body{{display:flow-root;background:#fff;color:#000;font:16px "Exercise Face"}}\n'
+              "p{margin:8px 40px}")
+
+
+def defect_page(title: str, css: str, body: str) -> str:
+    return (f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n{DEFECT_CSS}\n{css}\n'
+            f"</style></head>\n<body>\n{body}\n</body></html>\n")
+
+
+FIXED_BAR = "#bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222;color:#fff}"
+# Everything a page may do on purpose: none of it is a defect.
+PAGE_CLEAN = defect_page("clean", f"""@page{{size:640px 400px;margin:0}}
+body{{padding-bottom:48px}}
+{FIXED_BAR}
+#drawer{{position:fixed;top:0;right:0;width:200px;height:400px;background:#ddd;transform:translateX(100%)}}
+#menu,#scrim{{display:none}}
+html[data-capture-state=menu] #scrim{{display:block;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2}}
+html[data-capture-state=menu] #menu{{display:block;position:absolute;left:40px;top:60px;width:240px;background:#fff;z-index:3}}
+@media print{{#bar,#drawer,.screen{{display:none}}}}""", """<button disabled style="margin:8px 40px;color:#ccc;font:inherit">Faint and disabled</button>
+<div style="margin:8px 40px;font-size:48px;line-height:0.8;overflow:hidden">HEADLINE</div>
+<p style="color:#767676">Grey text at sixteen pixels</p>
+<p style="color:#949494;font-size:24px">Grey text at twenty-four pixels</p>
+<p style="color:#fff;background:linear-gradient(#000,#333)">White text on a dark gradient</p>
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">Read aloud only</span>
+<span style="position:absolute;left:-9999px">Off the left edge</span>
+<p style="visibility:hidden">Invisible text</p>
+<p style="opacity:0">Clear text</p>
+<div style="position:relative;height:24px;overflow:hidden"><div style="position:absolute;right:-40px;width:80px;height:24px;background:#c00"></div></div>
+<div class="screen" style="height:40px;margin:8px 40px;line-height:20px;overflow-y:auto"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div>
+<div class="screen" style="margin:0 40px;line-height:40px">A line that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line
+that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line that scrolls</div>
+<ul style="margin:16px 40px;padding:0;width:360px;list-style:none;line-height:17px;transform:rotate(-0.6deg)">
+<li>Appendix of typography, glyphs and punctuation</li>
+<li>Layout grids, page margins and baseline spacing</li>
+<li>Working with colour: pigments, inks and proofs</li>
+<li>Glossary of printing terms, bindery by binding</li></ul>
+<h2 style="margin:24px 40px;font:48px/40px 'Exercise Face'"><span style="display:block">minimum y</span><span style="display:block">l moon</span></h2>
+<svg width="300" height="48" style="display:block;margin:8px 40px"><text x="0" y="24">Visible label</text>
+<g style="display:none"><text x="0" y="24">Readout of Monday</text></g><g style="display:none"><text x="0" y="24">Readout of Tuesday</text></g></svg>
+<div id="bar">A labelled bottom bar</div>
+<div id="drawer">A closed drawer</div>
+<div id="scrim"></div>
+<div id="menu">A menu item<br>Another menu item</div>""")
+PAGE_SHORT = defect_page("short", FIXED_BAR, '<p id="line" style="margin-top:365px">A line the bar covers</p>\n'
+                         '<div id="bar" style="text-align:right">Bar</div>')
+# One fault to an element, kept apart so that none causes another.
+PAGE_BAD = defect_page("bad", """@page{size:640px 400px;margin:0 48px}
+.print{display:none}
+@media print{.screen{display:none}.print{display:block}}
+body{padding-bottom:40px}
+#menu{display:none}
+html[data-capture-state=open] #menu{display:block;position:absolute;left:450px;top:300px;width:60px;height:20px;
+line-height:20px;overflow:hidden;white-space:nowrap}
+#gen::before{content:"Generated words";color:#ccc}""", """<div id="wide" class="screen" style="width:900px;height:16px;background:#ccc"></div>
+<div id="rail" class="screen" style="width:200px;margin:8px 40px;overflow-x:auto"><div style="width:500px;height:16px;background:#ddd"></div></div>
+<div id="print-wide" class="print" style="width:600px;height:16px;background:#ccc"></div>
+<div id="two" style="height:20px;margin:8px 40px;line-height:20px;overflow:hidden">The first line<br>The second line</div>
+<div id="scroller" class="list" style="height:40px;margin:8px 40px;line-height:20px;overflow-y:auto">One<br>Two<br>Three<br>Four</div>
+<p><input id="field" value="A value much wider than its narrow box" style="width:80px;font:inherit"></p>
+<div style="position:relative"><p id="under">Text under an opaque badge</p>
+<div id="badge" style="position:absolute;left:80px;top:0;width:40px;height:20px;background:#036"></div></div>
+<div style="position:relative;height:32px"><div id="first" style="position:absolute;left:40px;top:4px">Positioned first words</div>
+<div id="second" style="position:absolute;left:52px;top:10px">Positioned second words</div></div>
+<div style="position:relative;width:360px;height:32px;margin:8px 40px;transform:rotate(-0.6deg)"><div id="turned" style="position:absolute;left:0;top:4px">Turned first words</div>
+<div id="crossing" style="position:absolute;left:12px;top:10px">Turned second words</div></div>
+<p id="faint" style="color:#aaaaaa">Faint grey text</p>
+<p><span id="split" style="display:inline-block;white-space:nowrap;color:#fff;background:linear-gradient(90deg,#000 75%,#fff 75%)">White words
+that run onto a pale ground</span></p>
+<svg width="200" height="24" style="display:block;margin:0 40px"><text id="mark" x="0" y="18" fill="#cccccc">Drawn words</text></svg>
+<p id="gen"></p>
+<div id="host" style="margin:8px 40px"></div>
+<p><span class="cell" id="cell1" style="color:#aaaaaa">Cell one</span> <span class="cell" id="cell2" style="color:#aaaaaa">Cell two</span>
+<span class="cell" id="cell3" style="color:#aaaaaa">Cell three</span></p>
+<div id="menu" class="menu">A menu label that is cut</div>
+<script>document.getElementById("host").attachShadow({mode:"open"}).innerHTML='<span id="inner" style="color:#cccccc">Shadow words</span>';</script>""")
+
+
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
 PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
 PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
@@ -170,7 +247,8 @@ def write_pages(temp: Path, font: Path) -> Path:
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
-                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F)):
+                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F),
+                       ("clean", PAGE_CLEAN), ("short", PAGE_SHORT), ("bad", PAGE_BAD)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -359,6 +437,7 @@ def scenario_a(temp: Path, browser: str | None) -> str:
     _, _, channels, rows = decode_png((out / "a--alt.png").read_bytes())
     require(min(pixel(rows, channels, 60, 440)) > 200, f"A: a--alt.png at (60, 440) is {pixel(rows, channels, 60, 440)}, not light")
     check_frames(out / "a--fade.png", is_blue, True, False, "A: the fade strip's")
+    require(report.get("defects") == [], f"A: the report's defects are {report.get('defects')!r}")
     return str(report["browser"])
 
 
@@ -496,6 +575,46 @@ def scenario_h(temp: Path, browser: str | None) -> None:
     require(min(pixel(rows, channels, 60, 370)) > 200, f"H: f--fold.png at (60, 370) is {pixel(rows, channels, 60, 370)}, not light")
 
 
+def scenario_i(temp: Path, browser: str | None) -> None:
+    pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True)]
+    out = temp / "out-i"
+    code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
+    require(code == 0 and envelope.get("status") == "complete", f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    defects: list[dict[str, Any]] = envelope["result"]["defects"]
+    keys = {"id", "context", "kind", "element", "text", "count", "detail"}
+    require(all(set(item) == keys and item["id"] in ("clean", "short", "bad") for item in defects), f"I: the entries are {defects}")
+    of_clean = [item for item in defects if item["id"] == "clean"]
+    require(not of_clean, f"I: the clean page has {of_clean}")
+    short = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == "short"]
+    require(short == [("overlapped", "#line", "640x400")], f"I: the short page has {short}")
+    faults = [("overlapped", "#under"), ("overlapped", "#first"), ("overlapped", "#turned"), ("contrast", "#faint"),
+              ("contrast", "#split"), ("contrast", "#mark"), ("contrast", "#gen::before"), ("contrast", "#host >>> #inner"),
+              ("contrast", "#cell1"), ("clipped", "#two"), ("clipped", "#field")]
+    screen = [*faults, ("overflow", "#wide"), ("overflow", "#rail")]
+    wanted = [(kind, element, context) for context, found in (
+        ("640x400", screen), ("640x400 in state open", [*screen, ("clipped", "#menu")]),
+        ("640x400 in print", [*faults, ("overflow", "#print-wide"), ("clipped", "#scroller")])) for kind, element in found]
+    bad = [item for item in defects if item["id"] == "bad"]
+    got = [(item["kind"], item["element"], item["context"]) for item in bad]
+    require(sorted(got) == sorted(wanted), f"I: missing {sorted(set(wanted) - set(got))}, extra {sorted(set(got) - set(wanted))}, in {bad}")
+    for item in bad:
+        element, detail = item["element"], item["detail"]
+        require(item["count"] == (3 if element == "#cell1" else 1), f"I: the count of {element} is {item}")
+        require(element != "#under" or "#badge" in detail, f"I: the covered text's detail is {item}")
+        require(element != "#faint" or detail == "2.3:1, needs 4.5:1", f"I: the faint text's detail is {item}")
+    listing = sorted(path.name for path in out.iterdir())
+    require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf"]),
+            f"I: out holds {listing}")
+    look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
+    width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())
+    require((width, height) == (look_width, look_height), f"I: bad--open.png is {width}x{height}, the look {look_width}x{look_height}")
+    left, right = 450 * channels, 510 * channels
+    changed = [y for y in range(height) if (look[y] != opened[y] if not 300 <= y < 320
+                                            else look[y][:left] != opened[y][:left] or look[y][right:] != opened[y][right:])]
+    require(not changed, f"I: bad--open.png differs from the look outside the menu in rows {changed[:5]}")
+    require(any(has_dark(opened[y], channels, 450, 510) for y in range(300, 320)), "I: the menu shows no dark ink")
+
+
 def exercise(browser: str | None, font: str | None) -> str:
     face = find_font(font)
     with tempfile.TemporaryDirectory(prefix="canon-capture-exercise-", ignore_cleanup_errors=True) as temporary:
@@ -509,6 +628,7 @@ def exercise(browser: str | None, font: str | None) -> str:
         scenario_f(temp, browser)
         scenario_g(temp, browser)
         scenario_h(temp, browser)
+        scenario_i(temp, browser)
     return product
 
 

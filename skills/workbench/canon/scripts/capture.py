@@ -2317,10 +2317,37 @@ class Layout:
                 return item
         return node
 
-    def scroller(self, node: Node) -> tuple[Node, Box] | None:
-        """The nearest box that scrolls the node up and down and has room to, and where it shows what it holds."""
+    def scroller(self, node: Node, own: bool = True) -> tuple[Node, Box] | None:
+        """The nearest box that scrolls the node up and down and has room to, and where it shows what it holds.
+
+        `own` lets that box be the node itself; without it, the box found is one that moves the node.
+        """
         return next(((item, rect) for item, rect, _, down, _, _ in self.clips(node)
-                     if down in ("auto", "scroll") and item.scroll[3] - item.client[3] > 1), None)
+                     if (own or item is not node) and down in ("auto", "scroll") and item.scroll[3] - item.client[3] > 1), None)
+
+    def stays(self, node: Node, carrier: Node | None) -> bool:
+        """Whether a positioned box keeps its place while the covered line's list scrolls.
+
+        No box scrolls it, or the nearest that does is `carrier`, which moves the covering box with it, or it is
+        `sticky` and its own `top` or `bottom` offset holds it at that edge of its list's view.
+        """
+        moved = self.scroller(node, own=False)
+        if moved is None or moved[0] is carrier:
+            return True
+        port, view = moved
+        style = node.style
+        assert style and port.style
+        if style["position"] != "sticky":
+            return False
+        size, unit = self.scale(port), self.unit(node)
+        # An offset is measured from inside the list's padding.
+        first = view[1] + pixels(port.style["padding-top"]) * size
+        last = view[3] - pixels(port.style["padding-bottom"]) * size
+        for side, at, edge, inward in (("top", 1, first, 1), ("bottom", 3, last, -1)):
+            offset = css_length(style[side], (last - first) / unit)
+            if offset is not None and abs(node.bounds[at] - edge - inward * offset * unit) <= 1:
+                return True
+        return False
 
     def scrolls_clear(self, line: Line, pinned: Node, scroller: Node, view: Box, top: float, bottom: float) -> bool:
         """Whether scrolling the line's own box, the page, or both brings the whole line into view, clear of a box from
@@ -2376,7 +2403,7 @@ class Layout:
             elif pinned.style["bottom"] != "auto":
                 bottom = last - pixels(pinned.style["bottom"]) * self.unit(pinned)
                 top = bottom - tall
-        if (own and not held and self.docked(line, pinned, own[1], (pinned.bounds[0], top, pinned.bounds[2], bottom))
+        if (own and not held and self.docked(line, pinned, own, (pinned.bounds[0], top, pinned.bounds[2], bottom))
                 and self.scrolls_clear(line, pinned, own[0], own[1], top, bottom)):
             return True
         if pinned.style["position"] == "absolute":  # it moves with the page, so only the line's own box could clear it
@@ -2386,13 +2413,18 @@ class Layout:
         below = max(0, y1 - last) <= min(travel, y0 - bottom)
         return above or below
 
-    def docked(self, line: Line, pinned: Node, view: Box, box: Box) -> bool:
+    def docked(self, line: Line, pinned: Node, own: tuple[Node, Box], box: Box) -> bool:
         """Whether the box stands at the top or bottom of where a scroller shows the line, as a bar it is laid out to clear.
 
-        The gap to that edge is less than the box's own height and three of the line's glyph boxes. Another such box
-        between the two, itself at that edge, fills its part of the gap.
+        `own` is that scroller and where it shows the line. The gap to that edge is less than the box's own height and
+        three of the line's glyph boxes. A positioned box between the two, itself at that edge, fills its part of the
+        gap when it keeps its place while the line scrolls and overlaps the box beside it within the scroller's width.
         """
         assert pinned.style
+        scroller, view = own
+        beside = self.scroller(pinned, own=False)
+        # A box that scrolls the covering box, and not the line's list, moves both it and what stands by it.
+        carrier = beside[0] if beside and beside[0] is not scroller else None
         if pinned.style["position"] == "fixed":
             shown = meet(view, (0, 0, self.width, self.height))
             if shown is None:
@@ -2401,27 +2433,32 @@ class Layout:
         others = [node.bounds for node in self.nodes
                   if node.style and node.style["position"] in ("fixed", "sticky", "absolute") and not undisplayed(node)
                   and pinned not in node.chain() and node not in pinned.chain() and node not in line.node.chain()
-                  and (self.paints(node) or node.words)]
+                  and (self.paints(node) or node.words) and self.stays(node, carrier)]
         glyphs = 3 * (line.box[3] - line.box[1])
-        known: dict[tuple[Box, bool], bool] = {}
 
-        def at_edge(box: Box, down: bool) -> bool:
-            if (box, down) not in known:
-                middle = (box[1] + box[3]) / 2
-                low, high = (box[3], view[3]) if down else (view[1], box[1])
-                # Only what lies further towards the edge, so that no two boxes hold each other there.
-                spans = sorted((max(other[1], low), min(other[3], high)) for other in others
-                               if min(other[2], box[2]) - max(other[0], box[0]) > 1
-                               and (other[1] >= middle and other[3] > box[3] if down else other[3] <= middle and other[1] < box[1])
-                               and at_edge(other, down))
-                gap, filled = max(0.0, high - low), low
-                for start, stop in spans:
-                    gap -= max(0.0, stop - max(start, filled))
-                    filled = max(filled, stop)
-                known[(box, down)] = gap < box[3] - box[1] and gap < glyphs
-            return known[(box, down)]
+        def rests(box: Box, down: bool, standing: list[Box]) -> bool:
+            middle = (box[1] + box[3]) / 2
+            low, high = (box[3], view[3]) if down else (view[1], box[1])
+            # Only what lies further towards the edge, so that no two boxes hold each other there.
+            spans = sorted((max(other[1], low), min(other[3], high)) for other in standing
+                           if min(other[2], box[2], view[2]) - max(other[0], box[0], view[0]) > 1
+                           and (other[1] >= middle and other[3] > box[3] if down else other[3] <= middle and other[1] < box[1]))
+            gap, filled = max(0.0, high - low), low
+            for start, stop in spans:
+                gap -= max(0.0, stop - max(start, filled))
+                filled = max(filled, stop)
+            return gap < box[3] - box[1] and gap < glyphs
 
-        return at_edge(box, True) or at_edge(box, False)
+        def at_edge(down: bool) -> bool:
+            # Judged from the edge inwards, so that what a box may rest on is judged before it, however many there are.
+            standing: list[Box] = []
+            for other in sorted((other for other in others if (other[3] > box[3] if down else other[1] < box[1])),
+                                key=lambda other: -other[3] if down else other[1]):
+                if rests(other, down, standing):
+                    standing.append(other)
+            return rests(box, down, standing)
+
+        return at_edge(True) or at_edge(False)
 
     def under_new(self, line: Line) -> bool:
         """Whether the line lies under an out-of-flow box or scrim that this state shows and the look does not."""

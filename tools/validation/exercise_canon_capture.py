@@ -366,6 +366,22 @@ def slip(part: str, height: int, count: int, room: int, *bars: str) -> str:
     return f'<div class="frame" style="height:{height}px"><div class="list">{named_lines(part, count)}{spacer}</div>{boxes}</div>'
 
 
+def boxed(style: str) -> str:
+    return f'<div class="bar" style="{style}"></div>'
+
+
+def listed(rows: str, boxes: str, style: str = "") -> str:
+    """A frame whose list of 20 px rows scrolls, under boxes of any place and size."""
+    return f'<div class="frame" style="height:160px"><div class="list" style="{style}">{rows}</div>{boxes}</div>'
+
+
+def placed_lines(part: str) -> str:
+    """Lines named as `named_lines` names them, each positioned where its row would lie."""
+    lines = "".join(f'<div id="{part}{number}" class="{part}{number}" style="position:absolute;top:{20 * number - 20}px">'
+                    f"Line {number} of the text</div>" for number in range(1, 13))
+    return f'<div style="position:relative;height:240px">{lines}</div>'
+
+
 PAGE_LEAF = print_page("leaf", """@page{size:640px 400px;margin:48px}
 #foot{position:fixed;left:0;right:0;bottom:0;height:30px;line-height:30px;background:#222;color:#fff}
 table{width:400px;border-collapse:collapse}
@@ -393,6 +409,7 @@ PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
 .frame{position:relative;width:300px;height:60px;margin:8px 40px;overflow:hidden}
 .column{position:absolute;left:0;top:0}
 .list{height:100%;overflow-y:auto}
+.aside>div{position:sticky;left:0}
 .bar{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222}""", """<div class="frame"><div class="column"><div>One</div><div>Two</div><div>Three</div><div id="fourth" class="a">Four</div></div></div>
 <div class="frame"><div style="transform:translateY(0)"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div></div>
 <div class="frame"><div style="position:absolute;top:100%">A caption waiting below its frame</div></div>
@@ -408,7 +425,19 @@ PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
                          # A stray box, a tall card and a box as far from the edge as it is high, then a composer and stacked bars.
                          + slip("t", 160, 12, 0, "top:60px;bottom:auto") + slip("u", 200, 14, 0, "top:60px;bottom:auto;height:80px")
                          + slip("v", 160, 12, 60, "bottom:20px") + slip("w", 156, 12, 60, "bottom:16px")
-                         + slip("x", 180, 12, 80, "height:40px", "bottom:40px;height:40px"))
+                         + slip("x", 180, 12, 80, "height:40px", "bottom:40px;height:40px")
+                         # A stray box over rows that move with their list, or beside it, is no nearer an edge for them.
+                         + listed(placed_lines("y"), boxed("top:60px;bottom:auto"))
+                         + listed(f'<div class="aside">{named_lines("z", 12)}</div>', boxed("top:60px;bottom:auto"))
+                         + listed(named_lines("m", 12), "".join(boxed(f"right:auto;width:100px;top:{20 * number}px;bottom:auto")
+                                                                for number in range(8)) + boxed("top:60px;bottom:auto"),
+                                  "margin-left:120px")
+                         # A bar that rests at the foot of its list holds the box above it there.
+                         + listed(named_lines("o", 12) + '<div style="height:20px"></div>'
+                                  '<div style="position:sticky;bottom:0;height:20px;background:#222"></div>', boxed("bottom:20px"))
+                         # Hundreds of boxes, one below the other, under a docked bar.
+                         + listed(named_lines("p", 12) + '<div style="height:60px"></div>',
+                                  boxed("") + "".join(boxed(f"top:{160 + 20 * number}px;bottom:auto") for number in range(700))))
 PAGE_APP = defect_page("app", """body{line-height:20px}
 .list{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}
 #bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222}
@@ -922,7 +951,8 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("rows", expected("640x400", overflow="fixed-link sticky-link plain column cut sum second-column aside",
                           clipped="ended", contrast="veiled")),
         ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled")),
-        ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7", contrast="small middle")),
+        ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7 y4 z4 m4",
+                           contrast="small middle")),
         ("app", expected("640x400", overlapped="row11")),
         ("runs", expected("640x400 in print",
                           overlapped="a15 a16 a35 a36 d15 d16 e15 e16 heading span1 j17 j18 j37 j38 n4 n7 words1")),

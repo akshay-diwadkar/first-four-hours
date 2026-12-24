@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -694,6 +695,55 @@ PAGE_GROUPED = paper_page("grouped", TOP_BAR, '<div id="head"></div>' + spaced(
     + named_lines("a", 30, "td") + "</tbody></table>"))
 
 
+# Bars at the foot of the screen that no scroll position takes a page's last lines out from under.
+FOOT_BAR = "position:fixed;left:0;bottom:0;width:640px;height:40px"
+# A fixed ground under the whole page, which hides nothing.
+UNDER_PAGE = '<div style="position:fixed;inset:0;z-index:-1;background:#eef"></div>'
+PAGE_TAIL = defect_page("tail", f"""body{{padding-top:20px;line-height:20px}}
+.frame{{position:fixed;inset:6px;border:2px solid #222}}
+.bar{{{FOOT_BAR};background:#222}}
+#sheet{{display:none;height:200px}}
+html[data-capture-state=open] #sheet{{display:block}}""", f'{UNDER_PAGE}<div style="margin-left:40px">{named_lines("a", 30)}</div>'
+                        '<div class="frame"></div><div class="bar" style="bottom:40px;background:rgba(34,34,34,.995)"></div>'
+                        '<div class="bar"><div style="position:absolute;left:0;bottom:0;width:640px;height:400px;background:#222;'
+                        'visibility:hidden"></div></div><div id="sheet" class="bar"></div>')
+# A ground under the page, a list with a bar of its own, a texture over the whole screen, a small box over one line, a bar
+# that blurs what it lets through, and a toolbar that sticks under that bar.
+PAGE_FROST = defect_page("frost", SLIPS_CSS + f"""
+body{{line-height:20px;text-align:right}}
+.frame{{margin-top:0;margin-bottom:0}}
+.tool{{position:sticky;bottom:0;background:#ddd}}
+body::before{{content:"";position:fixed;inset:0;background:rgba(0,0,0,.02);z-index:2}}
+.box{{position:fixed;right:0;bottom:200px;width:8px;height:20px;background:#222}}
+#bar{{{FOOT_BAR};background:rgba(255,255,255,.8);backdrop-filter:blur(8px)}}""",
+                         UNDER_PAGE + listed(named_lines("b", 12) + '<div style="height:40px"></div>', boxed(""))
+                         + named_lines("a", 60) + '<div id="tool" class="tool">Tool words</div>'
+                         '<div class="box"></div><div id="bar"></div>')
+PAGE_RAIL = defect_page("rail", f"""body{{line-height:20px}}
+section{{height:700px;margin-left:120px}}
+.room{{height:680px}}
+.held{{position:sticky;bottom:0}}
+#mid{{margin-left:20px}}
+#under{{position:fixed;left:120px;bottom:10px}}
+#rail{{position:fixed;left:0;top:0;bottom:0;width:100px;background:#222}}
+#bar{{{FOOT_BAR};background:#222}}""", '<section><div class="room"></div><div id="early" class="held early">An early tool</div></section>'
+                        '<div id="mid" class="mid">Middle words</div>'
+                        '<section><div class="room"></div><div id="tool" class="held tool">A late tool</div></section>'
+                        '<div id="under" class="under">Words under the bar</div><div id="rail"></div><div id="bar"></div>')
+# A page that cannot scroll, though it has more below, around a list that does.
+PAGE_LOCKED = defect_page("locked", f"""html{{overflow:hidden}}
+body{{line-height:20px}}
+.list{{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}}
+#low{{position:absolute;left:320px;top:370px}}
+#far{{position:absolute;top:800px;width:1px;height:1px}}
+#bar{{{FOOT_BAR};background:#222}}""", f'<div class="list">{named_lines("a", 30)}</div>'
+                          '<div id="low">Low words</div><div id="far"></div><div id="bar"></div>')
+# A head and a foot that are pseudo-elements of one element.
+PAGE_CREST = paper_page("crest", """#crest::before,#crest::after{content:"";position:fixed;left:0;width:640px;height:40px;background:#222}
+#crest::before{top:0}
+#crest::after{bottom:0}""", named_lines("a", 40) + '<div id="crest"></div>')
+
+
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
 PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
 PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
@@ -755,7 +805,8 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("later", PAGE_LATER), ("rise", PAGE_RISE), ("deep", PAGE_DEEP), ("gap", PAGE_GAP), ("margin", PAGE_MARGIN),
                        ("padded", PAGE_PADDED), ("emptied", PAGE_EMPTIED), ("ends", PAGE_ENDS), ("least", PAGE_LEAST),
                        ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED), ("pinned", PAGE_PINNED), ("imposed", PAGE_IMPOSED),
-                       ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED)):
+                       ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED), ("tail", PAGE_TAIL), ("frost", PAGE_FROST),
+                       ("rail", PAGE_RAIL), ("locked", PAGE_LOCKED), ("crest", PAGE_CREST)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -1088,21 +1139,28 @@ def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
 
 
 PAPER = ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise", "gap", "margin", "padded", "emptied", "ends",
-         "least", "parts", "grouped", "imposed", "quirky", "rooted")
+         "least", "parts", "grouped", "imposed", "quirky", "rooted", "crest")
 
 
 def scenario_i(temp: Path, browser: str | None) -> None:
     pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
              entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
-             entry_of("pinned", states=["again"]),
-             *(entry_of(ident, pdf=True) for ident in PAPER)]
-    out = temp / "out-i"
-    code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
-    require(code == 0 and envelope.get("status") == "complete", f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
-    defects: list[dict[str, Any]] = envelope["result"]["defects"]
+             entry_of("pinned", states=["again"]), entry_of("tail", states=["open"]), entry_of("frost"), entry_of("rail"),
+             entry_of("locked")]
+    paper = [entry_of(ident, pdf=True) for ident in PAPER]
+    out, paper_out = temp / "out-i", temp / "out-i-paper"
+    specs = [(write_spec(temp, "i", pages), out), (write_spec(temp, "i-paper", paper), paper_out)]
+    # Two captures side by side, which keeps the exercise well inside its deadline.
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    defects: list[dict[str, Any]] = []
+    for code, envelope in runs:
+        require(code == 0 and envelope.get("status") == "complete",
+                f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+        defects += envelope["result"]["defects"]
     keys = {"id", "context", "kind", "element", "text", "count", "detail"}
-    idents = tuple(item["id"] for item in pages)
+    idents = tuple(item["id"] for item in [*pages, *paper])
     require(all(set(item) == keys and item["id"] in idents for item in defects), f"I: the entries are {defects}")
     mismatches: list[str] = []
     for ident, exact in (
@@ -1132,7 +1190,12 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("least", expected("640x400 in print", overlapped="a1")), ("parts", []),
         ("grouped", expected("640x400 in print", overlapped="a15 a16")),
         ("imposed", expected("640x400 in print", overlapped="a1 a19 a20 a21")),
-        ("quirky", expected("640x400 in print", overlapped="a17 a18")), ("rooted", [])):
+        ("quirky", expected("640x400 in print", overlapped="a17 a18")), ("rooted", []),
+        ("tail", expected("640x400", overlapped="a27 a28 a29 a30")
+         + expected("640x400 in state open", overlapped="a27 a28 a29 a30")),
+        ("frost", expected("640x400", contrast="a60 tool")), ("rail", expected("640x400", overlapped="mid tool under")),
+        ("locked", expected("640x400", overlapped="low")),
+        ("crest", expected("640x400 in print", overlapped="a1 a2 a19 a20 a21 a22 a39 a40"))):
         found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
         if sorted(found) != sorted(exact):
             mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
@@ -1158,8 +1221,10 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
                                "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
                                "ground.pdf", "slips.png", "app.png", "deep.png", "pinned.png", "pinned--again.png",
-                               *(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf"))]),
+                               "tail.png", "tail--open.png", "frost.png", "rail.png", "locked.png"]),
             f"I: out holds {listing}")
+    listing = sorted(path.name for path in paper_out.iterdir())
+    require(listing == sorted(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf")), f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
     width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())
     require((width, height) == (look_width, look_height), f"I: bad--open.png is {width}x{height}, the look {look_width}x{look_height}")

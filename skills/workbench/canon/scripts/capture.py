@@ -213,7 +213,7 @@ DEFECT_STYLES = (
     "zoom", "-webkit-text-stroke-width", "-webkit-text-stroke-color", "stroke-width", "stroke-opacity", "mask-image",
     "mix-blend-mode", "margin-top", "margin-left", "left", "right", "text-indent", "letter-spacing", "word-spacing",
     "text-transform", "font-variant-caps", "page", "break-before", "break-after", "break-inside", "text-align",
-    "line-height", "orphans", "widows", "box-decoration-break", "-webkit-box-decoration-break",
+    "line-height", "orphans", "widows", "box-decoration-break", "-webkit-box-decoration-break", "z-index",
 )
 # Boxes a page break moves whole.
 REPLACED = ("img", "video", "canvas", "iframe", "object", "embed", "input", "select", "textarea", "svg")
@@ -526,6 +526,8 @@ FADE_CSS = ("".join(
                        ("blend", "mix-blend-mode:normal;isolation:isolate"))
     for suffix, pseudo in (("", ""), ("-before", "::before"), ("-after", "::after")))
     + marked_rule("fade", "opacity-placeholder", "opacity:1", "::placeholder"))
+# A box that blurs what lies behind it would leave no ink to find.
+SHARP_CSS = probe_rule(important("backdrop-filter:none"))
 # The parts of a marked element that carry a text of their own, and the selectors that paint each.
 INK_PARTS = (("element", ("", "::first-letter", "::first-line")), ("before", ("::before",)), ("after", ("::after",)),
              ("marker", ("::marker",)), ("placeholder", ("::placeholder",)))
@@ -683,6 +685,73 @@ ANALYSE_TILE = r"""
     return { worst, covered };
   });
   return { lines, meets };
+})
+"""
+# Marks every element that lies in none of the fixed boxes `chosen`, shadow roots included.
+TAG_OUTSIDE = r"""
+((chosen) => {
+  const held = new Set(chosen);
+  const inside = (element) => {
+    for (let at = element; at; at = at.assignedSlot || at.parentElement || at.getRootNode().host) {
+      if ((at.getAttribute("data-ffh-fixed") || "").split(" ").some((token) => held.has(token))) return true;
+    }
+    return false;
+  };
+  const roots = [document];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (!inside(element)) window.__ffhProbe.tag(element, "data-ffh-flow", "1");
+    }
+  }
+})
+"""
+# From a picture of the fixed boxes alone, whose alpha is what they hide: null for a line that some offset leaves wholly
+# free of them, else the offsets to judge it at, each with all that is hidden there. An offset is how far down the boxes
+# are set against the line. A stretch is as in `ANALYSE_TILE`, and no stretch may be hidden at an offset by more than a
+# twentieth of full opacity above the most hidden one where that one is hidden least.
+FIND_HIDDEN = r"""
+(async (asked) => {
+  const bytes = Uint8Array.from(atob(asked.picture), (character) => character.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }), { colorSpaceConversion: "none" });
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0);
+  const across = bitmap.width, down = bitmap.height, wide = across + 1;
+  const data = context.getImageData(0, 0, across, down).data;
+  const sums = new Float64Array(wide * (down + 1));  // the alpha above and to the left of each corner
+  for (let y = 0; y < down; y += 1) {
+    let row = 0;
+    for (let x = 0; x < across; x += 1) {
+      row += data[4 * (y * across + x) + 3];
+      sums[(y + 1) * wide + x + 1] = sums[y * wide + x + 1] + row;
+    }
+  }
+  const over = (x0, y0, x1, y1) => sums[y1 * wide + x1] - sums[y0 * wide + x1] - sums[y1 * wide + x0] + sums[y0 * wide + x0];
+  return asked.lines.map(({ box: [x0, y0, x1, y1], step, span: [first, last] }) => {
+    const width = x1 - x0;
+    const count = Math.max(1, Math.round(width / step));
+    const found = [];
+    let least = Infinity;
+    for (let offset = first; offset <= last; offset += 1) {
+      const top = Math.max(0, y0 - offset), bottom = Math.min(down, y1 - offset);
+      let most = 0, all = 0;
+      for (let at = 0; at < count; at += 1) {
+        const left = Math.max(0, x0 + Math.ceil(at * width / count));
+        const right = Math.min(across, x0 + Math.ceil((at + 1) * width / count));
+        if (right <= left || bottom <= top) continue;
+        const sum = over(left, top, right, bottom);
+        all += sum;
+        most = Math.max(most, sum / (255 * (right - left) * (bottom - top)));
+      }
+      if (!all) return null;
+      found.push([offset, most, all]);
+      least = Math.min(least, most);
+    }
+    return found.filter(([, most]) => most <= least + 0.05).map(([offset, , all]) => [offset, all]);
+  });
 })
 """
 # The area of each kind of page the document prints on: the page's size less its margins, cascaded from the @page rules
@@ -1348,6 +1417,7 @@ class Node:
     client: Box = (0, 0, 0, 0)
     scroll: Box = (0, 0, 0, 0)
     paint: int = 0
+    stacks: bool = False  # whether its box is a stacking context
     # Each run's text, box, paint order, style, text node, and where its last visible character ends in that node's text.
     runs: list[tuple[str, Box, int, dict[str, str], int, int]] = field(default_factory=list)
 
@@ -1656,7 +1726,7 @@ class Layout:
         self.holding: set[Node] = set()  # what holds a text waiting off the page in a moved row
         self.readable: list[Line] = []  # every line a reader could see, whether or not the page's edges leave it
         self.sighted: dict[Node, bool] = {}  # whether any line in a box is in sight
-        self.followed: dict[tuple[Node, int], bool] = {}  # whether a sticky box stays at its edge once scrolled so far
+        self.shifts: dict[tuple[Node, int], float] = {}  # how far a sticky box moves once its box is scrolled so far
         self.dented: set[Node] = set()  # what holds a text its indent carried out of sight
         self.block_runs: dict[Node, list[Box]] | None = None
         tree = page.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
@@ -1728,6 +1798,7 @@ class Layout:
         pseudo = nodes.get("pseudoType", {})
         first_letters = {index for index, value in zip(pseudo.get("index", []), pseudo.get("value", []))
                          if self.strings[value] == "first-letter"}
+        stacking = set(layout["stackingContexts"]["index"])
         for at, index in enumerate(layout["nodeIndex"]):
             backend = nodes["backendNodeId"][index]
             node = self.by_backend.get(backend) or self.text_owner.get(backend)
@@ -1741,6 +1812,7 @@ class Layout:
             if text < 0:
                 if backend in self.by_backend and node.style is None:
                     node.index, node.style, node.paint = index, style, layout["paintOrders"][at]
+                    node.stacks = at in stacking
                     node.bounds = box_of(layout["bounds"][at])
                     node.client = tuple(layout["clientRects"][at] or (0, 0, 0, 0))
                     node.scroll = tuple(layout["scrollRects"][at] or (0, 0, 0, 0))
@@ -1817,6 +1889,7 @@ class Layout:
             self.propagated.append(body)
             source = body
         self.wide = self.printing or not (source and source.style and source.style["overflow-x"] in ("hidden", "clip"))
+        self.locked = bool(source and source.style and source.style["overflow-y"] in ("hidden", "clip"))
         self.rtl = bool(root and root.style and root.style["direction"] == "rtl")
 
     def path(self, node: Node) -> str:
@@ -2562,8 +2635,12 @@ class Layout:
     def follows(self, node: Node, travel: float) -> bool:
         """Whether a box resting at an edge moves `travel` px down with that edge, as it does until its natural place, or
         the end of the box that contains it, passes the edge once its list has scrolled that far."""
+        return abs(self.shifted(node, travel) - travel) <= 1
+
+    def shifted(self, node: Node, travel: float) -> float:
+        """How far down a `sticky` box moves on the page once what it sticks in has scrolled `travel` px."""
         key = (node, round(travel))
-        if key not in self.followed:
+        if key not in self.shifts:
             element = node.parent if node.pseudo and node.parent else node
             handle = self.page.call("DOM.resolveNode", {"backendNodeId": element.backend})["object"]["objectId"]
 
@@ -2576,10 +2653,10 @@ class Layout:
             try:
                 self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": SHIFT_STICKY,
                                                           "arguments": [{"value": value} for value in arguments]})
-                self.followed[key] = abs(top() - rested - travel) <= 1
+                self.shifts[key] = top() - rested
             finally:
                 self.page.evaluate("window.__ffhBack?.()")
-        return self.followed[key]
+        return self.shifts[key]
 
     def scrolls_clear(self, line: Line, pinned: Node, scroller: Node, view: Box, top: float, bottom: float) -> bool:
         """Whether scrolling the line's own box, the page, or both brings the whole line into view, clear of a box from
@@ -2622,7 +2699,9 @@ class Layout:
             return False
         held = own is not None and any(item is own[0] for item, *_ in self.clips(pinned))
         top, bottom = pinned.bounds[1], pinned.bounds[3]
-        first, last, travel = 0.0, float(self.height), float(self.content[1] - self.height)
+        # The page's travel clears nothing where the line and the box are both held to the viewport.
+        held_both = self.fixed_root(line.node) is not None and self.fixed_root(pinned) is not None
+        first, last, travel = 0.0, float(self.height), 0.0 if held_both else float(self.content[1] - self.height)
         if pinned.style["position"] == "sticky":
             port = next((item for item in pinned.chain() if item is not pinned and item.style and item not in self.propagated
                          and item.style["overflow-y"] != "visible"), None)
@@ -2845,14 +2924,49 @@ class Layout:
                 or node.tag in ("img", "video", "canvas", "iframe", "object", "embed", "svg", "input", "textarea", "select",
                                 "rect", "circle", "ellipse", "path", "polygon", "image"))
 
+    def sunk(self, node: Node) -> bool:
+        """Whether a negative `z-index` takes effect on the box: it positions the box, or the box is a flex or grid item."""
+        style = node.style
+        if style is None or not node.stacks or not style["z-index"].startswith("-"):
+            return False
+        outer = next((item.style for item in node.chain() if item is not node and item.style), None)
+        return style["position"] != "static" or bool(outer and re.search("flex|grid", outer["display"]))
+
+    def lies_over(self, node: Node, paint: int, line: Line) -> bool:
+        """Whether what `node` paints, which the snapshot numbers `paint`, lies over the line.
+
+        The snapshot numbers a box with a negative `z-index` after the text of its stacking context, though Chrome paints
+        it before. Such a box lies under every line there, save one that itself lies in such a box within that context.
+        """
+        for box in node.chain():
+            if not self.sunk(box):
+                continue
+            context = next((item for item in box.chain() if item is not box and item.stacks), None)
+            if ((context is None or context in line.node.chain())
+                    and not any(self.sunk(item) for item in takewhile(lambda item: item is not context, line.node.chain()))):
+                return False
+        return (paint, node.order) > (line.paint, line.node.order)
+
     def cover(self, line: Line, x: float, y: float, nodes: list[Node], by: float = 0) -> Node | None:
-        """The topmost box of `nodes`, set `by` px lower, painted above the line at a point."""
+        """The box of `nodes`, set `by` px lower, painted above the line at a point: the topmost that can hide it alone,
+        and only where there is none the topmost."""
         above = [node for node in nodes
-                 if (node.paint, node.order) > (line.paint, line.node.order)
-                 and node.bounds[0] <= x < node.bounds[2] and node.bounds[1] + by <= y < node.bounds[3] + by
+                 if node.bounds[0] <= x < node.bounds[2] and node.bounds[1] + by <= y < node.bounds[3] + by
+                 and self.lies_over(node, node.paint, line)
                  and node not in line.node.chain() and self.paints(node) and not undisplayed(node)
                  and not self.out_of_sight(node)]
-        return max(above, key=lambda node: (node.paint, node.order), default=None)
+        solid = [node for node in above if self.hides_alone(node)]
+        return max(solid or above, key=lambda node: (node.paint, node.order), default=None)
+
+    def hides_alone(self, node: Node) -> bool:
+        """Whether nothing fades the box and it is replaced content, or has a picture or an opaque colour as its ground."""
+        style = node.style
+        if style is None or opacity_of(node) < 1:
+            return False
+        ground = style["background-color"]
+        parts = rgba(ground)
+        opaque = parts[3] >= 1 if parts else ground != "transparent" and "/" not in ground
+        return opaque or style["background-image"] != "none" or not node.pseudo and node.tag in REPLACED
 
     def own_block(self, cover: Node, line: Line) -> bool:
         """Whether what covers a line is inline text of the same block, whose tight leading is a typographic choice."""
@@ -2860,8 +2974,9 @@ class Layout:
 
     def analyse(self, shot: Any, texts: list[tuple[Line, tuple[int, int, int, int]]], meeting: list[tuple[Line, Line, Box]],
                 extra: str = "", ground: bool = True, drawn: list[tuple[Line, tuple[int, int, int, int]]] | None = None,
-                ) -> tuple[list[tuple[Line, Point, dict[str, Any]]], set[tuple[Line, Line, Box]]]:
-        """Render the areas the texts occupy, `extra` added to every render, and judge each line and meeting pair.
+                sharp: str = "") -> tuple[list[tuple[Line, Point, dict[str, Any]]], set[tuple[Line, Line, Box]]]:
+        """Render the areas the texts occupy, `extra` added to every render and `sharp` to those that find the ink, and
+        judge each line and meeting pair.
 
         `drawn` holds every text the renders show where that is more than the texts judged. Returns each judged line
         with its tile's origin and result, and the pairs whose letters meet.
@@ -2892,16 +3007,16 @@ class Layout:
             unfilled = [index for index, tile in enumerate(tiles) if any(line.colour is None for line, _ in tile)]
             if unfilled:
                 render("page", "", unfilled)
-        render("inkBlack", ink_css("#000"), every)
-        render("inkWhite", ink_css("#fff"), every)
+        render("inkBlack", ink_css("#000") + sharp, every)
+        render("inkWhite", ink_css("#fff") + sharp, every)
         render("black", thick_text("#000"), every)
         render("white", thick_text("#fff"), every)
         if ground:
             render("ground", GROUND_CSS, every, True)
         faded = [index for index, tile in enumerate(tiles) if any(line.faded for line, _ in tile)]
         if faded:
-            render("inkFullBlack", ink_css("#000") + FADE_CSS, faded)
-            render("inkFullWhite", ink_css("#fff") + FADE_CSS, faded)
+            render("inkFullBlack", ink_css("#000") + FADE_CSS + sharp, faded)
+            render("inkFullWhite", ink_css("#fff") + FADE_CSS + sharp, faded)
             render("fullBlack", thick_text("#000") + FADE_CSS, faded)
             render("fullWhite", thick_text("#fff") + FADE_CSS, faded)
         tile_of = {line: index for index, tile in enumerate(tiles) for line, _ in tile}
@@ -2916,7 +3031,7 @@ class Layout:
                       if any(groups[line.node] == group for under, over, _ in met for line in (under, over))]
             outlines = sorted({line.outline for line, _ in texts if line.outline and groups.get(line.node) == group})
             for shade, colour in (("Black", "#000"), ("White", "#fff")):
-                render(f"ink{group}{shade}", ink_css(colour) + one_ink_css(group, colour, outlines) + FADE_CSS, wanted)
+                render(f"ink{group}{shade}", ink_css(colour) + one_ink_css(group, colour, outlines) + FADE_CSS + sharp, wanted)
         near: dict[int, list[tuple[Line, tuple[int, int, int, int]]]] = {}  # texts by the 64 px bands they reach
         beside = [(line, (math.floor(line.seen[0]), math.floor(line.seen[1]), math.ceil(line.seen[2]), math.ceil(line.seen[3])))
                   for line in self.elsewhere if line.seen]
@@ -3007,22 +3122,28 @@ class Layout:
                 if cover is None or not (self.cleared(line, cover) or self.own_block(cover, line)):
                     by = self.path(cover) if cover else "another element"
                     covered.append(("overlapped", line.node, f"under {by}", None))
-            large = line.size >= 23.99 or line.size >= 18.65 and pixels(line.style["font-weight"]) >= 700
-            need = 3 if large else 4.5
-            worst = painted.get(line, result["worst"]) if painted else result["worst"]
-            if worst is None or worst >= need or disabled(line.node):
-                continue
-            if line.node not in faint or worst < faint[line.node][0]:
-                faint[line.node] = (worst, need)
+            self.weigh(faint, line, painted.get(line, result["worst"]) if painted else result["worst"])
         # A text's first overlap is the one named, so what another text prints over it comes before what covers it.
         self.found.extend(("overlapped", under.node, f"overlaps {self.path(over.node)}", None)
                           for under, over, shared in meeting
                           if (under, over, shared) in struck and under not in nothing and over not in nothing)
         self.found.extend(covered)
+        self.too_faint(faint)
+
+    def weigh(self, faint: dict[Node, tuple[float, float]], line: Line, worst: float | None) -> None:
+        """Keep in `faint` each text read below the contrast it needs, at its lowest, with that need."""
+        large = line.size >= 23.99 or line.size >= 18.65 and pixels(line.style["font-weight"]) >= 700
+        need = 3 if large else 4.5
+        if worst is None or worst >= need or disabled(line.node):
+            return
+        if line.node not in faint or worst < faint[line.node][0]:
+            faint[line.node] = (worst, need)
+
+    def too_faint(self, faint: dict[Node, tuple[float, float]]) -> None:
         for node, (worst, need) in faint.items():
             self.found.append(("contrast", node, f"{math.floor(worst * 10 + 1e-9) / 10:.1f}:1, needs {need:g}:1", None))
 
-    def painted(self, shot: Any) -> None:
+    def painted(self, shot: Any, restore: Callable[[str, dict[str, Any]], None]) -> None:
         """Find text printed over text, painted-over text and too-faint text from renders of the areas text occupies."""
         page = (0, 0, self.content[0], self.content[1])
         texts: list[tuple[Line, tuple[int, int, int, int]]] = []
@@ -3042,8 +3163,175 @@ class Layout:
                 self.paged(shot, texts, boxes)
             else:
                 self.judge(shot, texts, self.meeting, self.nodes)
+            if not self.printing:
+                self.never_clear(shot, texts, restore)
         finally:
             self.page.evaluate("window.__ffhProbe.done()")
+
+    def never_clear(self, shot: Any, texts: list[tuple[Line, tuple[int, int, int, int]]],
+                    restore: Callable[[str, dict[str, Any]], None]) -> None:
+        """Judge each of the page's texts that no scroll position brings clear of the fixed boxes above it, where those
+        hide it least. The page is never scrolled for this: the boxes are set against the text in its place.
+        """
+        new = set(self.new_boxes)
+        fixed = [node for node in self.nodes if node.style and self.fixed_root(node) is node and not undisplayed(node)
+                 and not self.out_of_sight(node)]
+        boxes = [node for node in fixed if not any(item in new for item in node.chain())]
+        if not boxes:
+            return
+        # What a state newly shows is left out, with all it holds: the look is not judged with it.
+        excused = [node for node in fixed if node not in boxes]
+        excused += [node for node in self.new_boxes if node not in excused and self.fixed_root(node) is not None]
+        flow = [item for item in texts if self.fixed_root(item[0].node) is None]
+        sets: dict[tuple[int, ...], list[tuple[Line, tuple[int, int, int, int], tuple[int, int]]]] = {}
+        for line, box in flow:
+            above = tuple(index for index, node in enumerate(boxes) if self.lies_over(node, node.paint, line))
+            span = self.offsets(line) if above and not self.under_new(line) else None
+            if span:
+                sets.setdefault(above, []).append((line, box, span))
+        if not sets:
+            return
+        # A box that sticks to the page stands elsewhere once the page has scrolled.
+        stuck = [node for node in self.nodes if node.style and node.style["position"] == "sticky"
+                 and (node.style["top"], node.style["bottom"]) != ("auto", "auto") and self.fixed_root(node) is None
+                 and self.scroll_container(node) is None and not undisplayed(node)]
+        for index, node in enumerate([*boxes, *excused, *stuck]):
+            self.mark(node, "fixed", str(index))
+        hidden = "".join(self.fixed_rule(len(boxes) + index, node, "opacity:0") for index, node in enumerate(excused))
+        x, y = round(self.scrolled[0]), round(self.scrolled[1])
+        pending: list[tuple[tuple[Line, tuple[int, int, int, int]], dict[int, float]]] = []
+        try:
+            self.page.call("Emulation.setDefaultBackgroundColorOverride", {"color": {"r": 0, "g": 0, "b": 0, "a": 0}})
+            for above, members in sets.items():
+                self.show_alone(boxes, above, hidden)
+                asked = [{"box": [box[0] - x, box[1] - y, box[2] - x, box[3] - y], "step": max(8, line.box[3] - line.box[1]),
+                          "span": span} for line, box, span in members]
+                asking = {"picture": shot(x, y, self.width, self.height), "lines": asked}
+                answers = self.page.evaluate(f"({FIND_HIDDEN})({json.dumps(asking)})")
+                pending += [((line, box), dict(found)) for (line, box, _), found in zip(members, answers) if found]
+        finally:
+            restore("Emulation.setDefaultBackgroundColorOverride", {})
+        held = [node for node in self.nodes if node.style and self.fixed_root(node) in boxes
+                and not any(item in new for item in node.chain())]
+        inside = set(held)
+        own: list[tuple[Line, tuple[int, int, int, int]]] = []
+        for line in self.lines:
+            if line.seen and line.node in inside:
+                left, right = max(0, math.floor(line.seen[0])), min(self.content[0], math.ceil(line.seen[2]))
+                if right > left:
+                    own.append((line, (left, math.floor(line.seen[1]), right, math.ceil(line.seen[3]))))
+        faint: dict[Node, tuple[float, float]] = {}
+        # Lines in a box that sticks to the page are judged apart, with that box alone of those left in its place.
+        apart: dict[tuple[Node, ...], list[tuple[tuple[Line, tuple[int, int, int, int]], dict[int, float]]]] = {}
+        for item, takes in pending:
+            apart.setdefault(tuple(box for box in stuck if box in item[0].node.chain()), []).append((item, takes))
+        for holders, waiting in apart.items():
+            gone = [(index, box) for index, box in enumerate(stuck, len(boxes) + len(excused)) if box not in holders]
+            left_out = hidden + "".join(self.leave_out(index, box, boxes) for index, box in gone)
+            shown = [item for item in flow if not any(box in item[0].node.chain() for _, box in gone)]
+            while waiting:
+                offset = self.shared_offset([takes for _, takes in waiting])
+                lines = [item for item, takes in waiting if offset in takes]
+                waiting = [(item, takes) for item, takes in waiting if offset not in takes]
+                self.judge_at(shot, offset, lines, shown, own, boxes, held, left_out, faint)
+        self.too_faint(faint)
+
+    def offsets(self, line: Line) -> tuple[int, int] | None:
+        """The first and last offset at which the line is whole on the screen: how far down the fixed boxes then lie
+        against it, once the page and the boxes around the line that scroll it have brought it there. None where no
+        scroll position shows it whole.
+        """
+        top, bottom = line.box[1], line.box[3]
+        if bottom - top > self.height:
+            return None
+        low = high = 0.0
+        for item, view in self.scrollers(line.node):
+            size = self.scale(item)
+            done, room = item.scroll[1] * size, (item.scroll[3] - item.client[3]) * size
+            low, high = max(low - done, bottom - view[3] - 0.5), min(high + room - done, top - view[1] + 0.5)
+        if low > high:
+            return None
+        at = self.scrolled[1]
+        # A lock that comes with what a state newly shows is that box's, not the page's.
+        if not self.locked or self.new_boxes:
+            stuck = [item for item in line.node.chain()
+                     if item.style and item.style["position"] == "sticky" and self.scroll_container(item) is None]
+            ends = []
+            for end in (-at, max(0.0, self.content[1] - self.height) - at):
+                held = max((self.shifted(item, end) for item in stuck), key=abs, default=0.0) if abs(end) > 1 else 0.0
+                ends.append(end - held)
+            low, high = low + ends[0], high + ends[1]
+        first = math.ceil(max(low, bottom - self.height - at) - 0.5)
+        last = math.floor(min(high, top - at) + 0.5)
+        return (first, last) if first <= last else None
+
+    def shared_offset(self, pending: list[dict[int, float]]) -> int:
+        """An offset for the line that runs out of them first: one most other lines take too, and of those one that hides
+        the least of them all."""
+        def standing(offset: int) -> tuple[int, float]:
+            found = [takes[offset] for takes in pending if offset in takes]
+            return -len(found), sum(found)
+
+        ranked = {offset: standing(offset) for offset in min(pending, key=max)}
+        best = min(ranked.values())
+        alike = [offset for offset, value in ranked.items() if value == best]
+        return alike[len(alike) // 2]  # the middle one, clear of the boxes' edges
+
+    def leave_out(self, index: int, box: Node, boxes: list[Node]) -> str:
+        """Rules that take the box marked `index` out of the renders, but none of the fixed boxes it holds."""
+        within = [at for at, item in enumerate(boxes) if box in item.chain()]
+        if not within:
+            return self.fixed_rule(index, box, "opacity:0")
+        return (self.fixed_rule(index, box, "visibility:hidden")
+                + "".join(self.fixed_rule(at, boxes[at], "visibility:visible") for at in within))
+
+    def show_alone(self, boxes: list[Node], above: tuple[int, ...], hidden: str) -> None:
+        """Leave on the page only the boxes `above` of the marked fixed ones, on no ground."""
+        self.page.evaluate("window.__ffhProbe.untag('data-ffh-flow')")
+        self.page.evaluate(f"({TAG_OUTSIDE})({json.dumps([str(index) for index in above if not boxes[index].pseudo])})")
+        rules = (marked_rule("flow", "1", "visibility:hidden", "", "::before", "::after", "::marker")
+                 + marked_rule("flow", "1", "background:transparent", ":is(html,body)")
+                 + "".join(self.fixed_rule(index, boxes[index], "visibility:visible") for index in above))
+        self.page.evaluate(f"window.__ffhProbe.mode({json.dumps(rules + hidden)}, false)")
+
+    def judge_at(self, shot: Any, offset: int, met: list[tuple[Line, tuple[int, int, int, int]]],
+                 flow: list[tuple[Line, tuple[int, int, int, int]]], own: list[tuple[Line, tuple[int, int, int, int]]],
+                 boxes: list[Node], held: list[Node], hidden: str, faint: dict[Node, tuple[float, float]]) -> None:
+        """Render the fixed boxes `offset` px lower and record what they then do to the texts `met`."""
+        shifted = self.lowered(own, offset)
+        pairs: list[tuple[Line, Line, Box]] = []
+        for one, _ in met:
+            for other, _ in shifted:
+                shared = meet(one.seen, other.seen) if one.seen and other.seen else None
+                if (shared and shared[2] - shared[0] > 2 and shared[3] - shared[1] > 2
+                        and self.lies_over(other.node, other.paint, one)):
+                    pairs.append((one, other, shared))
+        results, struck = self.analyse(shot, met + shifted, pairs, self.moves(boxes, offset) + hidden,
+                                       drawn=flow + shifted, sharp=SHARP_CSS)
+        self.vanished.update(line.node for line, _, result in results
+                             if line.faded and result["worst"] is not None and result["worst"] < 1.05)
+        for under, over, shared in pairs:
+            if (under, over, shared) in struck and under.node not in self.vanished and over.node not in self.vanished:
+                self.found.append(("overlapped", under.node, f"overlaps {self.path(over.node)}", None))
+        asked = {line for line, _ in met}
+        covered: list[tuple[Line, Point]] = []
+        for line, origin, result in results:
+            if line not in asked:
+                continue
+            if result["covered"] and line.node not in self.vanished:
+                covered.append((line, (result["covered"][0] + origin[0], result["covered"][1] + origin[1])))
+            self.weigh(faint, line, result["worst"])
+        if not covered:
+            return
+        # What covers a line with every fixed box taken away is the matter of the judgement at rest.
+        rows = {line for line, _ in covered}
+        bare = "".join(self.fixed_rule(index, box, "opacity:0") for index, box in enumerate(boxes)) + hidden
+        rest, _ = self.analyse(shot, [item for item in met if item[0] in rows], [], bare, drawn=flow, sharp=SHARP_CSS)
+        otherwise = {line for line, _, result in rest if result["covered"]}
+        for line, (x, y) in covered:
+            cover = None if line in otherwise else self.cover(line, x, y, held, offset)
+            if cover is not None:
+                self.found.append(("overlapped", line.node, f"under {self.path(cover)}", None))
 
     def paged(self, shot: Any, texts: list[tuple[Line, tuple[int, int, int, int]]], boxes: list[Node]) -> None:
         """A fixed box prints on every page: judge the page's text without it, then against every page.
@@ -3069,7 +3357,7 @@ class Layout:
         self.judge(shot, flow, [pair for pair in self.meeting
                                 if all(self.fixed_root(line.node) is None for line in pair[:2])],
                    [node for node in self.nodes if self.fixed_root(node) is None],
-                   f"[data-ffh-fixed]{SURE}{{opacity:0!important}}",
+                   "".join(self.fixed_rule(index, box, "opacity:0") for index, box in enumerate(boxes)),
                    painted=self.in_place(shot, flow, moving, boxes, list(extents.values()), pages))
         self.judge(shot, own, [pair for pair in self.meeting if pair[0] in in_place and pair[1] in in_place], self.nodes,
                    drawn=texts)
@@ -3118,8 +3406,7 @@ class Layout:
                  extents: dict[Node, Box]) -> None:
         """Compare the words of each table head and foot where the pages the table runs on to repeat them."""
         away = {box for box in boxes if self.misplaced(box)}
-        hidden = "".join(f'[data-ffh-fixed="{index}"]{SURE}{{opacity:0!important}}'
-                         for index, box in enumerate(boxes) if box in away)
+        hidden = "".join(self.fixed_rule(index, box, "opacity:0") for index, box in enumerate(boxes) if box in away)
         moving = [item for item in moving if self.fixed_root(item[0].node) not in away]
         held = [node for node in held if self.fixed_root(node) not in away]
         extents = {box: extent for box, extent in extents.items() if box not in away}
@@ -3451,7 +3738,7 @@ class Layout:
                 read.setdefault((page.top, tuple(spared)), []).append(item)
         worst: dict[Line, float] = {}
         for (offset, left_out), lines in read.items():
-            hidden = "".join(f'[data-ffh-fixed="{index}"]{SURE}{{opacity:0!important}}' for index in left_out)
+            hidden = "".join(self.fixed_rule(index, boxes[index], "opacity:0") for index in left_out)
             gone = [boxes[index] for index in left_out]
             shown = [item for item in own if self.fixed_root(item[0].node) not in gone]
             results, _ = self.analyse(shot, lines, [], self.moves(boxes, offset) + hidden,
@@ -3459,6 +3746,10 @@ class Layout:
             # A line wholly covered shows no ratio here and keeps the one read without the boxes.
             worst.update((line, result["worst"]) for line, _, result in results if result["worst"] is not None)
         return worst
+
+    def fixed_rule(self, index: int, box: Node, declarations: str) -> str:
+        """A rule for the fixed box marked `index`: for the pseudo-element itself where the box is one."""
+        return marked_rule("fixed", str(index), declarations, f"::{box.pseudo}" if box.pseudo else "")
 
     def moves(self, boxes: list[Node], offset: float) -> str:
         """Rules that set the marked fixed boxes `offset` px down the page."""
@@ -3470,8 +3761,10 @@ class Layout:
             # A fixed box moved out of the viewport can paint over text it lies under. An absolute one at the same
             # place does not, and lies at the same place where no ancestor is positioned.
             positioned = any(item.style and item.style["position"] != "static" for item in node.chain() if item is not node)
-            position = "" if positioned else "position:absolute!important;"
-            rules += f'[data-ffh-fixed="{index}"]{SURE}{{{position}translate:{x} calc({y} + {offset}px)!important}}'
+            position = "" if positioned else "position:absolute;"
+            # On screen, a box made absolute stays behind where the page has scrolled itself.
+            down = offset if positioned or self.printing else offset + self.scrolled[1]
+            rules += self.fixed_rule(index, node, f"{position}translate:{x} calc({y} + {down}px)")
         return rules
 
     def lowered(self, texts: list[tuple[Line, tuple[int, int, int, int]]], offset: float,
@@ -3637,7 +3930,7 @@ class Capturer:
             layout.overflows()
             layout.boxes()
             layout.text_over_text()
-            layout.painted(shot)
+            layout.painted(shot, self.restore)
             return layout.faults()
         except (CaptureError, EntryProblem):
             raise

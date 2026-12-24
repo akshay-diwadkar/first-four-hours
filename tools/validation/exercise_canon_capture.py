@@ -422,12 +422,13 @@ PAGE_SHEET = print_page("sheet", """@page{margin:48px}
 <div class="lines"><div id="opening" style="padding-left:460px">Opening</div>{text_lines(3)}</div>""")
 
 
-PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
+SLIPS_CSS = """body{line-height:20px}
 .frame{position:relative;width:300px;height:60px;margin:8px 40px;overflow:hidden}
 .column{position:absolute;left:0;top:0}
 .list{height:100%;overflow-y:auto}
 .aside>div{position:sticky;left:0}
-.bar{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222}""", """<div class="frame"><div class="column"><div>One</div><div>Two</div><div>Three</div><div id="fourth" class="a">Four</div></div></div>
+.bar{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222}"""
+PAGE_SLIPS = defect_page("slips", SLIPS_CSS, """<div class="frame"><div class="column"><div>One</div><div>Two</div><div>Three</div><div id="fourth" class="a">Four</div></div></div>
 <div class="frame"><div style="transform:translateY(0)"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div></div>
 <div class="frame"><div style="position:absolute;top:100%">A caption waiting below its frame</div></div>
 <div class="frame"><div class="list"><div>One</div><div>Two</div><div>Three</div><div>Four</div><div style="height:20px"></div></div>
@@ -480,6 +481,44 @@ PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
                          # Hundreds of boxes, one below the other, under a docked bar.
                          + listed(named_lines("p", 12) + '<div style="height:60px"></div>',
                                   boxed("") + "".join(boxed(f"top:{160 + 20 * number}px;bottom:auto") for number in range(700))))
+def mained(rows: str, boxes: str, after: str = "") -> str:
+    """A frame whose list fills a box that scrolls it, under boxes outside both."""
+    return (f'<div class="frame" style="height:160px"><div style="position:relative;height:160px;overflow-y:auto">'
+            f'<div class="list">{rows}</div>{after}<div style="height:200px"></div></div>{boxes}</div>')
+
+
+def scroll_box(height: int, boxes: str) -> str:
+    """An unpainted box at the foot of its frame that scrolls boxes of its own."""
+    return (f'<div style="position:absolute;left:0;right:0;bottom:0;height:{height}px;overflow-y:auto">{boxes}'
+            '<div style="height:200px"></div></div>')
+
+
+# A sticky bar rests where its list scrolled would have it, however its offsets are declared; only the covered line's list,
+# and a box that does not scroll that list, ask for it to be held.
+PINNED_STUCK = f'<div style="position:sticky;height:20px;{PAINT};bottom:0!important;transition:bottom 1s!important"></div>'
+PAGE_PINNED = defect_page("pinned", SLIPS_CSS + """
+@layer kept{.layered{position:sticky!important;bottom:0!important}#tailed::after{bottom:0!important}}
+.layered{height:20px;background:#222}
+.layered[style],:root:has(> head > style ~ style) .layered{background:none}
+#tailed::after{content:"";display:block;position:sticky;height:20px;background:#222}""",
+                          listed(footing("a", PINNED_STUCK), boxed("bottom:20px"))
+                          + listed(footing("b", '<div class="layered"></div>'), boxed("bottom:20px"))
+                          + listed(footing("c", ""), boxed("bottom:20px"), ident="tailed")
+                          + listed(f"<section>{named_lines('d', 7)}{PINNED_STUCK}</section>" + named_lines("dx", 12),
+                                   boxed("bottom:20px"))
+                          + mained(footing("e", FOOT_STUCK), boxed("bottom:20px"))
+                          + mained(named_lines("f", 12) + '<div style="height:60px"></div>', boxed("bottom:20px"),
+                                   boxed("top:140px;bottom:auto"))
+                          + mained(footing("g", FOOT_STUCK), boxed("top:60px;bottom:auto"))
+                          + mained(f"<section>{named_lines('h', 7)}{FOOT_STUCK}</section>" + named_lines("hx", 12),
+                                   boxed("bottom:20px"))
+                          + mained(named_lines("i", 12) + '<div style="height:60px"></div>', boxed("bottom:20px"),
+                                   stuck("bottom:0;height:20px", f'<div style="height:20px;{PAINT}"></div>'))
+                          # The box that moves the covering box asks for nothing; one that scrolls by itself does.
+                          + listed(named_lines("j", 12) + '<div style="height:60px"></div>',
+                                   scroll_box(80, boxed("top:60px;bottom:auto") + boxed("top:40px;bottom:auto")))
+                          + listed(named_lines("k", 12) + '<div style="height:40px"></div>',
+                                   boxed("bottom:20px") + scroll_box(20, boxed("top:0;bottom:auto"))))
 PAGE_APP = defect_page("app", """body{line-height:20px}
 .list{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}
 #bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222}
@@ -613,6 +652,22 @@ PAGE_ENDS = ending_page("ends", "body{margin-bottom:8px}\nsection{break-after:pa
 PAGE_LEAST = ending_page("least", "@media print{body{min-height:100vh}}", margined(20, 100))
 
 
+# Margins that a layer or a `style` attribute holds important end a document no differently.
+PAGE_IMPOSED = ending_page("imposed", """@layer kept{.outer{margin-bottom:40px!important}.inner::after{margin-bottom:40px!important}}
+.inner::after{content:"";display:block}""", f'<div class="outer"><div class="inner" style="margin-bottom:40px!important">'
+                           f'{named_lines("a", 40)}</div></div>')
+
+
+def undeclared(page: str) -> str:
+    """The page without its doctype."""
+    return page.replace("<!doctype html>\n", "", 1)
+
+
+SCROLLING_BODY = "html,body{overflow:hidden}html{margin-top:44px}body{margin-bottom:40px}"
+PAGE_QUIRKY = undeclared(ending_page("quirky", SCROLLING_BODY, margined(18, 200)))
+PAGE_ROOTED = undeclared(ending_page("rooted", SCROLLING_BODY.replace("44px", "40px"), named_lines("a", 18)))
+
+
 def grouped(head: str, style: str, rows: str) -> str:
     """A table with words in a head that has a style of its own."""
     return f'<table><thead style="{style}">{worded(head, 44, "top", "th")}</thead><tbody>{rows}</tbody></table>'
@@ -699,7 +754,8 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("behind", PAGE_BEHIND), ("band", PAGE_BAND), ("snug", PAGE_SNUG),
                        ("later", PAGE_LATER), ("rise", PAGE_RISE), ("deep", PAGE_DEEP), ("gap", PAGE_GAP), ("margin", PAGE_MARGIN),
                        ("padded", PAGE_PADDED), ("emptied", PAGE_EMPTIED), ("ends", PAGE_ENDS), ("least", PAGE_LEAST),
-                       ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED)):
+                       ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED), ("pinned", PAGE_PINNED), ("imposed", PAGE_IMPOSED),
+                       ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -1032,13 +1088,14 @@ def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
 
 
 PAPER = ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise", "gap", "margin", "padded", "emptied", "ends",
-         "least", "parts", "grouped")
+         "least", "parts", "grouped", "imposed", "quirky", "rooted")
 
 
 def scenario_i(temp: Path, browser: str | None) -> None:
     pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
              entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
+             entry_of("pinned", states=["again"]),
              *(entry_of(ident, pdf=True) for ident in PAPER)]
     out = temp / "out-i"
     code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
@@ -1059,6 +1116,7 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7 y4 z4 m4 g1 g2 h1 h2 i7 l1 s4",
                            contrast="small middle")),
         ("app", expected("640x400", overlapped="row11")), ("deep", []),
+        ("pinned", expected("640x400", overlapped="d7 g4 h7 k7") + expected("640x400 in state again", overlapped="d7 g4 h7 k7")),
         ("runs", expected("640x400 in print",
                           overlapped="a15 a16 a35 a36 d15 d16 e15 e16 heading span1 j17 j18 j37 j38 n4 n7 words1")),
         ("wrap", expected("640x400 in print", overlapped="long")), ("feet", expected("640x400 in print", overlapped="foot1 foot3")),
@@ -1072,7 +1130,9 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("emptied", expected("640x400 in print", overlapped="a1 a19 a20 a21 a39 a40")),
         ("ends", expected("640x400 in print", overlapped="a1 a19 a20 b1")),
         ("least", expected("640x400 in print", overlapped="a1")), ("parts", []),
-        ("grouped", expected("640x400 in print", overlapped="a15 a16"))):
+        ("grouped", expected("640x400 in print", overlapped="a15 a16")),
+        ("imposed", expected("640x400 in print", overlapped="a1 a19 a20 a21")),
+        ("quirky", expected("640x400 in print", overlapped="a17 a18")), ("rooted", [])):
         found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
         if sorted(found) != sorted(exact):
             mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
@@ -1097,7 +1157,7 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     listing = sorted(path.name for path in out.iterdir())
     require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
                                "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
-                               "ground.pdf", "slips.png", "app.png", "deep.png",
+                               "ground.pdf", "slips.png", "app.png", "deep.png", "pinned.png", "pinned--again.png",
                                *(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf"))]),
             f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())

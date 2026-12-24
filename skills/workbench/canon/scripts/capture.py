@@ -328,31 +328,96 @@ SELECTOR_OF = r"""
     return steps.join(" > ");
   };
 """
+# The declarations a measurement sets and takes back, in the document or one of its shadow roots, which hold however the
+# page declares their properties. Each goes into a sheet the root adopts; where a computed value shows that it lost there,
+# into the element's `style` attribute, or, for a pseudo-element of the document, into a layer that a `style` element put
+# first in `head` places before every other. An `!important` in a shadow root's own rules may still win.
+OVERRIDES = r"""
+  const overrides = (root, sure) => {
+    const adopted = [...root.adoptedStyleSheets];
+    const sheets = [];
+    const undone = [];
+    let first = null;  // the `style` element in `head`, while it is there
+    const use = () => { root.adoptedStyleSheets = [...adopted, ...sheets]; };
+    const ruled = (selector, declared) =>
+      `${selector}{${declared.map(([name, value]) => `${name}:${value}!important`).join(";")}}`;
+    // Gives each [element, part, declarations] its declarations; `holds` tells from a computed value whether one did.
+    const set = (rules, holds) => {
+      const sheet = new CSSStyleSheet();
+      const styled = [];  // each element whose `style` attribute changes, with the text it had
+      let added = false;
+      sheets.push(sheet);  // listed before anything can throw, so that undoing takes this one and no other
+      undone.push(() => {
+        for (const [element, text] of styled) {
+          element.getAttribute("style");  // unless it was read, removing it leaves `style=""` behind
+          element.removeAttribute("style");
+          if (text !== null) element.setAttribute("style", text);
+        }
+        if (added) { first.remove(); first = null; }
+        sheets.splice(sheets.indexOf(sheet), 1);
+        use();
+      });
+      const targets = rules.map(([element, part, declared]) =>
+        [element, part, Object.entries(declared), selectorOf(element) + sure + part]);
+      const text = targets.map(([, , declared, selector]) => ruled(selector, declared)).join("");
+      sheet.replaceSync(text);
+      use();
+      const layered = [];
+      for (const [element, part, declared, selector] of targets) {
+        const style = getComputedStyle(element, part || null);
+        const lost = declared.filter(([name]) => !holds(style.getPropertyValue(name), name));
+        if (!lost.length) continue;
+        if (!part) {
+          styled.push([element, element.getAttribute("style")]);
+          for (const [name, value] of lost) element.style.setProperty(name, value, "important");
+        } else if (root === document) layered.push(ruled(selector, lost));
+      }
+      if (!layered.length || !document.head) return;
+      if (!first) {
+        first = document.createElement("style");
+        first.textContent = "@layer ffh-first;";
+        document.head.prepend(first);
+        added = true;
+      }
+      sheet.replaceSync(`${text}@layer ffh-first{${layered.join("")}}`);
+    };
+    return {
+      set,
+      // No transition starts on these while what is set after this changes.
+      still(targets) {
+        const none = { "transition-duration": "0s", "transition-delay": "0s" };
+        set(targets.map(([element, part]) => [element, part, none]),
+            (value) => value.split(",").every((time) => !parseFloat(time)));
+      },
+      back() {
+        while (undone.length) {
+          undone.pop()();
+          document.documentElement.getBoundingClientRect();  // taken in before the next goes, so no transition starts
+        }
+      },
+    };
+  };
+"""
 # Moves a sticky box's own offsets by `travel` px, which rests it where its list scrolled that far up would: a scroll
-# moves the edges it sticks within by as much. No attribute or scroll position changes, and `__ffhBack` undoes it.
+# moves the edges it sticks within by as much. No scroll position changes, and `__ffhBack` undoes it.
 SHIFT_STICKY = r"""
-function (sure, part, travel) {""" + SELECTOR_OF + r"""
-  const root = this.getRootNode();
-  const target = selectorOf(this) + sure + part;
-  const [still, moved] = [new CSSStyleSheet(), new CSSStyleSheet()];
-  still.replaceSync(`${target}{transition-duration:0s!important;transition-delay:0s!important}`);
+function (sure, part, travel) {""" + SELECTOR_OF + OVERRIDES + r"""
+  const held = overrides(this.getRootNode(), sure);
+  window.__ffhBack = () => held.back();
+  held.still([[this, part]]);
   const style = getComputedStyle(this, part || null);
-  const offsets = [["top", travel], ["bottom", -travel]].filter(([side]) => style[side] !== "auto")
-    .map(([side, by]) => `${side}:calc(${style[side]} + ${by}px)!important`);
-  moved.replaceSync(`${target}{${offsets.join(";")}}`);
-  const before = [...root.adoptedStyleSheets];
-  const use = (...sheets) => { root.adoptedStyleSheets = [...before, ...sheets]; return style.top; };
-  use(still);
-  use(still, moved);
-  window.__ffhBack = () => { use(still); this.getBoundingClientRect(); use(); this.getBoundingClientRect(); };
+  const was = { top: style.top, bottom: style.bottom };
+  const offsets = [["top", travel], ["bottom", -travel]].filter(([side]) => was[side] !== "auto")
+    .map(([side, by]) => [side, `calc(${was[side]} + ${by}px)`]);
+  held.set([[this, part, Object.fromEntries(offsets)]], (value, side) => value !== was[side]);
 }
 """
-# The document's height as it is and without the bottom margins that end its flow, for which Chrome prints no further
-# page: those of the last box in each block box's flow, down from the root, but not those a box holds, which a table,
-# flex, or grid box does, and one with bottom padding or a border. Chrome lays the page out without them for as long as
-# it takes to read the height, so that all else counts as Chrome counts it.
+# The bottom margins that end the document's flow, for which Chrome prints no further page: those of the last box in each
+# block box's flow, down from the root, but not those a box holds, which a table, flex, or grid box does, and one with
+# bottom padding or a border. `__ffhCut` takes them away, so that the height can be read with and without them, all else
+# counting as Chrome counts it, and `__ffhBack` leaves the page as it was.
 FLOW_END = r"""
-((sure) => {""" + SELECTOR_OF + r"""
+((sure) => {""" + SELECTOR_OF + OVERRIDES + r"""
   const block = /^(block|flow-root|list-item)$/;
   const boxed = /^(block|flow-root|list-item|table|flex|grid)$/;
   const inFlow = (style) => style.display !== "none" && style.position !== "absolute" && style.position !== "fixed"
@@ -388,24 +453,17 @@ FLOW_END = r"""
     chain.push(found);
     [at, part] = found;
   }
-  const [still, moved] = [new CSSStyleSheet(), new CSSStyleSheet()];
-  const targets = chain.map(([element, part]) => selectorOf(element) + sure + part).join(",");
-  still.replaceSync(`${targets}{transition-duration:0s!important;transition-delay:0s!important}`);
-  moved.replaceSync(`${targets}{margin-bottom:0!important}`);
-  const before = [...document.adoptedStyleSheets];
+  const held = overrides(document, sure);
   const scrolled = chain.map(([element]) => [element, element.scrollTop]);
   const [across, down] = [scrollX, scrollY];
-  const use = (...sheets) => {
-    document.adoptedStyleSheets = [...before, ...sheets];
-    return document.scrollingElement.scrollHeight;
+  window.__ffhBack = () => {
+    held.back();
+    for (const [element, top] of scrolled) if (element.scrollTop !== top) element.scrollTop = top;
+    if (scrollX !== across || scrollY !== down) scrollTo(across, down);
   };
-  const full = use(still);
-  const without = use(still, moved);
-  use(still);
-  use();
-  for (const [element, top] of scrolled) if (element.scrollTop !== top) element.scrollTop = top;
-  if (scrollX !== across || scrollY !== down) scrollTo(across, down);
-  return [full, without];
+  window.__ffhCut = () => held.set(chain.map(([element, part]) => [element, part, { "margin-bottom": "0px" }]),
+                                   (value) => value === "0px");
+  held.still(chain);
 })
 """
 
@@ -2140,8 +2198,19 @@ class Layout:
     def lowest_room(self) -> float:
         """Where the lowest thing Chrome gives room ends: the document's height without the bottom margins that end its
         flow, or a box placed out of the flow where that lies lower."""
-        full, without = self.page.evaluate(f"({FLOW_END})({json.dumps(SURE)})")
-        height = self.content[1] * without / full  # by their ratio, as a zoomed root counts these heights in its own px
+
+        def read() -> float:  # the whole document's, in every document mode, the margins of `html` and `body` included
+            return float(self.page.call("Page.getLayoutMetrics")["cssContentSize"]["height"])
+
+        try:
+            self.page.evaluate(f"({FLOW_END})({json.dumps(SURE)})")
+            full = read()
+            self.page.evaluate("window.__ffhCut()")
+            without = read()
+        finally:
+            self.page.evaluate("window.__ffhBack?.()")
+        # By their ratio, so that a page with no such margin ends where its whole-px content does; 0 ends no page.
+        height = self.content[1] * without / full if full and without else float(self.content[1])
         placed = [min([node.bounds[3], *(rect[3] for item, rect, _, down, _, _ in self.clips(node)
                                          if item is not node and down != "visible")])
                   for node in self.nodes
@@ -2441,22 +2510,29 @@ class Layout:
         """Whether a box keeps its place while the covered line's list, `listed`, scrolls its content `travel` px up, or
         down when that is negative.
 
-        Each box that scrolls it, going out to `carrier`, which moves the covering box with it, or to the page, has to
-        be kept by a holder: the node or a box around it, inside that scroller, that sticks to it and rests there. A
-        box that is not positioned counts only where such a holder keeps it.
+        Going out to `carrier`, which moves the covering box with it, or to the page, two kinds of box that scroll it ask
+        for a holder: the list, and one that does not itself scroll the list. A holder is the node or a box around it,
+        inside that scroller, that sticks to it and rests there. A box that scrolls the list moves list, line, and node
+        alike, and asks for nothing. A node no box asks about keeps its place when it is positioned, or is inside a
+        `sticky` box that keeps its place by this same rule.
         """
+        moving = {port for port, _ in self.scrollers(listed)} - {listed}  # the boxes that scroll the list
         holder = False
         for port, view in self.scrollers(node):
             if port is node:
                 continue
             if port is carrier:
                 break
+            if port in moving:
+                continue
             inside = takewhile(lambda item: item is not port, node.chain())
             if not any(self.holds(item, port, view, travel if port is listed else 0.0) for item in inside):
                 return False
             holder = True
         assert node.style
-        return holder or node.style["position"] in ("fixed", "sticky", "absolute")
+        return holder or node.style["position"] in ("fixed", "sticky", "absolute") or any(
+            item is not node and item.style is not None and item.style["position"] == "sticky"
+            and self.stays(item, carrier, listed, travel) for item in node.chain())
 
     def holds(self, node: Node, port: Node, view: Box, travel: float) -> bool:
         """Whether a box is `sticky` to `port`, rests at the top or bottom of its view by its own `top` or `bottom`
@@ -2497,12 +2573,12 @@ class Layout:
 
             rested = top()
             arguments = [SURE, f"::{node.pseudo}" if node.pseudo else "", travel / self.unit(node)]
-            self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": SHIFT_STICKY,
-                                                      "arguments": [{"value": value} for value in arguments]})
             try:
+                self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": SHIFT_STICKY,
+                                                          "arguments": [{"value": value} for value in arguments]})
                 self.followed[key] = abs(top() - rested - travel) <= 1
             finally:
-                self.page.evaluate("window.__ffhBack()")
+                self.page.evaluate("window.__ffhBack?.()")
         return self.followed[key]
 
     def scrolls_clear(self, line: Line, pinned: Node, scroller: Node, view: Box, top: float, bottom: float) -> bool:
@@ -2586,7 +2662,7 @@ class Layout:
         `own` is that scroller and where it shows the line. The gap to that edge is less than the box's own height and
         three of the line's glyph boxes. A box between the two, itself at that edge, fills its part of the gap when it
         paints or has words, keeps its place while the line scrolls clear of the box, and overlaps the box beside it
-        within the scroller's width. It is positioned, or moves with a sticky box that holds it in the line's list.
+        within the scroller's width. It is positioned, or moves with a sticky box that keeps its place by the same rule.
         """
         assert pinned.style
         scroller, view = own

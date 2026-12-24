@@ -45,6 +45,8 @@ import urllib.parse
 import urllib.request
 import zlib
 from dataclasses import dataclass, field, replace
+from functools import cached_property
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -314,6 +316,98 @@ PROBE_SHEETS = r"""
 """
 # Beats a page's own !important rules on specificity.
 SURE = ":not(#ffh-a#ffh-b#ffh-c)"
+# A selector for one element alone, among the document's style sheets or those of its shadow root.
+SELECTOR_OF = r"""
+  const selectorOf = (element) => {
+    const root = element.getRootNode();
+    const steps = [];
+    const nth = (one, among) => `*:nth-child(${[...among].indexOf(one) + 1})`;
+    let at = element;
+    for (; at.parentElement; at = at.parentElement) steps.unshift(nth(at, at.parentElement.children));
+    steps.unshift(root === document ? ":root" : `:host > ${nth(at, root.children)}`);
+    return steps.join(" > ");
+  };
+"""
+# Moves a sticky box's own offsets by `travel` px, which rests it where its list scrolled that far up would: a scroll
+# moves the edges it sticks within by as much. No attribute or scroll position changes, and `__ffhBack` undoes it.
+SHIFT_STICKY = r"""
+function (sure, part, travel) {""" + SELECTOR_OF + r"""
+  const root = this.getRootNode();
+  const target = selectorOf(this) + sure + part;
+  const [still, moved] = [new CSSStyleSheet(), new CSSStyleSheet()];
+  still.replaceSync(`${target}{transition-duration:0s!important;transition-delay:0s!important}`);
+  const style = getComputedStyle(this, part || null);
+  const offsets = [["top", travel], ["bottom", -travel]].filter(([side]) => style[side] !== "auto")
+    .map(([side, by]) => `${side}:calc(${style[side]} + ${by}px)!important`);
+  moved.replaceSync(`${target}{${offsets.join(";")}}`);
+  const before = [...root.adoptedStyleSheets];
+  const use = (...sheets) => { root.adoptedStyleSheets = [...before, ...sheets]; return style.top; };
+  use(still);
+  use(still, moved);
+  window.__ffhBack = () => { use(still); this.getBoundingClientRect(); use(); this.getBoundingClientRect(); };
+}
+"""
+# The document's height as it is and without the bottom margins that end its flow, for which Chrome prints no further
+# page: those of the last box in each block box's flow, down from the root, but not those a box holds, which a table,
+# flex, or grid box does, and one with bottom padding or a border. Chrome lays the page out without them for as long as
+# it takes to read the height, so that all else counts as Chrome counts it.
+FLOW_END = r"""
+((sure) => {""" + SELECTOR_OF + r"""
+  const block = /^(block|flow-root|list-item)$/;
+  const boxed = /^(block|flow-root|list-item|table|flex|grid)$/;
+  const inFlow = (style) => style.display !== "none" && style.position !== "absolute" && style.position !== "fixed"
+    && style.float === "none";
+  // The last box in the element's flow, as an element or one of its pseudo-elements: none where a line ends it.
+  const lastIn = (element) => {
+    const generated = (part) => {
+      const style = getComputedStyle(element, part);
+      if (style.content === "none" || style.content === "normal" || !inFlow(style)) return undefined;
+      return boxed.test(style.display) ? [element, part] : null;
+    };
+    const after = generated("::after");
+    if (after !== undefined) return after;
+    for (const node of [...element.childNodes].reverse()) {
+      if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) return null;
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const style = getComputedStyle(node);
+      if (!inFlow(style)) continue;
+      if (style.display === "contents") return lastIn(node);
+      return boxed.test(style.display) ? [node, ""] : null;
+    }
+    return generated("::before") || null;
+  };
+  // Whether the last margin in a box passes out of it, to end the flow where the box does.
+  const open = (element) => {
+    const style = getComputedStyle(element);
+    return block.test(style.display) && !parseFloat(style.paddingBottom) && !parseFloat(style.borderBottomWidth);
+  };
+  const chain = [[document.documentElement, ""]];
+  for (let [at, part] = chain[0]; !part && !at.shadowRoot && open(at);) {
+    const found = lastIn(at);
+    if (!found) break;
+    chain.push(found);
+    [at, part] = found;
+  }
+  const [still, moved] = [new CSSStyleSheet(), new CSSStyleSheet()];
+  const targets = chain.map(([element, part]) => selectorOf(element) + sure + part).join(",");
+  still.replaceSync(`${targets}{transition-duration:0s!important;transition-delay:0s!important}`);
+  moved.replaceSync(`${targets}{margin-bottom:0!important}`);
+  const before = [...document.adoptedStyleSheets];
+  const scrolled = chain.map(([element]) => [element, element.scrollTop]);
+  const [across, down] = [scrollX, scrollY];
+  const use = (...sheets) => {
+    document.adoptedStyleSheets = [...before, ...sheets];
+    return document.scrollingElement.scrollHeight;
+  };
+  const full = use(still);
+  const without = use(still, moved);
+  use(still);
+  use();
+  for (const [element, top] of scrolled) if (element.scrollTop !== top) element.scrollTop = top;
+  if (scrollX !== across || scrollY !== down) scrollTo(across, down);
+  return [full, without];
+})
+"""
 
 
 def probe_rule(declarations: str, *suffixes: str) -> str:
@@ -1504,6 +1598,7 @@ class Layout:
         self.holding: set[Node] = set()  # what holds a text waiting off the page in a moved row
         self.readable: list[Line] = []  # every line a reader could see, whether or not the page's edges leave it
         self.sighted: dict[Node, bool] = {}  # whether any line in a box is in sight
+        self.followed: dict[tuple[Node, int], bool] = {}  # whether a sticky box stays at its edge once scrolled so far
         self.dented: set[Node] = set()  # what holds a text its indent carried out of sight
         self.block_runs: dict[Node, list[Box]] | None = None
         tree = page.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
@@ -1519,6 +1614,8 @@ class Layout:
                 self.add(child, None, 0)
         self.attach(snapshot)
         self.read_root()
+        # In print, where the last page ends.
+        self.flow_end = self.lowest_room() if printing else float(self.content[1])
         self.breaks = self.page_breaks() if printing else []
 
     def add(self, raw: dict[str, Any], parent: Node | None, tree: int) -> None:
@@ -2040,6 +2137,17 @@ class Layout:
         items = node.chain() if node else iter(())
         return next((item.style["page"] for item in items if item.style and item.style["page"] not in ("", "auto")), "")
 
+    def lowest_room(self) -> float:
+        """Where the lowest thing Chrome gives room ends: the document's height without the bottom margins that end its
+        flow, or a box placed out of the flow where that lies lower."""
+        full, without = self.page.evaluate(f"({FLOW_END})({json.dumps(SURE)})")
+        height = self.content[1] * without / full  # by their ratio, as a zoomed root counts these heights in its own px
+        placed = [min([node.bounds[3], *(rect[3] for item, rect, _, down, _, _ in self.clips(node)
+                                         if item is not node and down != "visible")])
+                  for node in self.nodes
+                  if node.style and node.style["position"] == "absolute" and self.fixed_root(node) is None]
+        return min(float(self.content[1]), max([height, *placed]))
+
     def page_breaks(self) -> list[float]:
         """Where a new page is forced, by a break or a change of page name, down the laid-out document."""
         found: list[float] = []
@@ -2055,7 +2163,7 @@ class Layout:
                 found.append(node.bounds[3])
         breaks: list[float] = []
         for value in sorted(found):
-            if 1 < value < self.content[1] - 1 and (not breaks or value - breaks[-1] > 1):
+            if 1 < value < self.flow_end - 1 and (not breaks or value - breaks[-1] > 1):
                 breaks.append(value)
         return breaks
 
@@ -2078,7 +2186,7 @@ class Layout:
             return True
         area, end = (self.width, self.height), self.boundary()
         if self.fixed_root(node) is not None:  # on every page: judged wherever this area is printed on
-            return not self.later_pass() or self.content[1] > end + 1
+            return not self.later_pass() or self.flow_end > end + 1
         later = self.pages.named.get(self.page_name(node), self.pages.named[""])
         if not self.later_pass():
             return box[1] < end - 1 or area == later
@@ -2317,28 +2425,47 @@ class Layout:
                 return item
         return node
 
+    def scrollers(self, node: Node) -> Iterator[tuple[Node, Box]]:
+        """Each box that scrolls the node up and down and has room to, nearest first, and where it shows what it holds."""
+        return ((item, rect) for item, rect, _, down, _, _ in self.clips(node)
+                if down in ("auto", "scroll") and item.scroll[3] - item.client[3] > 1)
+
     def scroller(self, node: Node, own: bool = True) -> tuple[Node, Box] | None:
         """The nearest box that scrolls the node up and down and has room to, and where it shows what it holds.
 
         `own` lets that box be the node itself; without it, the box found is one that moves the node.
         """
-        return next(((item, rect) for item, rect, _, down, _, _ in self.clips(node)
-                     if (own or item is not node) and down in ("auto", "scroll") and item.scroll[3] - item.client[3] > 1), None)
+        return next((found for found in self.scrollers(node) if own or found[0] is not node), None)
 
-    def stays(self, node: Node, carrier: Node | None) -> bool:
-        """Whether a positioned box keeps its place while the covered line's list scrolls.
+    def stays(self, node: Node, carrier: Node | None, listed: Node, travel: float) -> bool:
+        """Whether a box keeps its place while the covered line's list, `listed`, scrolls its content `travel` px up, or
+        down when that is negative.
 
-        No box scrolls it, or the nearest that does is `carrier`, which moves the covering box with it, or it is
-        `sticky` and its own `top` or `bottom` offset holds it at that edge of its list's view.
+        Each box that scrolls it, going out to `carrier`, which moves the covering box with it, or to the page, has to
+        be kept by a holder: the node or a box around it, inside that scroller, that sticks to it and rests there. A
+        box that is not positioned counts only where such a holder keeps it.
         """
-        moved = self.scroller(node, own=False)
-        if moved is None or moved[0] is carrier:
-            return True
-        port, view = moved
+        holder = False
+        for port, view in self.scrollers(node):
+            if port is node:
+                continue
+            if port is carrier:
+                break
+            inside = takewhile(lambda item: item is not port, node.chain())
+            if not any(self.holds(item, port, view, travel if port is listed else 0.0) for item in inside):
+                return False
+            holder = True
+        assert node.style
+        return holder or node.style["position"] in ("fixed", "sticky", "absolute")
+
+    def holds(self, node: Node, port: Node, view: Box, travel: float) -> bool:
+        """Whether a box is `sticky` to `port`, rests at the top or bottom of its view by its own `top` or `bottom`
+        offset, and still does once `port` has scrolled its content `travel` px up, or down when that is negative.
+        """
         style = node.style
-        assert style and port.style
-        if style["position"] != "sticky":
+        if style is None or style["position"] != "sticky" or self.scroll_container(node) is not port:
             return False
+        assert port.style
         size, unit = self.scale(port), self.unit(node)
         # An offset is measured from inside the list's padding.
         first = view[1] + pixels(port.style["padding-top"]) * size
@@ -2346,8 +2473,37 @@ class Layout:
         for side, at, edge, inward in (("top", 1, first, 1), ("bottom", 3, last, -1)):
             offset = css_length(style[side], (last - first) / unit)
             if offset is not None and abs(node.bounds[at] - edge - inward * offset * unit) <= 1:
-                return True
+                return abs(travel) <= 1 or self.follows(node, travel)
         return False
+
+    def scroll_container(self, node: Node) -> Node | None:
+        """The box a `sticky` node sticks within: the nearest around it whose `overflow` hides or scrolls, with room to
+        scroll or without. `clip` makes none."""
+        return next((item for item in node.chain() if item is not node and item.style and item not in self.propagated
+                     and item.style["display"] not in ("inline", "contents")
+                     and any(item.style[f"overflow-{axis}"] in ("hidden", "auto", "scroll") for axis in "xy")), None)
+
+    def follows(self, node: Node, travel: float) -> bool:
+        """Whether a box resting at an edge moves `travel` px down with that edge, as it does until its natural place, or
+        the end of the box that contains it, passes the edge once its list has scrolled that far."""
+        key = (node, round(travel))
+        if key not in self.followed:
+            element = node.parent if node.pseudo and node.parent else node
+            handle = self.page.call("DOM.resolveNode", {"backendNodeId": element.backend})["object"]["objectId"]
+
+            def top() -> float:
+                model = self.page.call("DOM.getBoxModel", {"backendNodeId": node.backend})["model"]
+                return float(min(model["border"][1::2]))
+
+            rested = top()
+            arguments = [SURE, f"::{node.pseudo}" if node.pseudo else "", travel / self.unit(node)]
+            self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": SHIFT_STICKY,
+                                                      "arguments": [{"value": value} for value in arguments]})
+            try:
+                self.followed[key] = abs(top() - rested - travel) <= 1
+            finally:
+                self.page.evaluate("window.__ffhBack()")
+        return self.followed[key]
 
     def scrolls_clear(self, line: Line, pinned: Node, scroller: Node, view: Box, top: float, bottom: float) -> bool:
         """Whether scrolling the line's own box, the page, or both brings the whole line into view, clear of a box from
@@ -2403,8 +2559,9 @@ class Layout:
             elif pinned.style["bottom"] != "auto":
                 bottom = last - pixels(pinned.style["bottom"]) * self.unit(pinned)
                 top = bottom - tall
-        if (own and not held and self.docked(line, pinned, own, (pinned.bounds[0], top, pinned.bounds[2], bottom))
-                and self.scrolls_clear(line, pinned, own[0], own[1], top, bottom)):
+        if own and not held and any(
+                self.scrolls_clear(line, pinned, own[0], own[1], first_edge, last_edge)
+                for first_edge, last_edge in self.docked(line, pinned, own, (pinned.bounds[0], top, pinned.bounds[2], bottom))):
             return True
         if pinned.style["position"] == "absolute":  # it moves with the page, so only the line's own box could clear it
             return False
@@ -2413,12 +2570,23 @@ class Layout:
         below = max(0, y1 - last) <= min(travel, y0 - bottom)
         return above or below
 
-    def docked(self, line: Line, pinned: Node, own: tuple[Node, Box], box: Box) -> bool:
-        """Whether the box stands at the top or bottom of where a scroller shows the line, as a bar it is laid out to clear.
+    @cached_property
+    def fillers(self) -> list[Node]:
+        """The boxes that can fill a gap below or above a bar: what paints or has words and is positioned or inside a
+        `sticky` box."""
+        return [node for node in self.nodes
+                if node.style and (node.style["position"] in ("fixed", "absolute")
+                                   or any(item.style and item.style["position"] == "sticky" for item in node.chain()))
+                and not undisplayed(node) and (self.paints(node) or node.words)]
+
+    def docked(self, line: Line, pinned: Node, own: tuple[Node, Box], box: Box) -> Iterator[tuple[float, float]]:
+        """The top and bottom of each bar the box makes where it stands at the top or bottom of where a scroller shows the
+        line, as a bar it is laid out to clear: itself and every bar it rests on, out to the outer side of the outermost.
 
         `own` is that scroller and where it shows the line. The gap to that edge is less than the box's own height and
-        three of the line's glyph boxes. A positioned box between the two, itself at that edge, fills its part of the
-        gap when it keeps its place while the line scrolls and overlaps the box beside it within the scroller's width.
+        three of the line's glyph boxes. A box between the two, itself at that edge, fills its part of the gap when it
+        paints or has words, keeps its place while the line scrolls clear of the box, and overlaps the box beside it
+        within the scroller's width. It is positioned, or moves with a sticky box that holds it in the line's list.
         """
         assert pinned.style
         scroller, view = own
@@ -2428,37 +2596,51 @@ class Layout:
         if pinned.style["position"] == "fixed":
             shown = meet(view, (0, 0, self.width, self.height))
             if shown is None:
-                return False
+                return
             view = shown
-        others = [node.bounds for node in self.nodes
-                  if node.style and node.style["position"] in ("fixed", "sticky", "absolute") and not undisplayed(node)
-                  and pinned not in node.chain() and node not in pinned.chain() and node not in line.node.chain()
-                  and (self.paints(node) or node.words) and self.stays(node, carrier)]
+        others = [node for node in self.fillers
+                  if pinned not in node.chain() and node not in pinned.chain() and node not in line.node.chain()]
         glyphs = 3 * (line.box[3] - line.box[1])
+        size = self.scale(scroller)
+        at, room = scroller.scroll[1] * size, (scroller.scroll[3] - scroller.client[3]) * size
 
-        def rests(box: Box, down: bool, standing: list[Box]) -> bool:
+        def rests(box: Box, down: bool, standing: list[tuple[Box, float]]) -> float | None:
+            """How far towards the edge the bar reaches that `box` makes with what it rests on, when it stands there."""
             middle = (box[1] + box[3]) / 2
             low, high = (box[3], view[3]) if down else (view[1], box[1])
             # Only what lies further towards the edge, so that no two boxes hold each other there.
-            spans = sorted((max(other[1], low), min(other[3], high)) for other in standing
+            spans = sorted((max(other[1], low), min(other[3], high), reach) for other, reach in standing
                            if min(other[2], box[2], view[2]) - max(other[0], box[0], view[0]) > 1
                            and (other[1] >= middle and other[3] > box[3] if down else other[3] <= middle and other[1] < box[1]))
             gap, filled = max(0.0, high - low), low
-            for start, stop in spans:
+            reached = box[3] if down else box[1]
+            for start, stop, reach in spans:
                 gap -= max(0.0, stop - max(start, filled))
                 filled = max(filled, stop)
-            return gap < box[3] - box[1] and gap < glyphs
+                if stop > start:
+                    reached = max(reached, reach) if down else min(reached, reach)
+            return reached if gap < box[3] - box[1] and gap < glyphs else None
 
-        def at_edge(down: bool) -> bool:
+        def at_edge(down: bool) -> float | None:
+            # The list scrolls the line out from the box: content up for a bar at the foot, down for one at the head.
+            travel = (max(0.0, min(line.box[3] - box[1], room - at)) if down
+                      else -max(0.0, min(box[3] - line.box[1], at)))
             # Judged from the edge inwards, so that what a box may rest on is judged before it, however many there are.
-            standing: list[Box] = []
-            for other in sorted((other for other in others if (other[3] > box[3] if down else other[1] < box[1])),
-                                key=lambda other: -other[3] if down else other[1]):
-                if rests(other, down, standing):
-                    standing.append(other)
+            standing: list[tuple[Box, float]] = []
+            for other in sorted((other for other in others
+                                 if (other.bounds[3] > box[3] if down else other.bounds[1] < box[1])),
+                                key=lambda other: -other.bounds[3] if down else other.bounds[1]):
+                if self.stays(other, carrier, scroller, travel):
+                    reach = rests(other.bounds, down, standing)
+                    if reach is not None:
+                        standing.append((other.bounds, reach))
             return rests(box, down, standing)
 
-        return at_edge(True) or at_edge(False)
+        # The foot and the head are judged apart, each with its own stack.
+        for down in (True, False):
+            reach = at_edge(down)
+            if reach is not None:
+                yield (box[1], reach) if down else (reach, box[3])
 
     def under_new(self, line: Line) -> bool:
         """Whether the line lies under an out-of-flow box or scrim that this state shows and the look does not."""
@@ -2825,7 +3007,7 @@ class Layout:
 
     def elsewhere_on(self, number: int, page: Page) -> tuple[bool, bool]:
         """Whether a box's part below the area, and its part above it, print on this page too."""
-        return number > 0 or self.later_pass(), page.last < self.content[1] - 0.5
+        return number > 0 or self.later_pass(), page.last < self.flow_end - 0.5
 
     def against(self, shot: Any, words: list[tuple[Line, tuple[int, int, int, int]]], page: Page, top: float,
                 also: tuple[bool, bool], flow: list[tuple[Line, tuple[int, int, int, int]]],
@@ -2872,7 +3054,7 @@ class Layout:
                 continue
             chain = list(line.node.chain())
             for part, table in zip(chain, chain[1:]):
-                if part.tag in ("thead", "tfoot") and table.tag == "table" and part.style:
+                if table.tag == "table" and part in (self.repeating(table, "top"), self.repeating(table, "bottom")):
                     words.setdefault((table, part), []).append(
                         (line, (math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]), math.ceil(box[3]))))
         for (table, part), lines in words.items():
@@ -2903,7 +3085,7 @@ class Layout:
         """Where down the document a page's top would lie for the table's head or foot to stand where `page` repeats it."""
         if table.bounds[1] >= page.last - 0.5 or table.parent is None:
             return None
-        if part.tag == "thead":  # repeated at the top of each page the table continues onto
+        if part is self.repeating(table, "top"):  # repeated at the top of each page the table continues onto
             if not table.bounds[1] < page.first - 0.5 < table.bounds[3] - 1:
                 return None
             return part.bounds[1] - self.head_room(table.parent, page.first)
@@ -2911,7 +3093,7 @@ class Layout:
             return None
         rows = [row for row in self.nodes if row.tag == "tr" and row.style and not undisplayed(row)
                 and next((item for item in row.chain() if item.tag == "table"), None) is table
-                and not self.in_table_part(row, table, "thead", "tfoot")]
+                and not self.in_repeat(row, table)]
         if any(row.bounds[1] < page.last - 0.5 and row.bounds[3] > page.last + 0.5 for row in rows):  # inside a row
             foot = self.end - self.foot_room(table.parent) - (part.bounds[3] - part.bounds[1])
         else:
@@ -2928,10 +3110,11 @@ class Layout:
         page two starts at the first line or box left over from page one.
         """
         atoms = self.atoms()
-        starts = [0.0, *self.breaks, float(self.content[1])]
+        starts = [0.0, *self.breaks, self.flow_end]
         pages: list[Page] = []
         for at, (start, end) in enumerate(zip(starts, starts[1:])):
-            inside = [atom for atom in atoms if start - 0.5 <= atom.top < end - 0.5]
+            # A box that holds a margin ending the flow reaches past where the last page ends.
+            inside = [replace(atom, bottom=min(atom.bottom, self.flow_end)) for atom in atoms if start - 0.5 <= atom.top < end - 0.5]
             top = first = start
             if not at and self.later_pass():
                 left = [atom for atom in inside if atom.left_over]
@@ -3083,7 +3266,7 @@ class Layout:
                 cut = atom.top
         for item in atom.node.chain():  # a table or cloned box whose first content does not fit moves whole
             if ((item.tag == "table" or cloned(item)) and first + 0.5 < item.bounds[1] < cut and not any(
-                    other.top < cut - 0.5 and item in other.node.chain() and not self.in_table_part(other.node, item, "thead")
+                    other.top < cut - 0.5 and item in other.node.chain() and not self.in_repeat(other.node, item, "top")
                     for other in atoms)):
                 cut = item.bounds[1]
         kept = [node for node in self.nodes if node.style and not node.pseudo and not node.svg and not undisplayed(node)
@@ -3105,14 +3288,23 @@ class Layout:
                 return cut
             cut = back
 
-    def in_table_part(self, node: Node, table: Node, *tags: str) -> bool:
-        chain = set(node.chain())
-        return any(child.tag in tags and child in chain for child in table.children)
+    def repeating(self, table: Node, side: str) -> Node | None:
+        """The head (`top`) or foot (`bottom`) that each page of a table repeats: the first of its children laid out as
+        one, whatever its tag, where it avoids a break inside it."""
+        group = "table-header-group" if side == "top" else "table-footer-group"
+        part = next((child for child in table.children if child.style and child.style["display"] == group), None)
+        return part if part and part.style and part.style["break-inside"] in ("avoid", "avoid-page") else None
 
-    def repeat_depth(self, table: Node, tag: str) -> float:
+    def in_repeat(self, node: Node, table: Node, *sides: str) -> bool:
+        """Whether the node is in a part of the table that each page repeats, at one of `sides` or else at either."""
+        chain = set(node.chain())
+        return any(self.repeating(table, side) in chain for side in sides or ("top", "bottom"))
+
+    def repeat_depth(self, table: Node, side: str) -> float:
         """How deep the head or foot is that each page of a table repeats: none where it is over a quarter of a page."""
-        heights = (child.bounds[3] - child.bounds[1] for child in table.children if child.tag == tag and child.style)
-        return sum(height for height in heights if height <= self.height / 4 + 0.5)
+        part = self.repeating(table, side)
+        height = part.bounds[3] - part.bounds[1] if part else 0.0
+        return height if height <= self.height / 4 + 0.5 else 0.0
 
     def clone_depth(self, node: Node, side: str) -> float:
         assert node.style
@@ -3124,8 +3316,8 @@ class Layout:
         for item in node.chain():
             if item.bounds[1] >= cut - 0.5:
                 continue
-            if item.tag == "table" and not self.in_table_part(node, item, "thead", "tfoot"):
-                room += self.repeat_depth(item, "thead")
+            if item.tag == "table" and not self.in_repeat(node, item):
+                room += self.repeat_depth(item, "top")
             elif cloned(item):
                 room += self.clone_depth(item, "top")
         return room
@@ -3134,8 +3326,8 @@ class Layout:
         """How much of a page's foot is taken by what the boxes around `node` repeat on each page they are on."""
         room = 0.0
         for item in node.chain():
-            if item.tag == "table" and not self.in_table_part(node, item, "thead", "tfoot"):
-                room += self.repeat_depth(item, "tfoot")
+            if item.tag == "table" and not self.in_repeat(node, item):
+                room += self.repeat_depth(item, "bottom")
             elif cloned(item):
                 room += self.clone_depth(item, "bottom")
         return room
@@ -3148,13 +3340,13 @@ class Layout:
         """
         bottom = (part[1] + part[3]) / 2 > self.height / 2
         reach = self.height - part[1] if bottom else part[3]
-        side, repeats = ("bottom", "tfoot") if bottom else ("top", "thead")
+        side = "bottom" if bottom else "top"
         for item in node.chain():
             if cloned(item) and self.clone_depth(item, side) >= reach - 0.5:
                 return True
-            if (item.tag == "table" and not self.in_table_part(node, item, "thead", "tfoot")
+            if (item.tag == "table" and not self.in_repeat(node, item)
                     and (item.bounds[3] > page.last + 0.5 if bottom else item.bounds[1] < page.first - 0.5)
-                    and self.repeat_depth(item, repeats) >= reach - 0.5):
+                    and self.repeat_depth(item, side) >= reach - 0.5):
                 return True
         return False
 

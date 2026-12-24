@@ -370,9 +370,26 @@ def boxed(style: str) -> str:
     return f'<div class="bar" style="{style}"></div>'
 
 
-def listed(rows: str, boxes: str, style: str = "") -> str:
+def listed(rows: str, boxes: str, style: str = "", ident: str = "") -> str:
     """A frame whose list of 20 px rows scrolls, under boxes of any place and size."""
-    return f'<div class="frame" style="height:160px"><div class="list" style="{style}">{rows}</div>{boxes}</div>'
+    named = f' id="{ident}"' if ident else ""
+    return f'<div class="frame" style="height:160px"><div class="list"{named} style="{style}">{rows}</div>{boxes}</div>'
+
+
+def stuck(style: str, inner: str = "") -> str:
+    """A box that sticks in its list."""
+    return f'<div style="position:sticky;{style}">{inner}</div>'
+
+
+def footing(part: str, bar: str) -> str:
+    """Twelve rows, 40 px of room, and a bar that sticks at the foot of their list."""
+    return named_lines(part, 12) + '<div style="height:40px"></div>' + bar
+
+
+PAINT = "background:#222"
+FOOT_STUCK = stuck(f"bottom:0;height:20px;{PAINT}")
+HEAD_STUCK = stuck(f"top:0;height:20px;{PAINT}")
+WRAPPED_STUCK = stuck(f"top:0;height:40px;{PAINT}")
 
 
 def placed_lines(part: str) -> str:
@@ -435,6 +452,31 @@ PAGE_SLIPS = defect_page("slips", """body{line-height:20px}
                          # A bar that rests at the foot of its list holds the box above it there.
                          + listed(named_lines("o", 12) + '<div style="height:20px"></div>'
                                   '<div style="position:sticky;bottom:0;height:20px;background:#222"></div>', boxed("bottom:20px"))
+                         # A bar holds with no height or no paint of its own, where what moves with it paints.
+                         + listed(footing("e", stuck("bottom:0;height:0", boxed(PAINT))), boxed("bottom:20px"))
+                         + listed(footing("f", stuck("bottom:0;height:20px", f'<div style="position:absolute;inset:0;{PAINT}"></div>')),
+                                  boxed("bottom:20px"))
+                         # A heading its wrapper takes away, and one that holds: no scroll shows the rows under either.
+                         + listed(f"<header>{WRAPPED_STUCK}</header>" + named_lines("g", 12), boxed("top:40px;bottom:auto;height:40px"))
+                         + listed(WRAPPED_STUCK + named_lines("h", 12), boxed("top:40px;bottom:auto;height:40px"))
+                         # A sum that rests at its natural place leaves the edge as soon as the list scrolls.
+                         + listed(f"<section>{named_lines('i', 7)}{FOOT_STUCK}</section>" + named_lines("ix", 12), boxed("bottom:20px"))
+                         + listed(footing("j", stuck("bottom:0;height:20px", f'<div style="height:20px;{PAINT}"></div>')),
+                                  boxed("bottom:20px"))
+                         # A heading at its natural place leaves the head as the list scrolls back; one scrolled past it stays.
+                         + listed(f"<section>{named_lines('k', 3)}</section><section>{HEAD_STUCK}{named_lines('l', 12)}</section>",
+                                  boxed("top:20px;bottom:auto"), ident="headed")
+                         + listed(HEAD_STUCK + '<div style="height:60px"></div>' + named_lines("n", 12),
+                                  boxed("top:20px;bottom:auto"), ident="topped")
+                         + '<script>for (const id of ["headed", "topped"]) document.getElementById(id).scrollTop = 60;</script>'
+                         # Bars that an outer box scrolls, with the list, stand by each other.
+                         + '<div class="frame" style="height:160px;overflow-y:auto"><div class="list">' + named_lines("q", 12)
+                         + '<div style="height:60px"></div></div>' + boxed("top:140px;bottom:auto") + boxed("top:120px;bottom:auto")
+                         + '<div style="height:200px"></div></div>'
+                         # A bar rests inside its list's padding.
+                         + listed(footing("r", FOOT_STUCK), boxed("bottom:30px"), "box-sizing:border-box;padding:10px")
+                         # A box without paint or words fills no gap.
+                         + listed(named_lines("s", 12), boxed("height:80px;background:none") + boxed("top:60px;bottom:auto"))
                          # Hundreds of boxes, one below the other, under a docked bar.
                          + listed(named_lines("p", 12) + '<div style="height:60px"></div>',
                                   boxed("") + "".join(boxed(f"top:{160 + 20 * number}px;bottom:auto") for number in range(700))))
@@ -535,9 +577,66 @@ PAGE_SNUG = paper_page("snug", "@page{size:640px 400.3px;margin:0}\n" + TOP_BAR,
 PAGE_LATER = paper_page("later", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}\n" + TOP_BAR,
                         '<div id="head"></div>' + spaced(60, headed("words1", 44, "top", named_lines("row", 40, "td"))))
 # A header set in the page margin, which prints at the foot of the page before.
-PAGE_RISE = paper_page("rise", "@page{size:640px 400px;margin:50px 0}\n"
-                       "#rise{position:fixed;left:0;right:0;top:-40px;height:60px;background:#222}",
+RISE_BAR = "#rise{position:fixed;left:0;right:0;top:-40px;height:60px;background:#222}"
+PAGE_RISE = paper_page("rise", "@page{size:640px 400px;margin:50px 0}\n" + RISE_BAR,
                        '<div id="rise"></div>' + named_lines("a", 5) + part_of(named_lines("b", 45)))
+# A list taller than the screen: a fixed bar stands at the foot of what the screen shows of it.
+PAGE_DEEP = defect_page("deep", """body{line-height:20px}
+.list{height:500px;overflow-y:auto}
+#bar{position:fixed;left:0;bottom:0;width:640px;height:120px;background:#222}""", '<div class="list">' + named_lines("a", 30)
+                        + '<div style="height:200px"></div></div><div id="bar"></div>')
+# Lines of `normal` height that add room below their glyphs.
+PAGE_GAP = paper_page("gap", TOP_BAR + '\n@font-face{font-family:"Exercise Gap";src:url("face.ttf");ascent-override:80%;'
+                      'descent-override:20%;line-gap-override:25%}\n.gap{font-family:"Exercise Gap";line-height:normal}',
+                      '<div id="head"></div>' + spaced(61, '<div class="gap">' + "<br>".join(
+                          f'<span id="a{number}" class="a{number}">Line {number} of the text</span>' for number in range(1, 26))
+                          + "</div>"))
+
+
+def ending_page(title: str, css: str, body: str) -> str:
+    """Sheets with room for twenty lines, under a header set in the page margin."""
+    return paper_page(title, "@page{size:640px 500px;margin:50px 0}\n" + RISE_BAR + "\n" + css, '<div id="rise"></div>' + body)
+
+
+def margined(count: int, margin: int) -> str:
+    """Named lines, the last of them with a bottom margin."""
+    return (named_lines("a", count - 1)
+            + f'<div id="a{count}" class="a{count}" style="margin-bottom:{margin}px">Line {count} of the text</div>')
+
+
+# What ends a document prints a further page only where Chrome gives it room.
+PAGE_MARGIN = ending_page("margin", "", margined(40, 40))
+PAGE_PADDED = ending_page("padded", "", f'<div style="padding-bottom:40px">{named_lines("a", 40)}</div>')
+PAGE_EMPTIED = ending_page("emptied", "", margined(40, 40) + "<div></div>")
+PAGE_ENDS = ending_page("ends", "body{margin-bottom:8px}\nsection{break-after:page}",
+                        f"<section>{named_lines('a', 20)}</section><section>{named_lines('b', 20)}</section>")
+PAGE_LEAST = ending_page("least", "@media print{body{min-height:100vh}}", margined(20, 100))
+
+
+def grouped(head: str, style: str, rows: str) -> str:
+    """A table with words in a head that has a style of its own."""
+    return f'<table><thead style="{style}">{worded(head, 44, "top", "th")}</thead><tbody>{rows}</tbody></table>'
+
+
+def tall_rows(part: str) -> str:
+    """An empty 200 px row, an empty one on a new page, and five lines."""
+    return ('<tr><td style="height:200px"></td></tr><tr style="break-before:page"><td style="height:60px"></td></tr>'
+            + named_lines(part, 5, "td"))
+
+
+# Heads and feet that print once: by their display, or by letting a break inside them.
+PAGE_PARTS = paper_page("parts", TOP_BAR + "\n#foot{position:fixed;left:0;right:0;bottom:0;height:30px;background:#222}",
+                        '<div id="head"></div><div id="foot"></div>'
+                        + spaced(60, "<table><tbody>" + named_lines("a", 14, "td")
+                                 + '<tr style="break-before:page"><td style="height:60px"></td></tr>' + named_lines("b", 4, "td")
+                                 + '</tbody><tfoot style="display:table-row-group">' + worded("sum", 40, "bottom", "td")
+                                 + "</tfoot></table>")
+                        + part_of(spaced(60, grouped("top1", "break-inside:auto", tall_rows("c"))))
+                        + part_of(spaced(60, grouped("top2", "display:table-row-group", tall_rows("d")))))
+# A head that prints once keeps no room clear on the pages the table runs on to.
+PAGE_GROUPED = paper_page("grouped", TOP_BAR, '<div id="head"></div>' + spaced(
+    60, '<table><thead style="display:table-row-group"><tr><th style="height:44px"></th></tr></thead><tbody>'
+    + named_lines("a", 30, "td") + "</tbody></table>"))
 
 
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
@@ -598,7 +697,9 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("leaf", PAGE_LEAF), ("sheet", PAGE_SHEET), ("rows", PAGE_ROWS), ("ground", PAGE_GROUND),
                        ("slips", PAGE_SLIPS), ("app", PAGE_APP), ("runs", PAGE_RUNS), ("wrap", PAGE_WRAP), ("feet", PAGE_FEET),
                        ("behind", PAGE_BEHIND), ("band", PAGE_BAND), ("snug", PAGE_SNUG),
-                       ("later", PAGE_LATER), ("rise", PAGE_RISE)):
+                       ("later", PAGE_LATER), ("rise", PAGE_RISE), ("deep", PAGE_DEEP), ("gap", PAGE_GAP), ("margin", PAGE_MARGIN),
+                       ("padded", PAGE_PADDED), ("emptied", PAGE_EMPTIED), ("ends", PAGE_ENDS), ("least", PAGE_LEAST),
+                       ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -930,11 +1031,15 @@ def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
     return [(kind, f"#{name}", context) for kind, names in faults.items() for name in names.split()]
 
 
+PAPER = ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise", "gap", "margin", "padded", "emptied", "ends",
+         "least", "parts", "grouped")
+
+
 def scenario_i(temp: Path, browser: str | None) -> None:
     pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
-             entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"),
-             *(entry_of(ident, pdf=True) for ident in ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise"))]
+             entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
+             *(entry_of(ident, pdf=True) for ident in PAPER)]
     out = temp / "out-i"
     code, envelope = run_capture(write_spec(temp, "i", pages), out, browser)
     require(code == 0 and envelope.get("status") == "complete", f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
@@ -951,16 +1056,23 @@ def scenario_i(temp: Path, browser: str | None) -> None:
         ("rows", expected("640x400", overflow="fixed-link sticky-link plain column cut sum second-column aside",
                           clipped="ended", contrast="veiled")),
         ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled")),
-        ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7 y4 z4 m4",
+        ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7 y4 z4 m4 g1 g2 h1 h2 i7 l1 s4",
                            contrast="small middle")),
-        ("app", expected("640x400", overlapped="row11")),
+        ("app", expected("640x400", overlapped="row11")), ("deep", []),
         ("runs", expected("640x400 in print",
                           overlapped="a15 a16 a35 a36 d15 d16 e15 e16 heading span1 j17 j18 j37 j38 n4 n7 words1")),
         ("wrap", expected("640x400 in print", overlapped="long")), ("feet", expected("640x400 in print", overlapped="foot1 foot3")),
         ("behind", []), ("band", expected("640x400 in print", contrast="pale1 pale2")),
         ("snug", expected("640x400 in print", overlapped="a18 a19")),
         ("later", expected("640x400 in print", overlapped="words1")),
-        ("rise", expected("640x400 in print", overlapped="a1 b1 b14 b15 b16 b29 b30 b31"))):
+        ("rise", expected("640x400 in print", overlapped="a1 b1 b14 b15 b16 b29 b30 b31")),
+        ("gap", expected("640x400 in print", overlapped="a17 a18")),
+        ("margin", expected("640x400 in print", overlapped="a1 a19 a20 a21")),
+        ("padded", expected("640x400 in print", overlapped="a1 a19 a20 a21 a39 a40")),
+        ("emptied", expected("640x400 in print", overlapped="a1 a19 a20 a21 a39 a40")),
+        ("ends", expected("640x400 in print", overlapped="a1 a19 a20 b1")),
+        ("least", expected("640x400 in print", overlapped="a1")), ("parts", []),
+        ("grouped", expected("640x400 in print", overlapped="a15 a16"))):
         found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
         if sorted(found) != sorted(exact):
             mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
@@ -985,9 +1097,8 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     listing = sorted(path.name for path in out.iterdir())
     require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
                                "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
-                               "ground.pdf", "slips.png", "app.png",
-                               *(f"{ident}.{kind}" for ident in ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise")
-                                 for kind in ("png", "pdf"))]),
+                               "ground.pdf", "slips.png", "app.png", "deep.png",
+                               *(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf"))]),
             f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
     width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())

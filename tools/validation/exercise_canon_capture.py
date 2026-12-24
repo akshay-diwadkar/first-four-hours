@@ -742,6 +742,47 @@ body{{line-height:20px}}
 PAGE_CREST = paper_page("crest", """#crest::before,#crest::after{content:"";position:fixed;left:0;width:640px;height:40px;background:#222}
 #crest::before{top:0}
 #crest::after{bottom:0}""", named_lines("a", 40) + '<div id="crest"></div>')
+# A texture, a tint, and an empty canvas over a bar that all but hides, and a picture over one line: none of the faint ones
+# is what hides a row.
+PAGE_GRAIN = defect_page("grain", f"""body{{position:relative;line-height:20px}}
+#photo{{position:absolute;left:0;top:360px;width:640px;height:20px;background:linear-gradient(#222,#333)}}
+#wash{{position:absolute;inset:0;background:linear-gradient(transparent,rgba(120,90,255,.04))}}
+#bar{{{FOOT_BAR};background:rgba(34,34,34,.995);z-index:1}}
+body::after{{content:"";position:fixed;inset:0;background:radial-gradient(transparent,rgba(0,0,0,.08));z-index:2}}
+#dust{{position:fixed;left:0;top:0;width:640px;height:400px;z-index:3}}""", named_lines("a", 40)
+                         + '<div id="photo"></div><div id="wash"></div><div id="bar"></div><canvas id="dust"></canvas>')
+# A wash over the whole screen, as the next two pages have it.
+VEIL_OVER = 'body::before{content:"";position:fixed;inset:0;background:rgba(0,0,0,.02);z-index:2}'
+# Fixed bars in a zoomed page, one of them zoomed again.
+PAGE_ZOOMED = defect_page("zoomed", f"""html{{zoom:1.25}}
+body{{padding-top:40px;line-height:20px}}
+{VEIL_OVER}
+{TOP_BAR}
+#bar{{{FOOT_BAR};width:100%;background:#222;zoom:1.2}}""", named_lines("a", 40) + '<div id="head"></div><div id="bar"></div>')
+# Boxes that blur what lies behind them: over a line, under one that holds its badge by the blur, and over the page's end.
+PAGE_GLASS = defect_page("glass", f"""body{{line-height:20px}}
+#veil{{position:absolute;inset:0;backdrop-filter:blur(4px)}}
+#card{{height:20px;background:rgba(200,220,255,.5);backdrop-filter:blur(4px)}}
+#badge{{position:absolute;right:8px;top:0}}
+#bar{{{FOOT_BAR}}}
+#bar::before{{content:"";position:absolute;inset:0;background:rgba(255,255,255,.9);backdrop-filter:blur(8px)}}""",
+                         named_lines("a", 30) + '<div style="position:relative"><div id="low" class="low">Low words</div>'
+                         '<div id="veil"></div></div><div id="card"><div id="label" class="label">Label words</div>'
+                         '<div id="badge" class="badge">Badge words</div></div><div id="bar"></div>')
+# A list's own box at its foot, which scrolling the list clears, over a row that a fixed bar there never leaves.
+PAGE_FOOT = defect_page("foot", """body{line-height:20px}
+.frame{position:relative;height:400px}
+.list{height:400px;overflow-y:auto}
+.box{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222;z-index:1}
+#nav{position:fixed;left:0;bottom:0;width:640px;height:60px;background:#222;z-index:2}""",
+                        f'<div class="frame"><div class="list">{named_lines("r", 22)}</div><div class="box"></div></div>'
+                        '<div id="nav"></div>')
+# A tall screen with thousands of texts under a fixed layer.
+PAGE_DENSE = defect_page("dense", f"""body{{line-height:20px}}
+{VEIL_OVER}
+.cell{{display:inline-block;width:70px}}
+#bar{{{FOOT_BAR};background:#222}}""", ("<div>" + " ".join(['<span class="cell">word</span>'] * 4) + "</div>") * 700
+                         + named_lines("a", 2) + '<div id="bar"></div>')
 
 
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
@@ -806,7 +847,8 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("padded", PAGE_PADDED), ("emptied", PAGE_EMPTIED), ("ends", PAGE_ENDS), ("least", PAGE_LEAST),
                        ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED), ("pinned", PAGE_PINNED), ("imposed", PAGE_IMPOSED),
                        ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED), ("tail", PAGE_TAIL), ("frost", PAGE_FROST),
-                       ("rail", PAGE_RAIL), ("locked", PAGE_LOCKED), ("crest", PAGE_CREST)):
+                       ("rail", PAGE_RAIL), ("locked", PAGE_LOCKED), ("crest", PAGE_CREST), ("grain", PAGE_GRAIN),
+                       ("zoomed", PAGE_ZOOMED), ("glass", PAGE_GLASS), ("foot", PAGE_FOOT), ("dense", PAGE_DENSE)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -1147,11 +1189,13 @@ def scenario_i(temp: Path, browser: str | None) -> None:
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
              entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
              entry_of("pinned", states=["again"]), entry_of("tail", states=["open"]), entry_of("frost"), entry_of("rail"),
-             entry_of("locked")]
+             entry_of("locked"), entry_of("grain"), entry_of("zoomed"), entry_of("glass"), entry_of("foot")]
     paper = [entry_of(ident, pdf=True) for ident in PAPER]
-    out, paper_out = temp / "out-i", temp / "out-i-paper"
-    specs = [(write_spec(temp, "i", pages), out), (write_spec(temp, "i-paper", paper), paper_out)]
-    # Two captures side by side, which keeps the exercise well inside its deadline.
+    dense = [entry_of("dense", height=7000)]
+    out, paper_out, dense_out = temp / "out-i", temp / "out-i-paper", temp / "out-i-dense"
+    specs = [(write_spec(temp, "i", pages), out), (write_spec(temp, "i-paper", paper), paper_out),
+             (write_spec(temp, "i-dense", dense), dense_out)]
+    # Three captures side by side, which keeps the exercise well inside its deadline.
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
         runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
     defects: list[dict[str, Any]] = []
@@ -1160,7 +1204,7 @@ def scenario_i(temp: Path, browser: str | None) -> None:
                 f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
         defects += envelope["result"]["defects"]
     keys = {"id", "context", "kind", "element", "text", "count", "detail"}
-    idents = tuple(item["id"] for item in [*pages, *paper])
+    idents = tuple(item["id"] for item in [*pages, *paper, *dense])
     require(all(set(item) == keys and item["id"] in idents for item in defects), f"I: the entries are {defects}")
     mismatches: list[str] = []
     for ident, exact in (
@@ -1195,7 +1239,10 @@ def scenario_i(temp: Path, browser: str | None) -> None:
          + expected("640x400 in state open", overlapped="a27 a28 a29 a30")),
         ("frost", expected("640x400", contrast="a60 tool")), ("rail", expected("640x400", overlapped="mid tool under")),
         ("locked", expected("640x400", overlapped="low")),
-        ("crest", expected("640x400 in print", overlapped="a1 a2 a19 a20 a21 a22 a39 a40"))):
+        ("crest", expected("640x400 in print", overlapped="a1 a2 a19 a20 a21 a22 a39 a40")),
+        ("grain", expected("640x400", overlapped="a19 a39 a40")), ("zoomed", expected("640x400", overlapped="a38 a39 a40")),
+        ("glass", expected("640x400", contrast="low label badge")), ("foot", expected("640x400", overlapped="r20")),
+        ("dense", expected("640x7000", overlapped="a1 a2"))):
         found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
         if sorted(found) != sorted(exact):
             mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
@@ -1212,6 +1259,10 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     if sorted(got) != sorted(wanted):
         mismatches.append(f"bad: missing {sorted(set(wanted) - set(got))}, extra {sorted(set(got) - set(wanted))}, in {bad}")
     require(not mismatches, "I: " + "; ".join(mismatches))
+    for item in defects:
+        if item["id"] == "grain":
+            under = "#photo" if item["element"] == "#a19" else "#bar"
+            require(item["detail"] == f"under {under}", f"I: the covered text's detail is {item}")
     for item in bad:
         element, detail = item["element"], item["detail"]
         require(item["count"] == (3 if element == "#cell1" else 1), f"I: the count of {element} is {item}")
@@ -1221,8 +1272,11 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
                                "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
                                "ground.pdf", "slips.png", "app.png", "deep.png", "pinned.png", "pinned--again.png",
-                               "tail.png", "tail--open.png", "frost.png", "rail.png", "locked.png"]),
+                               "tail.png", "tail--open.png", "frost.png", "rail.png", "locked.png", "grain.png", "zoomed.png",
+                               "glass.png", "foot.png"]),
             f"I: out holds {listing}")
+    listing = sorted(path.name for path in dense_out.iterdir())
+    require(listing == ["dense.png"], f"I: out holds {listing}")
     listing = sorted(path.name for path in paper_out.iterdir())
     require(listing == sorted(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf")), f"I: out holds {listing}")
     look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())

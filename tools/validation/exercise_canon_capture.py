@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
-SCENARIOS = 8
+SCENARIOS = 9
 
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
@@ -117,6 +118,673 @@ def range_page(title: str, unicode_range: str, text: str) -> str:
     )
 
 
+DEFECT_CSS = (f'{FACE}\nhtml,body{{margin:0}}body{{display:flow-root;background:#fff;color:#000;font:16px "Exercise Face"}}\n'
+              "p{margin:8px 40px}")
+
+
+def defect_page(title: str, css: str, body: str) -> str:
+    return (f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n{DEFECT_CSS}\n{css}\n'
+            f"</style></head>\n<body>\n{body}\n</body></html>\n")
+
+
+FIXED_BAR = "#bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222;color:#fff}"
+# Everything a page may do on purpose: none of it is a defect.
+PAGE_CLEAN = defect_page("clean", f"""@page{{size:640px 400px;margin:0}}
+body{{padding-bottom:48px}}
+{FIXED_BAR}
+#drawer{{position:fixed;top:0;right:0;width:200px;height:400px;background:#ddd;transform:translateX(100%)}}
+#menu,#scrim{{display:none}}
+html[data-capture-state=menu] #scrim{{display:block;position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2}}
+html[data-capture-state=menu] #menu{{display:block;position:absolute;left:40px;top:60px;width:240px;background:#fff;z-index:3}}
+@media print{{#bar,#drawer,.screen{{display:none}}}}""", """<button disabled style="margin:8px 40px;color:#ccc;font:inherit">Faint and disabled</button>
+<div style="margin:8px 40px;font-size:48px;line-height:0.8;overflow:hidden">HEADLINE</div>
+<p style="color:#767676">Grey text at sixteen pixels</p>
+<p style="color:#949494;font-size:24px">Grey text at twenty-four pixels</p>
+<p style="color:#fff;background:linear-gradient(#000,#333)">White text on a dark gradient</p>
+<span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap">Read aloud only</span>
+<span style="position:absolute;left:-9999px">Off the left edge</span>
+<p style="visibility:hidden">Invisible text</p>
+<p style="opacity:0">Clear text</p>
+<div style="position:relative;height:24px;overflow:hidden"><div style="position:absolute;right:-40px;width:80px;height:24px;background:#c00"></div></div>
+<div class="screen" style="height:40px;margin:8px 40px;line-height:20px;overflow-y:auto"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div>
+<div class="screen" style="margin:0 40px;line-height:40px">A line that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line
+that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line that scrolls<br>A line that scrolls</div>
+<ul style="margin:16px 40px;padding:0;width:360px;list-style:none;line-height:17px;transform:rotate(-0.6deg)">
+<li>Appendix of typography, glyphs and punctuation</li>
+<li>Layout grids, page margins and baseline spacing</li>
+<li>Working with colour: pigments, inks and proofs</li>
+<li>Glossary of printing terms, bindery by binding</li></ul>
+<h2 style="margin:24px 40px;font:48px/40px 'Exercise Face'"><span style="display:block">minimum y</span><span style="display:block">l moon</span></h2>
+<svg width="300" height="48" style="display:block;margin:8px 40px"><text x="0" y="24">Visible label</text>
+<g style="display:none"><text x="0" y="24">Readout of Monday</text></g><g style="display:none"><text x="0" y="24">Readout of Tuesday</text></g></svg>
+<div id="bar">A labelled bottom bar</div>
+<div id="drawer">A closed drawer</div>
+<div id="scrim"></div>
+<div id="menu">A menu item<br>Another menu item</div>""")
+PAGE_SHORT = defect_page("short", FIXED_BAR, '<p id="line" style="margin-top:365px">A line the bar covers</p>\n'
+                         '<div id="bar" style="text-align:right">Bar</div>')
+# One fault to an element, kept apart so that none causes another.
+PAGE_BAD = defect_page("bad", """@page{size:640px 400px;margin:0 48px}
+.print{display:none}
+@media print{.screen{display:none}.print{display:block}}
+body{padding-bottom:40px}
+#menu{display:none}
+html[data-capture-state=open] #menu{display:block;position:absolute;left:450px;top:300px;width:60px;height:20px;
+line-height:20px;overflow:hidden;white-space:nowrap}
+#gen::before{content:"Generated words";color:#ccc}""", """<div id="wide" class="screen" style="width:900px;height:16px;background:#ccc"></div>
+<div id="rail" class="screen" style="width:200px;margin:8px 40px;overflow-x:auto"><div style="width:500px;height:16px;background:#ddd"></div></div>
+<div id="print-wide" class="print" style="width:600px;height:16px;background:#ccc"></div>
+<div id="two" style="height:20px;margin:8px 40px;line-height:20px;overflow:hidden">The first line<br>The second line</div>
+<div id="scroller" class="list" style="height:40px;margin:8px 40px;line-height:20px;overflow-y:auto">One<br>Two<br>Three<br>Four</div>
+<p><input id="field" value="A value much wider than its narrow box" style="width:80px;font:inherit"></p>
+<div style="position:relative"><p id="under">Text under an opaque badge</p>
+<div id="badge" style="position:absolute;left:80px;top:0;width:40px;height:20px;background:#036"></div></div>
+<div style="position:relative;height:32px"><div id="first" style="position:absolute;left:40px;top:4px">Positioned first words</div>
+<div id="second" style="position:absolute;left:52px;top:10px">Positioned second words</div></div>
+<div style="position:relative;width:360px;height:32px;margin:8px 40px;transform:rotate(-0.6deg)"><div id="turned" style="position:absolute;left:0;top:4px">Turned first words</div>
+<div id="crossing" style="position:absolute;left:12px;top:10px">Turned second words</div></div>
+<p id="faint" style="color:#aaaaaa">Faint grey text</p>
+<p><span id="split" style="display:inline-block;white-space:nowrap;color:#fff;background:linear-gradient(90deg,#000 75%,#fff 75%)">White words
+that run onto a pale ground</span></p>
+<svg width="200" height="24" style="display:block;margin:0 40px"><text id="mark" x="0" y="18" fill="#cccccc">Drawn words</text></svg>
+<p id="gen"></p>
+<div id="host" style="margin:8px 40px"></div>
+<p><span class="cell" id="cell1" style="color:#aaaaaa">Cell one</span> <span class="cell" id="cell2" style="color:#aaaaaa">Cell two</span>
+<span class="cell" id="cell3" style="color:#aaaaaa">Cell three</span></p>
+<div id="menu" class="menu">A menu label that is cut</div>
+<script>document.getElementById("host").attachShadow({mode:"open"}).innerHTML='<span id="inner" style="color:#cccccc">Shadow words</span>';</script>""")
+# Sound twins of what the next page does wrong: scaled, turned, shaped, zoomed, typed, filled, outlined and parked content.
+PAGE_SOUND = defect_page("sound", """#grown{width:200px;height:24px;margin:8px 40px 24px;overflow:hidden;white-space:nowrap;
+transform:scale(1.5);transform-origin:left top}
+#leaning{width:300px;margin:16px 40px;overflow:hidden;transform:rotate(-3deg)}
+#slant{height:90px;padding-top:42px;box-sizing:border-box;clip-path:polygon(0 0,100% 0,100% calc(100% - 40px),0 calc(100% - 20px))}
+#framed{clip-path:inset(0 calc(50% - 150px));text-align:center}
+#field{width:190px;font:18px "Exercise Face"}
+#field::placeholder{font-size:12px}
+#send{width:160px;padding:0;border:1px solid #333;font:16px "Exercise Face";letter-spacing:-1px}
+#grad::after{content:"Gradient words";background:linear-gradient(90deg,#000,#333);-webkit-background-clip:text;color:transparent}
+#drawer{position:fixed;top:0;right:0;width:200px;height:400px;background:#ddd;transform:translateX(100%)}
+#sheet{position:fixed;left:0;bottom:0;width:640px;height:80px;background:#ddd;transform:translateY(100%)}
+.window{position:absolute;left:330px;width:300px;overflow:hidden}
+.track{display:flex}
+.track>div{flex:0 0 300px}""", """<div id="grown">Scaled words that still fit</div>
+<div id="leaning"><div>A short first line</div><div>and a second one</div></div>
+<section id="slant"><div style="margin:0 40px">Above the slanted edge</div></section>
+<div id="framed">Centred words</div>
+<div style="zoom:1.5;margin:8px 40px"><div style="font-size:32px;line-height:0.8;overflow:hidden">HEADLINE</div>
+<div style="color:#949494">Grey words under zoom</div></div>
+<p><input id="field" placeholder="Search the archive by name"> <input id="send" type="submit" value="Send the monthly report"></p>
+<p id="grad"></p>
+<p style="color:#fff;-webkit-text-stroke:2px #111">White words with a dark edge</p>
+<div id="drawer">A closed drawer</div>
+<div id="sheet">A closed bottom sheet</div>
+<span style="position:absolute;left:-9999px">Off the left edge</span>
+<div style="text-indent:-9999px;height:20px">An indented label</div>
+<div style="width:250px;margin-left:-250px">A collapsed sidebar</div>
+<div class="window" style="top:8px"><div class="track" style="transform:translateX(0)"><div>Slide one</div><div>Slide two</div>
+<div>Slide three</div></div></div>
+<div class="window" style="top:40px"><div class="track" style="transform:translateX(-100%)"><div>Slide one</div><div>Slide two</div>
+<div>Slide three</div></div></div>
+<div style="margin:8px 0;padding:8px 40px;background:#fff;color:#222;filter:invert(1)">Dark words in an inverted wrapper</div>""")
+PAGE_LOST = defect_page("lost", """body{height:1000px}
+.row{position:absolute;left:40px;width:560px}
+#closed{position:fixed;left:0;bottom:0;width:640px;height:80px;color:#111;transform:translateY(100%)}
+.bar{position:fixed;height:24px;background:#222;color:#fff;white-space:nowrap}
+.bar span,.bar a{display:inline-block}
+#spaced{width:150px;font:16px "Exercise Face"}
+#spaced::placeholder{letter-spacing:6px}
+#gradp::after{content:"Pale gradient words";background:linear-gradient(90deg,#ccc,#ddd);-webkit-background-clip:text;
+color:transparent}""", """<div class="bar" style="left:0;top:0;width:640px"><span style="width:660px">A visible entry</span><a id="link1">First</a>
+<a id="link2" style="transform:translateY(-1px)">Second</a></div>
+<div class="bar" style="left:50%;top:24px;width:800px;transform:translateX(-50%)"><a id="first-link" style="width:72px">Start</a><span
+style="padding-left:16px">A middle entry</span></div>
+<div class="row" style="top:70px"><div style="width:400px;height:60px;overflow:hidden;transform:scale(.5);transform-origin:left top">
+<div id="halved" style="font-size:32px;white-space:nowrap">A long title that its small frame cuts off</div></div></div>
+<div class="row" style="top:120px"><div style="width:200px;height:20px;overflow:hidden;transform:rotate(8deg);white-space:nowrap">
+<div id="tilted">A turned line that runs past its box</div></div></div>
+<section style="position:absolute;left:0;top:180px;width:640px;height:200px;
+clip-path:polygon(0 0,100% 0,100% calc(100% - 150px),0 calc(100% - 150px))"><div id="below" style="margin-left:40px;padding-top:90px">A line
+below the shape</div></section>
+<div id="closed"><div style="padding:8px 40px">A dark line of the closed sheet, as long as any line<br>Another dark line of the sheet,
+as long as the first one</div></div>
+<div class="row" id="under-sheet" style="top:408px;color:#ccc">Pale words over it</div>
+<div class="row" style="top:460px"><div style="zoom:1.5"><div id="zoomed" style="height:14px;font-size:32px;overflow:hidden">HEADLINE</div>
+</div></div>
+<div class="row" style="top:500px"><div style="width:160px;height:24px;overflow:hidden;white-space:nowrap"><span id="hollow"
+style="color:transparent;-webkit-text-stroke:1px #111">A hollow title cut by its box</span></div></div>
+<div class="row" style="top:540px;left:0;width:640px;height:24px"><div style="position:absolute;inset:0;overflow:hidden;display:flex">
+<div style="flex:0 0 320px">Column one</div><div style="flex:0 0 320px">Column two</div><div id="third" style="flex:0 0 320px">Column
+three</div></div></div>
+<div class="row" style="top:580px"><input id="spaced" placeholder="Search by name"></div>
+<div class="row" style="top:620px"><div style="position:absolute;color:transparent">Clear words under the pale ones</div>
+<div id="over-clear" style="position:absolute;color:#ccc">Pale words over clear ones</div></div>
+<div class="row" style="top:660px"><span id="outline" style="color:transparent;-webkit-text-stroke:1px #eee">A pale outline only</span></div>
+<div class="row" style="top:700px"><div style="margin-left:60px;height:24px;filter:opacity(.25)">
+<div id="filtered" style="position:absolute;left:0;top:0">Words faded by a filter</div></div></div>
+<div class="row" style="top:740px"><div id="masked" class="under-mask" style="mask-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.2))">Words under a
+mask</div></div>
+<div class="row" style="top:780px;background:#fff;filter:invert(1)"><div id="inverted" style="color:#ddd">Pale once inverted</div></div>
+<div class="row" style="top:820px"><div id="gradp"></div></div>
+<div style="position:fixed;left:40px;top:340px;width:0;height:0"><span id="zero" style="white-space:nowrap;color:#ccc">Pale words from
+a box of no size</span></div>
+<div class="row" style="top:900px;left:0;width:300px;overflow:hidden"><div style="display:flex;transform:translateX(-100%)">
+<div style="flex:0 0 300px">First slide</div><div id="second" style="flex:0 0 300px;color:#ccc">Second slide words</div></div></div>""")
+SLIDES = "<div>Slide one</div><div>Slide two</div><div>Slide three</div>"
+GROUP = "<div>" + "<div>Item</div>" * 5 + "</div>"
+# A row that has finished rising, whose last card the page's edge cuts: its label shows and its number is lost.
+CARD_CSS = """@keyframes rise{from{transform:translateY(20px)}to{transform:translateY(0)}}
+.cards{display:flex;gap:10px;line-height:20px;white-space:nowrap;animation:rise 400ms linear both}
+.cards>div{display:flex;flex:0 0 240px;justify-content:space-between;background:#222;color:#fff}"""
+CARDS = """<div class="cards"><div><span>Alpha</span><span>10</span></div><div><span>Beta</span><span>20</span></div>
+<div id="last-card" class="h"><span>Gamma</span><span id="sum" class="i">30</span></div></div>"""
+WORDS = '<div class="words"><div>One</div><div>Two</div><div>Three</div></div>'
+# Slides and ticker groups wait in moved rows and labels are indented away; what else lies past an edge is lost.
+PAGE_ROWS = defect_page("rows", CARD_CSS + """
+body{overflow-x:hidden;padding-top:20px;line-height:20px}
+.track>.words{display:flex;flex:0 0 480px}
+.words>div{flex:0 0 160px}
+.r{position:relative;height:20px;white-space:nowrap}
+.track{display:flex}
+.track>div{flex:0 0 640px}
+.six>div{flex:0 0 200px;box-sizing:border-box}
+.ticker>div{display:flex;flex:0 0 800px}
+.ticker>div>div{flex:0 0 160px}
+.bar{left:0;width:640px;height:20px;background:#eee;white-space:nowrap;transform:translateZ(0)}
+.bar span,.bar a{display:inline-block}
+.label{display:block;width:120px;height:20px;margin:0 0 0 40px;padding:0;border:0;overflow:hidden;font:inherit}""", f"""<div class="bar" style="position:fixed;top:0"><span style="width:660px">Home</span><a id="fixed-link" class="a">Last</a></div>
+<div class="r"><div class="track" style="transform:translateX(0)">{SLIDES}</div></div>
+<div class="r"><div class="track" style="transform:translateX(-100%)">{SLIDES}</div></div>
+<div class="r"><div class="track six" style="translate:-170px"><div>One</div><div>Two</div><div>Three</div><div>Four</div>
+<div style="padding-left:60px">Five</div><div>Six</div></div></div>
+<div class="r"><div class="track" style="position:absolute;left:0;top:0;width:640px;transform:translateX(0)">{SLIDES}</div></div>
+<div class="r"><div class="track ticker" style="transform:translateX(0)">{GROUP}{GROUP}</div></div>
+<div class="label" style="text-indent:-9999px">A first label</div>
+<div class="label" style="text-indent:-999px;white-space:nowrap">Menu <span>and more</span></div>
+<div class="label" style="text-indent:100%;white-space:nowrap">A third label</div>
+<div class="label"><div style="text-indent:-9999px">A fourth label</div></div>
+<button class="label" style="text-indent:-9999px;white-space:nowrap">A button label</button>
+<input class="label" type="submit" value="Send it" style="text-indent:100%">
+<div class="bar" style="position:sticky;top:20px"><span style="width:660px">Docs</span><a id="sticky-link" class="b">End</a></div>
+<div class="r"><div class="track"><div>First</div><div id="plain" class="c">Second</div></div></div>
+<section style="height:20px;transform:translateY(0)"><div style="display:flex;width:900px"><div style="flex:0 0 640px">Column
+one</div><div id="column" class="d" style="flex:0 0 640px">Column two</div></div></section>
+<div class="r"><div class="track six" style="transform:translateX(-20px)"><div id="cut" class="e">Cut words</div></div></div>
+<div id="ended" class="label f" style="text-indent:20px;white-space:nowrap">A line whose last words are lost</div>
+<div class="r"><div id="veiled" class="g" style="position:absolute;left:40px;top:0;mask-image:linear-gradient(transparent,transparent)">Veiled
+words</div><div style="position:absolute;left:40px;top:0;font-size:20px">Plain words printed over them</div></div>
+{CARDS}
+<div style="display:flex;transform:translateX(0)"><div style="flex:0 0 100px">Side</div>
+<div style="display:grid;flex:0 0 900px;grid-template-columns:450px 450px"><div>Left</div>
+<div id="second-column" class="j" style="padding-left:100px">Right</div></div></div>
+<section style="transform:translateY(0)"><div>A title</div>
+<div id="aside" class="k" style="width:620px;margin-left:200px;text-align:right">Far words</div></section>
+<div class="r"><div class="track" style="transform:translateX(0)">{WORDS}{WORDS}{WORDS}</div></div>""")
+# In print only: a fixed dark ground behind two sections and a fixed band over the foot of each page.
+PAGE_GROUND = defect_page("ground", CARD_CSS + """
+@page{size:640px 400px;margin:0}
+@media screen{.print{display:none}}
+#dusk{position:fixed;inset:0;z-index:-1;background:#222}
+#foot{position:fixed;left:0;right:0;bottom:0;height:40px;background:#036}
+section p{color:#fff}""", f"""<div class="print"><div id="dusk"></div>
+<section><p id="dark1" class="a" style="color:#111">Dark words on the first page</p><p>White words on the first page</p>
+{CARDS}</section>
+<section style="break-before:page"><p id="dark2" class="b" style="color:#111">Dark words on the second page</p>
+<p>White words on the second page</p>
+<div id="veiled" class="c" style="position:absolute;left:40px;margin-top:290px;mask-image:linear-gradient(transparent,transparent)">Veiled
+words</div></section>
+<div id="foot"></div></div>""")
+
+
+def print_page(title: str, css: str, body: str) -> str:
+    """A page that shows its content in print only, on a plain first page, a `broad` named page, and ordinary ones."""
+    return defect_page(title, f"""{css}
+@page :first{{margin:0}}
+@page broad{{size:A5 landscape;margin:0 20px}}
+@media screen{{.print{{display:none}}}}
+.broad{{page:broad}}
+.lines{{line-height:21px}}""", f'<div class="print">\n{body}\n</div>')
+
+
+def text_lines(count: int) -> str:
+    return "".join(f"<div>Line {number} of the text</div>" for number in range(1, count + 1))
+
+
+def long_text(count: int) -> str:
+    return "<br>".join(f"Line {number} of one long text" for number in range(1, count + 1))
+
+
+def named_lines(part: str, count: int, tag: str = "div") -> str:
+    """Lines that are each an element with an id and a class of its own, so that no two entries group."""
+    cell = ("<tr>", "</tr>") if tag == "td" else ("", "")
+    return "".join(f'{cell[0]}<{tag} id="{part}{number}" class="{part}{number}">Line {number} of the text</{tag}>{cell[1]}'
+                   for number in range(1, count + 1))
+
+
+def slip(part: str, height: int, count: int, room: int, *bars: str) -> str:
+    """A list that fills its frame and scrolls, under boxes as wide as it."""
+    spacer = f'<div style="height:{room}px"></div>' if room else ""
+    boxes = "".join(f'<div class="bar" style="{bar}"></div>' for bar in bars)
+    return f'<div class="frame" style="height:{height}px"><div class="list">{named_lines(part, count)}{spacer}</div>{boxes}</div>'
+
+
+def boxed(style: str) -> str:
+    return f'<div class="bar" style="{style}"></div>'
+
+
+def listed(rows: str, boxes: str, style: str = "", ident: str = "") -> str:
+    """A frame whose list of 20 px rows scrolls, under boxes of any place and size."""
+    named = f' id="{ident}"' if ident else ""
+    return f'<div class="frame" style="height:160px"><div class="list"{named} style="{style}">{rows}</div>{boxes}</div>'
+
+
+def stuck(style: str, inner: str = "") -> str:
+    """A box that sticks in its list."""
+    return f'<div style="position:sticky;{style}">{inner}</div>'
+
+
+def footing(part: str, bar: str) -> str:
+    """Twelve rows, 40 px of room, and a bar that sticks at the foot of their list."""
+    return named_lines(part, 12) + '<div style="height:40px"></div>' + bar
+
+
+PAINT = "background:#222"
+FOOT_STUCK = stuck(f"bottom:0;height:20px;{PAINT}")
+HEAD_STUCK = stuck(f"top:0;height:20px;{PAINT}")
+WRAPPED_STUCK = stuck(f"top:0;height:40px;{PAINT}")
+
+
+def placed_lines(part: str) -> str:
+    """Lines named as `named_lines` names them, each positioned where its row would lie."""
+    lines = "".join(f'<div id="{part}{number}" class="{part}{number}" style="position:absolute;top:{20 * number - 20}px">'
+                    f"Line {number} of the text</div>" for number in range(1, 13))
+    return f'<div style="position:relative;height:240px">{lines}</div>'
+
+
+PAGE_LEAF = print_page("leaf", """@page{size:640px 400px;margin:48px}
+#foot{position:fixed;left:0;right:0;bottom:0;height:30px;line-height:30px;background:#222;color:#fff}
+table{width:400px;border-collapse:collapse}
+td{padding:0;height:24px}
+tfoot td{height:40px}""", f"""<div id="foot">A footer label</div>
+<div style="width:640px;height:200px;break-after:page;background:#eee">A cover</div>
+<div class="lines">{text_lines(13)}</div>
+<div class="broad"><div style="width:740px;background:#ddd">A block on a broad page</div></div>
+<table><tbody>{"".join(f"<tr><td>Row {number}</td></tr>" for number in range(1, 31))}</tbody>
+<tfoot><tr><td>The foot of the table</td></tr></tfoot></table>""")
+PAGE_SHEET = print_page("sheet", """@page{margin:48px}
+@page{size:640px 400px}
+#band{position:fixed;left:0;right:0;bottom:0;height:30px;background:#222}
+#tab{position:fixed;left:470px;top:calc(100% + 4px);width:70px;height:20px;background:#222}
+.leaf{break-after:page}""", f"""<div id="band"></div><div id="tab"></div>
+<div id="cover" style="width:700px;height:200px;break-after:page;background:#eee"></div>
+<div class="leaf"><div id="six" style="width:600px;height:20px;background:#ccc"></div></div>
+<div class="broad"><div id="wider" style="width:780px;height:20px;background:#ccc"></div></div>
+<div class="lines leaf">{text_lines(13)}<div id="last">The last line of the section</div></div>
+<div class="lines leaf" id="long">{long_text(30)}</div>
+<div class="lines"><div id="opening" style="padding-left:460px">Opening</div>{text_lines(3)}</div>""")
+
+
+SLIPS_CSS = """body{line-height:20px}
+.frame{position:relative;width:300px;height:60px;margin:8px 40px;overflow:hidden}
+.column{position:absolute;left:0;top:0}
+.list{height:100%;overflow-y:auto}
+.aside>div{position:sticky;left:0}
+.bar{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222}"""
+PAGE_SLIPS = defect_page("slips", SLIPS_CSS, """<div class="frame"><div class="column"><div>One</div><div>Two</div><div>Three</div><div id="fourth" class="a">Four</div></div></div>
+<div class="frame"><div style="transform:translateY(0)"><div>One</div><div>Two</div><div>Three</div><div>Four</div></div></div>
+<div class="frame"><div style="position:absolute;top:100%">A caption waiting below its frame</div></div>
+<div class="frame"><div class="list"><div>One</div><div>Two</div><div>Three</div><div>Four</div><div style="height:20px"></div></div>
+<div class="bar"></div></div>
+<div class="frame"><div class="list"><div>One</div><div>Two</div><div id="third" class="b">Three</div><div style="height:10px"></div></div>
+<div class="bar"></div></div>
+<svg width="300" height="200" style="display:block;margin:0 40px" fill="#888">
+<text id="small" class="c" x="30" y="190" font-size="12" transform="rotate(-90 30 190)">Turned label</text>
+<text id="middle" class="d" x="80" y="190" font-size="22" transform="rotate(-90 80 190)">Turned label</text></svg>
+<svg width="100" height="200" viewBox="0 0 50 100" style="display:block;margin:0 40px" fill="#888">
+<text x="20" y="90" font-size="12" transform="rotate(-90 20 90)">Doubled</text></svg>"""
+                         # A stray box, a tall card and a box as far from the edge as it is high, then a composer and stacked bars.
+                         + slip("t", 160, 12, 0, "top:60px;bottom:auto") + slip("u", 200, 14, 0, "top:60px;bottom:auto;height:80px")
+                         + slip("v", 160, 12, 60, "bottom:20px") + slip("w", 156, 12, 60, "bottom:16px")
+                         + slip("x", 180, 12, 80, "height:40px", "bottom:40px;height:40px")
+                         # A stray box over rows that move with their list, or beside it, is no nearer an edge for them.
+                         + listed(placed_lines("y"), boxed("top:60px;bottom:auto"))
+                         + listed(f'<div class="aside">{named_lines("z", 12)}</div>', boxed("top:60px;bottom:auto"))
+                         + listed(named_lines("m", 12), "".join(boxed(f"right:auto;width:100px;top:{20 * number}px;bottom:auto")
+                                                                for number in range(8)) + boxed("top:60px;bottom:auto"),
+                                  "margin-left:120px")
+                         # A bar that rests at the foot of its list holds the box above it there.
+                         + listed(named_lines("o", 12) + '<div style="height:20px"></div>'
+                                  '<div style="position:sticky;bottom:0;height:20px;background:#222"></div>', boxed("bottom:20px"))
+                         # A bar holds with no height or no paint of its own, where what moves with it paints.
+                         + listed(footing("e", stuck("bottom:0;height:0", boxed(PAINT))), boxed("bottom:20px"))
+                         + listed(footing("f", stuck("bottom:0;height:20px", f'<div style="position:absolute;inset:0;{PAINT}"></div>')),
+                                  boxed("bottom:20px"))
+                         # A heading its wrapper takes away, and one that holds: no scroll shows the rows under either.
+                         + listed(f"<header>{WRAPPED_STUCK}</header>" + named_lines("g", 12), boxed("top:40px;bottom:auto;height:40px"))
+                         + listed(WRAPPED_STUCK + named_lines("h", 12), boxed("top:40px;bottom:auto;height:40px"))
+                         # A sum that rests at its natural place leaves the edge as soon as the list scrolls.
+                         + listed(f"<section>{named_lines('i', 7)}{FOOT_STUCK}</section>" + named_lines("ix", 12), boxed("bottom:20px"))
+                         + listed(footing("j", stuck("bottom:0;height:20px", f'<div style="height:20px;{PAINT}"></div>')),
+                                  boxed("bottom:20px"))
+                         # A heading at its natural place leaves the head as the list scrolls back; one scrolled past it stays.
+                         + listed(f"<section>{named_lines('k', 3)}</section><section>{HEAD_STUCK}{named_lines('l', 12)}</section>",
+                                  boxed("top:20px;bottom:auto"), ident="headed")
+                         + listed(HEAD_STUCK + '<div style="height:60px"></div>' + named_lines("n", 12),
+                                  boxed("top:20px;bottom:auto"), ident="topped")
+                         + '<script>for (const id of ["headed", "topped"]) document.getElementById(id).scrollTop = 60;</script>'
+                         # Bars that an outer box scrolls, with the list, stand by each other.
+                         + '<div class="frame" style="height:160px;overflow-y:auto"><div class="list">' + named_lines("q", 12)
+                         + '<div style="height:60px"></div></div>' + boxed("top:140px;bottom:auto") + boxed("top:120px;bottom:auto")
+                         + '<div style="height:200px"></div></div>'
+                         # A bar rests inside its list's padding.
+                         + listed(footing("r", FOOT_STUCK), boxed("bottom:30px"), "box-sizing:border-box;padding:10px")
+                         # A box without paint or words fills no gap.
+                         + listed(named_lines("s", 12), boxed("height:80px;background:none") + boxed("top:60px;bottom:auto"))
+                         # Hundreds of boxes, one below the other, under a docked bar.
+                         + listed(named_lines("p", 12) + '<div style="height:60px"></div>',
+                                  boxed("") + "".join(boxed(f"top:{160 + 20 * number}px;bottom:auto") for number in range(700))))
+def mained(rows: str, boxes: str, after: str = "") -> str:
+    """A frame whose list fills a box that scrolls it, under boxes outside both."""
+    return (f'<div class="frame" style="height:160px"><div style="position:relative;height:160px;overflow-y:auto">'
+            f'<div class="list">{rows}</div>{after}<div style="height:200px"></div></div>{boxes}</div>')
+
+
+def scroll_box(height: int, boxes: str) -> str:
+    """An unpainted box at the foot of its frame that scrolls boxes of its own."""
+    return (f'<div style="position:absolute;left:0;right:0;bottom:0;height:{height}px;overflow-y:auto">{boxes}'
+            '<div style="height:200px"></div></div>')
+
+
+# A sticky bar rests where its list scrolled would have it, however its offsets are declared; only the covered line's list,
+# and a box that does not scroll that list, ask for it to be held.
+PINNED_STUCK = f'<div style="position:sticky;height:20px;{PAINT};bottom:0!important;transition:bottom 1s!important"></div>'
+PAGE_PINNED = defect_page("pinned", SLIPS_CSS + """
+@layer kept{.layered{position:sticky!important;bottom:0!important}#tailed::after{bottom:0!important}}
+.layered{height:20px;background:#222}
+.layered[style],:root:has(> head > style ~ style) .layered{background:none}
+#tailed::after{content:"";display:block;position:sticky;height:20px;background:#222}""",
+                          listed(footing("a", PINNED_STUCK), boxed("bottom:20px"))
+                          + listed(footing("b", '<div class="layered"></div>'), boxed("bottom:20px"))
+                          + listed(footing("c", ""), boxed("bottom:20px"), ident="tailed")
+                          + listed(f"<section>{named_lines('d', 7)}{PINNED_STUCK}</section>" + named_lines("dx", 12),
+                                   boxed("bottom:20px"))
+                          + mained(footing("e", FOOT_STUCK), boxed("bottom:20px"))
+                          + mained(named_lines("f", 12) + '<div style="height:60px"></div>', boxed("bottom:20px"),
+                                   boxed("top:140px;bottom:auto"))
+                          + mained(footing("g", FOOT_STUCK), boxed("top:60px;bottom:auto"))
+                          + mained(f"<section>{named_lines('h', 7)}{FOOT_STUCK}</section>" + named_lines("hx", 12),
+                                   boxed("bottom:20px"))
+                          + mained(named_lines("i", 12) + '<div style="height:60px"></div>', boxed("bottom:20px"),
+                                   stuck("bottom:0;height:20px", f'<div style="height:20px;{PAINT}"></div>'))
+                          # The box that moves the covering box asks for nothing; one that scrolls by itself does.
+                          + listed(named_lines("j", 12) + '<div style="height:60px"></div>',
+                                   scroll_box(80, boxed("top:60px;bottom:auto") + boxed("top:40px;bottom:auto")))
+                          + listed(named_lines("k", 12) + '<div style="height:40px"></div>',
+                                   boxed("bottom:20px") + scroll_box(20, boxed("top:0;bottom:auto"))))
+PAGE_APP = defect_page("app", """body{line-height:20px}
+.list{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}
+#bar{position:fixed;left:0;bottom:0;width:640px;height:40px;background:#222}
+#card{position:fixed;left:0;top:200px;width:640px;height:20px;background:#222}""", '<div class="list">'
+                       + "".join(f'<div id="row{number}" class="row{number}">Line {number} of the list</div>' for number in range(1, 31))
+                       + '<div id="bar"></div></div><div id="card"></div>')
+
+
+def paper_page(title: str, css: str, body: str) -> str:
+    """A page of 20 px lines on 640x400 sheets that shows its content in print only."""
+    return defect_page(title, f"""body{{line-height:20px}}
+@page{{size:640px 400px;margin:0}}
+@media screen{{.print{{display:none}}}}
+table{{width:300px;border-collapse:collapse}}
+td,th{{padding:0;height:20px}}
+{css}""", f'<div class="print">\n{body}\n</div>')
+
+
+def table_of(head: int, rows: str, foot: int = 0) -> str:
+    parts = f'<thead><tr><th style="height:{head}px"></th></tr></thead>' if head else ""
+    parts += f"<tbody>{rows}</tbody>"
+    parts += f'<tfoot><tr><td style="height:{foot}px"></td></tr></tfoot>' if foot else ""
+    return f"<table>{parts}</table>"
+
+
+def titled(height: int, down: int) -> str:
+    return f'<div style="height:{height}px;box-sizing:border-box;padding-top:{down}px">The words of a title</div>'
+
+
+def part_of(body: str) -> str:
+    return f'<section style="break-before:page">{body}</section>'
+
+
+def spaced(height: int, body: str) -> str:
+    return f'<div style="height:{height}px"></div>{body}'
+
+
+def worded(words: str, height: int, align: str, tag: str) -> str:
+    """A head or foot row with words at the top or bottom of its one cell."""
+    return (f'<tr><{tag} style="height:{height}px;vertical-align:{align}">'
+            f'<div id="{words}" class="{words}">Column words</div></{tag}></tr>')
+
+
+def headed(words: str, height: int, align: str, rows: str) -> str:
+    return f"<table><thead>{worded(words, height, align, 'th')}</thead><tbody>{rows}</tbody></table>"
+
+
+def footed(words: str, align: str, rows: str) -> str:
+    return f"<table><tbody>{rows}</tbody><tfoot>{worded(words, 44, align, 'td')}</tfoot></table>"
+
+
+def sections(part: str, head: int) -> str:
+    """One cell of three sections of three lines, the second and third each on a new page, under an empty head."""
+    lines = [f'<div id="{part}{number}" class="{part}{number}">Line {number} of the text</div>' for number in range(1, 10)]
+    turned = '<div style="break-before:page">'
+    return table_of(head, f'<tr><td>{"".join(lines[:3])}{turned}{"".join(lines[3:6])}</div>'
+                          f'{turned}{"".join(lines[6:])}</div></td></tr>')
+
+
+TOP_BAR = "#head{position:fixed;left:0;right:0;top:0;height:40px;background:#222}"
+PAGE_RUNS = paper_page("runs", TOP_BAR, '<div id="head"></div>' + titled(110, 60) + named_lines("a", 40)
+                       + part_of(titled(60, 40) + named_lines("b", 14) + '<svg width="300" height="200" style="display:block">'
+                                 '<rect width="300" height="200" fill="#ddd"/></svg><div>A caption</div>')
+                       + part_of('<div style="padding-top:50px;-webkit-box-decoration-break:clone;box-decoration-break:clone">'
+                                 + named_lines("c", 30) + "</div>")
+                       + part_of(table_of(50, named_lines("row", 20, "td")) + named_lines("d", 30))
+                       + part_of(table_of(101, named_lines("e", 20, "td")))
+                       + part_of(titled(60, 40) + named_lines("f", 15)
+                                 + '<h3 id="heading" class="h" style="font-size:16px;font-weight:400;margin:0;break-after:avoid">A heading</h3>'
+                                 '<p style="margin:0"><span id="span1" class="g">The first line</span><br><span>The second line</span>'
+                                 '<br><span>The third line</span></p>')
+                       + part_of(spaced(61, named_lines("j", 40)))
+                       + part_of(sections("k", 50))
+                       + part_of(spaced(40, sections("n", 20)))
+                       + part_of(spaced(60, headed("words1", 44, "top", named_lines("o", 20, "td"))))
+                       + part_of(spaced(60, headed("words2", 64, "bottom", named_lines("p", 20, "td")))))
+PAGE_WRAP = paper_page("wrap", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}\n" + TOP_BAR,
+                       '<div id="head"></div>' + titled(100, 60) + '<div id="long" class="a" style="white-space:pre-line">'
+                       + "\n".join(f"Line {number} of one long text" for number in range(1, 26)) + "</div>")
+PAGE_FEET = paper_page("feet", """#foot{position:fixed;left:0;right:0;bottom:0;height:40px;background:#036;color:#fff}
+#foot div{position:absolute;left:40px;top:10px}""", '<div id="foot"><div>A footer label</div></div>'
+                       + table_of(0, '<tr><td style="height:22px">The first row</td></tr>' + named_lines("row", 40, "td"), foot=44)
+                       + part_of(footed("foot1", "bottom", named_lines("q", 20, "td")))
+                       + part_of(footed("foot2", "top", named_lines("r", 20, "td")))
+                       + part_of(footed("foot3", "top", f'<tr><td>{named_lines("s", 25)}</td></tr>')))
+PAGE_BEHIND = paper_page("behind", "#back{position:fixed;left:0;top:0;width:640px;height:40px;background:#222;z-index:-1}",
+                         '<div id="back"></div>' + table_of(44, named_lines("row", 40, "td")))
+PAGE_BAND = paper_page("band", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}", '<div style="height:100vh;background:#eee">'
+                       '</div><div id="pale1" class="a" style="color:#ccc">A first pale line</div>'
+                       '<div id="pale2" class="b" style="margin-top:100px;color:#ccc">A second pale line</div>')
+# A page that ends part of a px below a whole one.
+PAGE_SNUG = paper_page("snug", "@page{size:640px 400.3px;margin:0}\n" + TOP_BAR,
+                       '<div id="head"></div>' + spaced(61, named_lines("a", 25)))
+# A head first printed on page one, judged on the pages of the later area.
+PAGE_LATER = paper_page("later", "@page{size:640px 400px;margin:48px}\n@page :first{margin:0}\n" + TOP_BAR,
+                        '<div id="head"></div>' + spaced(60, headed("words1", 44, "top", named_lines("row", 40, "td"))))
+# A header set in the page margin, which prints at the foot of the page before.
+RISE_BAR = "#rise{position:fixed;left:0;right:0;top:-40px;height:60px;background:#222}"
+PAGE_RISE = paper_page("rise", "@page{size:640px 400px;margin:50px 0}\n" + RISE_BAR,
+                       '<div id="rise"></div>' + named_lines("a", 5) + part_of(named_lines("b", 45)))
+# A list taller than the screen: a fixed bar stands at the foot of what the screen shows of it.
+PAGE_DEEP = defect_page("deep", """body{line-height:20px}
+.list{height:500px;overflow-y:auto}
+#bar{position:fixed;left:0;bottom:0;width:640px;height:120px;background:#222}""", '<div class="list">' + named_lines("a", 30)
+                        + '<div style="height:200px"></div></div><div id="bar"></div>')
+# Lines of `normal` height that add room below their glyphs.
+PAGE_GAP = paper_page("gap", TOP_BAR + '\n@font-face{font-family:"Exercise Gap";src:url("face.ttf");ascent-override:80%;'
+                      'descent-override:20%;line-gap-override:25%}\n.gap{font-family:"Exercise Gap";line-height:normal}',
+                      '<div id="head"></div>' + spaced(61, '<div class="gap">' + "<br>".join(
+                          f'<span id="a{number}" class="a{number}">Line {number} of the text</span>' for number in range(1, 26))
+                          + "</div>"))
+
+
+def ending_page(title: str, css: str, body: str) -> str:
+    """Sheets with room for twenty lines, under a header set in the page margin."""
+    return paper_page(title, "@page{size:640px 500px;margin:50px 0}\n" + RISE_BAR + "\n" + css, '<div id="rise"></div>' + body)
+
+
+def margined(count: int, margin: int) -> str:
+    """Named lines, the last of them with a bottom margin."""
+    return (named_lines("a", count - 1)
+            + f'<div id="a{count}" class="a{count}" style="margin-bottom:{margin}px">Line {count} of the text</div>')
+
+
+# What ends a document prints a further page only where Chrome gives it room.
+PAGE_MARGIN = ending_page("margin", "", margined(40, 40))
+PAGE_PADDED = ending_page("padded", "", f'<div style="padding-bottom:40px">{named_lines("a", 40)}</div>')
+PAGE_EMPTIED = ending_page("emptied", "", margined(40, 40) + "<div></div>")
+PAGE_ENDS = ending_page("ends", "body{margin-bottom:8px}\nsection{break-after:page}",
+                        f"<section>{named_lines('a', 20)}</section><section>{named_lines('b', 20)}</section>")
+PAGE_LEAST = ending_page("least", "@media print{body{min-height:100vh}}", margined(20, 100))
+
+
+# Margins that a layer or a `style` attribute holds important end a document no differently.
+PAGE_IMPOSED = ending_page("imposed", """@layer kept{.outer{margin-bottom:40px!important}.inner::after{margin-bottom:40px!important}}
+.inner::after{content:"";display:block}""", f'<div class="outer"><div class="inner" style="margin-bottom:40px!important">'
+                           f'{named_lines("a", 40)}</div></div>')
+
+
+def undeclared(page: str) -> str:
+    """The page without its doctype."""
+    return page.replace("<!doctype html>\n", "", 1)
+
+
+SCROLLING_BODY = "html,body{overflow:hidden}html{margin-top:44px}body{margin-bottom:40px}"
+PAGE_QUIRKY = undeclared(ending_page("quirky", SCROLLING_BODY, margined(18, 200)))
+PAGE_ROOTED = undeclared(ending_page("rooted", SCROLLING_BODY.replace("44px", "40px"), named_lines("a", 18)))
+
+
+def grouped(head: str, style: str, rows: str) -> str:
+    """A table with words in a head that has a style of its own."""
+    return f'<table><thead style="{style}">{worded(head, 44, "top", "th")}</thead><tbody>{rows}</tbody></table>'
+
+
+def tall_rows(part: str) -> str:
+    """An empty 200 px row, an empty one on a new page, and five lines."""
+    return ('<tr><td style="height:200px"></td></tr><tr style="break-before:page"><td style="height:60px"></td></tr>'
+            + named_lines(part, 5, "td"))
+
+
+# Heads and feet that print once: by their display, or by letting a break inside them.
+PAGE_PARTS = paper_page("parts", TOP_BAR + "\n#foot{position:fixed;left:0;right:0;bottom:0;height:30px;background:#222}",
+                        '<div id="head"></div><div id="foot"></div>'
+                        + spaced(60, "<table><tbody>" + named_lines("a", 14, "td")
+                                 + '<tr style="break-before:page"><td style="height:60px"></td></tr>' + named_lines("b", 4, "td")
+                                 + '</tbody><tfoot style="display:table-row-group">' + worded("sum", 40, "bottom", "td")
+                                 + "</tfoot></table>")
+                        + part_of(spaced(60, grouped("top1", "break-inside:auto", tall_rows("c"))))
+                        + part_of(spaced(60, grouped("top2", "display:table-row-group", tall_rows("d")))))
+# A head that prints once keeps no room clear on the pages the table runs on to.
+PAGE_GROUPED = paper_page("grouped", TOP_BAR, '<div id="head"></div>' + spaced(
+    60, '<table><thead style="display:table-row-group"><tr><th style="height:44px"></th></tr></thead><tbody>'
+    + named_lines("a", 30, "td") + "</tbody></table>"))
+
+
+# Bars at the foot of the screen that no scroll position takes a page's last lines out from under.
+FOOT_BAR = "position:fixed;left:0;bottom:0;width:640px;height:40px"
+# A fixed ground under the whole page, which hides nothing.
+UNDER_PAGE = '<div style="position:fixed;inset:0;z-index:-1;background:#eef"></div>'
+PAGE_TAIL = defect_page("tail", f"""body{{padding-top:20px;line-height:20px}}
+.frame{{position:fixed;inset:6px;border:2px solid #222}}
+.bar{{{FOOT_BAR};background:#222}}
+#sheet{{display:none;height:200px}}
+html[data-capture-state=open] #sheet{{display:block}}""", f'{UNDER_PAGE}<div style="margin-left:40px">{named_lines("a", 30)}</div>'
+                        '<div class="frame"></div><div class="bar" style="bottom:40px;background:rgba(34,34,34,.995)"></div>'
+                        '<div class="bar"><div style="position:absolute;left:0;bottom:0;width:640px;height:400px;background:#222;'
+                        'visibility:hidden"></div></div><div id="sheet" class="bar"></div>')
+# A ground under the page, a list with a bar of its own, a texture over the whole screen, a small box over one line, a bar
+# that blurs what it lets through, and a toolbar that sticks under that bar.
+PAGE_FROST = defect_page("frost", SLIPS_CSS + f"""
+body{{line-height:20px;text-align:right}}
+.frame{{margin-top:0;margin-bottom:0}}
+.tool{{position:sticky;bottom:0;background:#ddd}}
+body::before{{content:"";position:fixed;inset:0;background:rgba(0,0,0,.02);z-index:2}}
+.box{{position:fixed;right:0;bottom:200px;width:8px;height:20px;background:#222}}
+#bar{{{FOOT_BAR};background:rgba(255,255,255,.8);backdrop-filter:blur(8px)}}""",
+                         UNDER_PAGE + listed(named_lines("b", 12) + '<div style="height:40px"></div>', boxed(""))
+                         + named_lines("a", 60) + '<div id="tool" class="tool">Tool words</div>'
+                         '<div class="box"></div><div id="bar"></div>')
+PAGE_RAIL = defect_page("rail", f"""body{{line-height:20px}}
+section{{height:700px;margin-left:120px}}
+.room{{height:680px}}
+.held{{position:sticky;bottom:0}}
+#mid{{margin-left:20px}}
+#under{{position:fixed;left:120px;bottom:10px}}
+#rail{{position:fixed;left:0;top:0;bottom:0;width:100px;background:#222}}
+#bar{{{FOOT_BAR};background:#222}}""", '<section><div class="room"></div><div id="early" class="held early">An early tool</div></section>'
+                        '<div id="mid" class="mid">Middle words</div>'
+                        '<section><div class="room"></div><div id="tool" class="held tool">A late tool</div></section>'
+                        '<div id="under" class="under">Words under the bar</div><div id="rail"></div><div id="bar"></div>')
+# A page that cannot scroll, though it has more below, around a list that does.
+PAGE_LOCKED = defect_page("locked", f"""html{{overflow:hidden}}
+body{{line-height:20px}}
+.list{{height:100vh;box-sizing:border-box;padding-bottom:40px;overflow-y:auto}}
+#low{{position:absolute;left:320px;top:370px}}
+#far{{position:absolute;top:800px;width:1px;height:1px}}
+#bar{{{FOOT_BAR};background:#222}}""", f'<div class="list">{named_lines("a", 30)}</div>'
+                          '<div id="low">Low words</div><div id="far"></div><div id="bar"></div>')
+# A head and a foot that are pseudo-elements of one element.
+PAGE_CREST = paper_page("crest", """#crest::before,#crest::after{content:"";position:fixed;left:0;width:640px;height:40px;background:#222}
+#crest::before{top:0}
+#crest::after{bottom:0}""", named_lines("a", 40) + '<div id="crest"></div>')
+# A texture, a tint, and an empty canvas over a bar that all but hides, and a picture over one line: none of the faint ones
+# is what hides a row.
+PAGE_GRAIN = defect_page("grain", f"""body{{position:relative;line-height:20px}}
+#photo{{position:absolute;left:0;top:360px;width:640px;height:20px;background:linear-gradient(#222,#333)}}
+#wash{{position:absolute;inset:0;background:linear-gradient(transparent,rgba(120,90,255,.04))}}
+#bar{{{FOOT_BAR};background:rgba(34,34,34,.995);z-index:1}}
+body::after{{content:"";position:fixed;inset:0;background:radial-gradient(transparent,rgba(0,0,0,.08));z-index:2}}
+#dust{{position:fixed;left:0;top:0;width:640px;height:400px;z-index:3}}""", named_lines("a", 40)
+                         + '<div id="photo"></div><div id="wash"></div><div id="bar"></div><canvas id="dust"></canvas>')
+# A wash over the whole screen, as the next two pages have it.
+VEIL_OVER = 'body::before{content:"";position:fixed;inset:0;background:rgba(0,0,0,.02);z-index:2}'
+# Fixed bars in a zoomed page, one of them zoomed again.
+PAGE_ZOOMED = defect_page("zoomed", f"""html{{zoom:1.25}}
+body{{padding-top:40px;line-height:20px}}
+{VEIL_OVER}
+{TOP_BAR}
+#bar{{{FOOT_BAR};width:100%;background:#222;zoom:1.2}}""", named_lines("a", 40) + '<div id="head"></div><div id="bar"></div>')
+# Boxes that blur what lies behind them: over a line, under one that holds its badge by the blur, and over the page's end.
+PAGE_GLASS = defect_page("glass", f"""body{{line-height:20px}}
+#veil{{position:absolute;inset:0;backdrop-filter:blur(4px)}}
+#card{{height:20px;background:rgba(200,220,255,.5);backdrop-filter:blur(4px)}}
+#badge{{position:absolute;right:8px;top:0}}
+#bar{{{FOOT_BAR}}}
+#bar::before{{content:"";position:absolute;inset:0;background:rgba(255,255,255,.9);backdrop-filter:blur(8px)}}""",
+                         named_lines("a", 30) + '<div style="position:relative"><div id="low" class="low">Low words</div>'
+                         '<div id="veil"></div></div><div id="card"><div id="label" class="label">Label words</div>'
+                         '<div id="badge" class="badge">Badge words</div></div><div id="bar"></div>')
+# A list's own box at its foot, which scrolling the list clears, over a row that a fixed bar there never leaves.
+PAGE_FOOT = defect_page("foot", """body{line-height:20px}
+.frame{position:relative;height:400px}
+.list{height:400px;overflow-y:auto}
+.box{position:absolute;left:0;right:0;bottom:0;height:20px;background:#222;z-index:1}
+#nav{position:fixed;left:0;bottom:0;width:640px;height:60px;background:#222;z-index:2}""",
+                        f'<div class="frame"><div class="list">{named_lines("r", 22)}</div><div class="box"></div></div>'
+                        '<div id="nav"></div>')
+# A tall screen with thousands of texts under a fixed layer.
+PAGE_DENSE = defect_page("dense", f"""body{{line-height:20px}}
+{VEIL_OVER}
+.cell{{display:inline-block;width:70px}}
+#bar{{{FOOT_BAR};background:#222}}""", ("<div>" + " ".join(['<span class="cell">word</span>'] * 4) + "</div>") * 700
+                         + named_lines("a", 2) + '<div id="bar"></div>')
+
+
 PAGE_U = range_page("u", "U+391-3A9", r"\391\392")
 PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
 PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
@@ -170,7 +838,17 @@ def write_pages(temp: Path, font: Path) -> Path:
     shutil.copyfile(font, pages / "face.ttf")
     for name, text in (("a", PAGE_A), ("b", PAGE_B), ("c", PAGE_C), ("p", PAGE_P), ("m", PAGE_M), ("q", PAGE_Q), ("d", PAGE_D),
                        ("t", PAGE_T), ("l", PAGE_L), ("w", PAGE_W), ("n", PAGE_N), ("s", PAGE_S), ("h", PAGE_H),
-                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F)):
+                       ("k", PAGE_K), ("o", PAGE_O), ("u", PAGE_U), ("v", PAGE_V), ("x", PAGE_X), ("f", PAGE_F),
+                       ("clean", PAGE_CLEAN), ("short", PAGE_SHORT), ("bad", PAGE_BAD), ("sound", PAGE_SOUND), ("lost", PAGE_LOST),
+                       ("leaf", PAGE_LEAF), ("sheet", PAGE_SHEET), ("rows", PAGE_ROWS), ("ground", PAGE_GROUND),
+                       ("slips", PAGE_SLIPS), ("app", PAGE_APP), ("runs", PAGE_RUNS), ("wrap", PAGE_WRAP), ("feet", PAGE_FEET),
+                       ("behind", PAGE_BEHIND), ("band", PAGE_BAND), ("snug", PAGE_SNUG),
+                       ("later", PAGE_LATER), ("rise", PAGE_RISE), ("deep", PAGE_DEEP), ("gap", PAGE_GAP), ("margin", PAGE_MARGIN),
+                       ("padded", PAGE_PADDED), ("emptied", PAGE_EMPTIED), ("ends", PAGE_ENDS), ("least", PAGE_LEAST),
+                       ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED), ("pinned", PAGE_PINNED), ("imposed", PAGE_IMPOSED),
+                       ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED), ("tail", PAGE_TAIL), ("frost", PAGE_FROST),
+                       ("rail", PAGE_RAIL), ("locked", PAGE_LOCKED), ("crest", PAGE_CREST), ("grain", PAGE_GRAIN),
+                       ("zoomed", PAGE_ZOOMED), ("glass", PAGE_GLASS), ("foot", PAGE_FOOT), ("dense", PAGE_DENSE)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     return pages
 
@@ -359,6 +1037,7 @@ def scenario_a(temp: Path, browser: str | None) -> str:
     _, _, channels, rows = decode_png((out / "a--alt.png").read_bytes())
     require(min(pixel(rows, channels, 60, 440)) > 200, f"A: a--alt.png at (60, 440) is {pixel(rows, channels, 60, 440)}, not light")
     check_frames(out / "a--fade.png", is_blue, True, False, "A: the fade strip's")
+    require(report.get("defects") == [], f"A: the report's defects are {report.get('defects')!r}")
     return str(report["browser"])
 
 
@@ -496,6 +1175,120 @@ def scenario_h(temp: Path, browser: str | None) -> None:
     require(min(pixel(rows, channels, 60, 370)) > 200, f"H: f--fold.png at (60, 370) is {pixel(rows, channels, 60, 370)}, not light")
 
 
+def expected(context: str, **faults: str) -> list[tuple[str, str, str]]:
+    """(kind, element, context) for each element id, or id::pseudo, named under its kind."""
+    return [(kind, f"#{name}", context) for kind, names in faults.items() for name in names.split()]
+
+
+PAPER = ("runs", "wrap", "feet", "behind", "band", "snug", "later", "rise", "gap", "margin", "padded", "emptied", "ends",
+         "least", "parts", "grouped", "imposed", "quirky", "rooted", "crest")
+
+
+def scenario_i(temp: Path, browser: str | None) -> None:
+    pages = [entry_of("clean", states=["menu"], pdf=True), entry_of("short"), entry_of("bad", states=["open"], pdf=True),
+             entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
+             entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
+             entry_of("pinned", states=["again"]), entry_of("tail", states=["open"]), entry_of("frost"), entry_of("rail"),
+             entry_of("locked"), entry_of("grain"), entry_of("zoomed"), entry_of("glass"), entry_of("foot")]
+    paper = [entry_of(ident, pdf=True) for ident in PAPER]
+    dense = [entry_of("dense", height=7000)]
+    out, paper_out, dense_out = temp / "out-i", temp / "out-i-paper", temp / "out-i-dense"
+    specs = [(write_spec(temp, "i", pages), out), (write_spec(temp, "i-paper", paper), paper_out),
+             (write_spec(temp, "i-dense", dense), dense_out)]
+    # Three captures side by side, which keeps the exercise well inside its deadline.
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    defects: list[dict[str, Any]] = []
+    for code, envelope in runs:
+        require(code == 0 and envelope.get("status") == "complete",
+                f"I: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+        defects += envelope["result"]["defects"]
+    keys = {"id", "context", "kind", "element", "text", "count", "detail"}
+    idents = tuple(item["id"] for item in [*pages, *paper, *dense])
+    require(all(set(item) == keys and item["id"] in idents for item in defects), f"I: the entries are {defects}")
+    mismatches: list[str] = []
+    for ident, exact in (
+        ("clean", []), ("short", [("overlapped", "#line", "640x400")]), ("sound", []),
+        ("lost", expected("640x400", clipped="halved tilted below zoomed hollow third spaced", overflow="link1 link2 first-link",
+                          contrast="under-sheet over-clear outline filtered masked inverted gradp::after zero second")),
+        ("leaf", []), ("sheet", expected("640x400 in print", overflow="cover six wider", overlapped="last long opening")),
+        ("rows", expected("640x400", overflow="fixed-link sticky-link plain column cut sum second-column aside",
+                          clipped="ended", contrast="veiled")),
+        ("ground", expected("640x400 in print", overflow="last-card", contrast="dark1 dark2 veiled")),
+        ("slips", expected("640x400", clipped="fourth", overlapped="third t4 u4 u5 u6 u7 v7 y4 z4 m4 g1 g2 h1 h2 i7 l1 s4",
+                           contrast="small middle")),
+        ("app", expected("640x400", overlapped="row11")), ("deep", []),
+        ("pinned", expected("640x400", overlapped="d7 g4 h7 k7") + expected("640x400 in state again", overlapped="d7 g4 h7 k7")),
+        ("runs", expected("640x400 in print",
+                          overlapped="a15 a16 a35 a36 d15 d16 e15 e16 heading span1 j17 j18 j37 j38 n4 n7 words1")),
+        ("wrap", expected("640x400 in print", overlapped="long")), ("feet", expected("640x400 in print", overlapped="foot1 foot3")),
+        ("behind", []), ("band", expected("640x400 in print", contrast="pale1 pale2")),
+        ("snug", expected("640x400 in print", overlapped="a18 a19")),
+        ("later", expected("640x400 in print", overlapped="words1")),
+        ("rise", expected("640x400 in print", overlapped="a1 b1 b14 b15 b16 b29 b30 b31")),
+        ("gap", expected("640x400 in print", overlapped="a17 a18")),
+        ("margin", expected("640x400 in print", overlapped="a1 a19 a20 a21")),
+        ("padded", expected("640x400 in print", overlapped="a1 a19 a20 a21 a39 a40")),
+        ("emptied", expected("640x400 in print", overlapped="a1 a19 a20 a21 a39 a40")),
+        ("ends", expected("640x400 in print", overlapped="a1 a19 a20 b1")),
+        ("least", expected("640x400 in print", overlapped="a1")), ("parts", []),
+        ("grouped", expected("640x400 in print", overlapped="a15 a16")),
+        ("imposed", expected("640x400 in print", overlapped="a1 a19 a20 a21")),
+        ("quirky", expected("640x400 in print", overlapped="a17 a18")), ("rooted", []),
+        ("tail", expected("640x400", overlapped="a27 a28 a29 a30")
+         + expected("640x400 in state open", overlapped="a27 a28 a29 a30")),
+        ("frost", expected("640x400", contrast="a60 tool")), ("rail", expected("640x400", overlapped="mid tool under")),
+        ("locked", expected("640x400", overlapped="low")),
+        ("crest", expected("640x400 in print", overlapped="a1 a2 a19 a20 a21 a22 a39 a40")),
+        ("grain", expected("640x400", overlapped="a19 a39 a40")), ("zoomed", expected("640x400", overlapped="a38 a39 a40")),
+        ("glass", expected("640x400", contrast="low label badge")), ("foot", expected("640x400", overlapped="r20")),
+        ("dense", expected("640x7000", overlapped="a1 a2"))):
+        found = [(item["kind"], item["element"], item["context"]) for item in defects if item["id"] == ident]
+        if sorted(found) != sorted(exact):
+            mismatches.append(f"{ident}: missing {sorted(set(exact) - set(found))}, extra "
+                              f"{[item for item in defects if item['id'] == ident and (item['kind'], item['element'], item['context']) not in exact]}")
+    faults = [("overlapped", "#under"), ("overlapped", "#first"), ("overlapped", "#turned"), ("contrast", "#faint"),
+              ("contrast", "#split"), ("contrast", "#mark"), ("contrast", "#gen::before"), ("contrast", "#host >>> #inner"),
+              ("contrast", "#cell1"), ("clipped", "#two"), ("clipped", "#field")]
+    screen = [*faults, ("overflow", "#wide"), ("overflow", "#rail")]
+    wanted = [(kind, element, context) for context, found in (
+        ("640x400", screen), ("640x400 in state open", [*screen, ("clipped", "#menu")]),
+        ("640x400 in print", [*faults, ("overflow", "#print-wide"), ("clipped", "#scroller")])) for kind, element in found]
+    bad = [item for item in defects if item["id"] == "bad"]
+    got = [(item["kind"], item["element"], item["context"]) for item in bad]
+    if sorted(got) != sorted(wanted):
+        mismatches.append(f"bad: missing {sorted(set(wanted) - set(got))}, extra {sorted(set(got) - set(wanted))}, in {bad}")
+    require(not mismatches, "I: " + "; ".join(mismatches))
+    for item in defects:
+        if item["id"] == "grain":
+            under = "#photo" if item["element"] == "#a19" else "#bar"
+            require(item["detail"] == f"under {under}", f"I: the covered text's detail is {item}")
+    for item in bad:
+        element, detail = item["element"], item["detail"]
+        require(item["count"] == (3 if element == "#cell1" else 1), f"I: the count of {element} is {item}")
+        require(element != "#under" or "#badge" in detail, f"I: the covered text's detail is {item}")
+        require(element != "#faint" or detail == "2.3:1, needs 4.5:1", f"I: the faint text's detail is {item}")
+    listing = sorted(path.name for path in out.iterdir())
+    require(listing == sorted(["clean.png", "clean--menu.png", "clean.pdf", "short.png", "bad.png", "bad--open.png", "bad.pdf",
+                               "sound.png", "lost.png", "leaf.png", "leaf.pdf", "sheet.png", "sheet.pdf", "rows.png", "ground.png",
+                               "ground.pdf", "slips.png", "app.png", "deep.png", "pinned.png", "pinned--again.png",
+                               "tail.png", "tail--open.png", "frost.png", "rail.png", "locked.png", "grain.png", "zoomed.png",
+                               "glass.png", "foot.png"]),
+            f"I: out holds {listing}")
+    listing = sorted(path.name for path in dense_out.iterdir())
+    require(listing == ["dense.png"], f"I: out holds {listing}")
+    listing = sorted(path.name for path in paper_out.iterdir())
+    require(listing == sorted(f"{ident}.{kind}" for ident in PAPER for kind in ("png", "pdf")), f"I: out holds {listing}")
+    look_width, look_height, channels, look = decode_png((out / "bad.png").read_bytes())
+    width, height, _, opened = decode_png((out / "bad--open.png").read_bytes())
+    require((width, height) == (look_width, look_height), f"I: bad--open.png is {width}x{height}, the look {look_width}x{look_height}")
+    left, right = 450 * channels, 510 * channels
+    changed = [y for y in range(height) if (look[y] != opened[y] if not 300 <= y < 320
+                                            else look[y][:left] != opened[y][:left] or look[y][right:] != opened[y][right:])]
+    require(not changed, f"I: bad--open.png differs from the look outside the menu in rows {changed[:5]}")
+    require(any(has_dark(opened[y], channels, 450, 510) for y in range(300, 320)), "I: the menu shows no dark ink")
+
+
 def exercise(browser: str | None, font: str | None) -> str:
     face = find_font(font)
     with tempfile.TemporaryDirectory(prefix="canon-capture-exercise-", ignore_cleanup_errors=True) as temporary:
@@ -509,6 +1302,7 @@ def exercise(browser: str | None, font: str | None) -> str:
         scenario_f(temp, browser)
         scenario_g(temp, browser)
         scenario_h(temp, browser)
+        scenario_i(temp, browser)
     return product
 
 

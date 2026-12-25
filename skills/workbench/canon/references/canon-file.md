@@ -17,7 +17,7 @@ A `### Motion` rule may state its timing before `Rejected:` as `Duration:`, `Del
 - `## Banned`: rules naming what this product never uses.
 - `## Samples`: one bullet per approved sample render, holding one Markdown link whose target is a relative path to a file inside the canon's folder. The written canon is the authority; samples illustrate it.
 - `## Governs`: one bullet per repository-relative path or glob in backticks, using `/` between segments, where `*` matches within one segment and `**` matches any number of segments, as in `` `site/**` ``. Outside a repository the list is recorded but unused.
-- `## Change log`: one bullet per change the user approved, oldest first, as `- YYYY-MM-DD: what changed Reason: why`. The latest entry ends with ` Canon: ` and the 12-character digest `check` names, covering everything outside this section and each linked sample's bytes, and `check` fails a canon that no longer matches it.
+- `## Change log`: one bullet per change the user approved, oldest first, as `- YYYY-MM-DD: what changed Reason: why`. The approval entry's reason also keeps the user's answer from Direction step 11, when it was asked. The latest entry ends with ` Canon: ` and the 12-character digest `check` names, covering everything outside this section and each linked sample's bytes, and `check` fails a canon that no longer matches it.
 
 ## Optional section
 

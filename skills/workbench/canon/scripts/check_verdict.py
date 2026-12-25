@@ -624,7 +624,13 @@ def main() -> int:
             {
                 "subject": result["subject"],
                 "verdict": result["verdict"],
-                **({"bar_only": True} if result["verdict"] == "drift" and all(item["kind"] == "bar" for item in result["findings"]) else {}),
+                **(
+                    {}
+                    if data["mode"] != "fork" or result["verdict"] != "drift"
+                    else {"slop": True}
+                    if any(item["kind"] == "slop" for item in result["findings"])
+                    else {"problems": result["findings"]}
+                ),
                 **({"canon_findings": [item["rule"] for item in result["canon_findings"]]} if result.get("canon_findings") else {}),
             }
             for result in results

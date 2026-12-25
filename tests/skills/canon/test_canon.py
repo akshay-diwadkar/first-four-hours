@@ -741,7 +741,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 entry(third, "drift", [finding("same", str(sib))]),
                 entry(fourth, "drift", [finding("copy", str(ref))]),
                 entry(fifth, "drift", [finding("bar", "Ordinary"), finding("bar", "Unearned boldness")]),
-                entry(sixth, "drift", [finding("bar", "Unfinished"), finding("slop", "Gradient brand")]),
+                entry(sixth, "drift", [finding("bar", "Unfinished"), finding("slop", "Gradient brand"), finding("bar", "Ordinary")]),
             ],
         },
     )
@@ -752,11 +752,15 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         "verdict": "drift",
         "results": [
             {"subject": str(home), "verdict": "pass"},
-            {"subject": str(about), "verdict": "drift"},
-            {"subject": str(third), "verdict": "drift"},
-            {"subject": str(fourth), "verdict": "drift"},
-            {"subject": str(fifth), "verdict": "drift", "bar_only": True},
-            {"subject": str(sixth), "verdict": "drift"},
+            {"subject": str(about), "verdict": "drift", "problems": [finding("same", str(tmp_path / "sub" / ".." / "home.png"))]},
+            {"subject": str(third), "verdict": "drift", "problems": [finding("same", str(sib))]},
+            {"subject": str(fourth), "verdict": "drift", "problems": [finding("copy", str(ref))]},
+            {
+                "subject": str(fifth),
+                "verdict": "drift",
+                "problems": [finding("bar", "Ordinary"), finding("bar", "Unearned boldness")],
+            },
+            {"subject": str(sixth), "verdict": "drift", "slop": True},
         ],
     }
     bad_set = _verdict(

@@ -37,8 +37,6 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
-SCENARIOS = 9
-
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
 <style>
@@ -790,6 +788,93 @@ PAGE_V = range_page("v", "U+A9, U+2022", r"\A9")
 PAGE_X = range_page("x", "U+391-3A9, U+4E00-9FFF", r"\391\4E2D")
 
 
+# Canvas art, and canvases a capture must refuse. None of these pages holds text but "same", so no other check stops them.
+ART_HELPERS = """const at = (id) => document.getElementById(id);
+const halves = (canvas) => {
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#ff0000'; g.fillRect(0, 0, canvas.width / 2, canvas.height);
+  g.fillStyle = '#0000ff'; g.fillRect(canvas.width / 2, 0, canvas.width / 2, canvas.height);
+};
+const first = (key, draw) => { if (!localStorage.getItem(key)) { localStorage.setItem(key, '1'); draw(); } };
+"""
+
+
+def art_page(title: str, css: str, body: str, script: str = "") -> str:
+    return (f'<!doctype html>\n<html><head><meta charset="utf-8"><title>{title}</title>\n<style>\n'
+            f"html,body{{margin:0}}body{{background:#fff}}canvas{{display:block}}\n{css}\n</style></head>\n"
+            f"<body>\n{body}\n<script>\n{ART_HELPERS}{script}\n</script>\n</body></html>\n")
+
+
+def canvas(ident: str, width: int = 120, height: int = 40) -> str:
+    return f'<canvas id="{ident}" width="{width}" height="{height}"></canvas>'
+
+
+PAGE_EMPTY = art_page(
+    "empty", """body{height:900px}
+#never{background:linear-gradient(90deg,#ff0000,#0000ff)}
+#flat{position:absolute;left:300.5px;top:60.3px;border:6px solid #aa00aa;border-radius:18px;transform:rotate(7deg)}
+#off{display:none}
+#under{position:relative;margin-top:400px}
+#box{position:absolute;left:0;top:0;width:120px;height:40px;background:#333333}""",
+    canvas("never") + canvas("painted") + canvas("flat") + canvas("off") + canvas("module") + canvas("resize")
+    + f'<div id="under">{canvas("covered")}<div id="box"></div></div><div id="closed"></div>'
+    + '<script type="module" src="art.js"></script>',
+    """halves(at('painted'));
+const gl = at('flat').getContext('webgl');
+gl.clearColor(0, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+halves(at('resize'));
+addEventListener('resize', () => {
+  const r = at('resize');
+  r.getContext('2d').clearRect(0, 0, r.width, r.height);
+  setTimeout(() => halves(r), 400);
+});
+halves(at('covered'));
+const inner = document.createElement('canvas');
+inner.width = 120; inner.height = 40; inner.style.display = 'block';
+halves(inner);
+at('closed').attachShadow({ mode: 'closed' }).append(inner);""")
+MODULE_ART = """const g = document.getElementById('module').getContext('2d');
+g.fillRect(0, 0, 20, 20);
+"""
+PAGE_OPENED = art_page("opened", "#c{display:none}\nhtml[data-capture-state=open] #c{display:block}", canvas("c"))
+PAGE_PRINTED = art_page(
+    "printed", "@page{size:800px 400px;margin:0}\n#c{display:none}\n"
+    "@media print and (min-width:700px){#c{display:block;margin-top:600px}}", canvas("c"))
+PAGE_ONCE = art_page("once", "", canvas("c"), "first('once', () => halves(at('c')));")
+PAGE_LEAVES = art_page("leaves", "#c{animation:out 400ms linear both}\n@keyframes out{from{opacity:1}to{opacity:0}}",
+                       canvas("c"))
+PAGE_ARRIVES = art_page("arrives", "#c{animation:in 400ms linear both}\n@keyframes in{from{opacity:0}to{opacity:1}}",
+                        canvas("c"), "first('arrives', () => halves(at('c')));")
+PAGE_SLOW = art_page("slow", "#c{margin:40px}", canvas("c", 80), """const g = at('c').getContext('2d');
+setTimeout(() => { g.fillStyle = '#ff0000'; g.fillRect(0, 0, 40, 40); }, 1500);
+setTimeout(() => { g.fillStyle = '#0000ff'; g.fillRect(40, 0, 40, 40); }, 1800);""")
+PAGE_MOVING = art_page("moving", "", canvas("spin") + canvas("thin"), """const gl = at('spin').getContext('webgl');
+let step = 0;
+const draw = () => {
+  step = (step + 3) % 100;
+  gl.disable(gl.SCISSOR_TEST); gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(step, 0, 20, 40); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  requestAnimationFrame(draw);
+};
+draw();
+const g = at('thin').getContext('2d');
+g.beginPath(); g.moveTo(10, 20.5); g.lineTo(110, 20.5); g.stroke();""")
+PAGE_SIGNATURE = art_page("signature", "", canvas("signature"))
+PAGE_SAME = art_page(
+    "same", f"""{FACE}
+*{{transition:all 5s}}
+body{{height:900px;background:#eeeeee;font:24px "Exercise Face"}}p{{margin:0;padding:24px 40px}}
+#wrap{{margin:0 40px;width:140px;transition:all 400ms linear}}
+html[data-capture-state=open] #wrap{{filter:brightness(0.5)}}
+#two{{padding:4px;border:3px solid #00aa00;border-radius:12px;background:#ffff00;box-shadow:4px 4px 6px #000000;outline:2px solid #00aaaa}}
+#gl{{margin:24px 40px;filter:drop-shadow(3px 3px 2px #000000)}}""",
+    f'<p>Capture exercise</p><div id="wrap">{canvas("two", 100)}</div>{canvas("gl", 100)}',
+    """halves(at('two'));
+const gl = at('gl').getContext('webgl');
+gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+gl.enable(gl.SCISSOR_TEST); gl.scissor(50, 0, 50, 40); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);""")
+
+
 class ExerciseError(Exception):
     """A check failure."""
 
@@ -848,8 +933,12 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("parts", PAGE_PARTS), ("grouped", PAGE_GROUPED), ("pinned", PAGE_PINNED), ("imposed", PAGE_IMPOSED),
                        ("quirky", PAGE_QUIRKY), ("rooted", PAGE_ROOTED), ("tail", PAGE_TAIL), ("frost", PAGE_FROST),
                        ("rail", PAGE_RAIL), ("locked", PAGE_LOCKED), ("crest", PAGE_CREST), ("grain", PAGE_GRAIN),
-                       ("zoomed", PAGE_ZOOMED), ("glass", PAGE_GLASS), ("foot", PAGE_FOOT), ("dense", PAGE_DENSE)):
+                       ("zoomed", PAGE_ZOOMED), ("glass", PAGE_GLASS), ("foot", PAGE_FOOT), ("dense", PAGE_DENSE),
+                       ("empty", PAGE_EMPTY), ("opened", PAGE_OPENED), ("printed", PAGE_PRINTED), ("once", PAGE_ONCE),
+                       ("leaves", PAGE_LEAVES), ("arrives", PAGE_ARRIVES), ("slow", PAGE_SLOW), ("moving", PAGE_MOVING),
+                       ("signature", PAGE_SIGNATURE), ("same", PAGE_SAME)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
+    (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
 
 
@@ -1004,7 +1093,7 @@ def check_strip(path: Path, times: list[int]) -> None:
                 f"slide frame {index} has no label ink below it")
 
 
-def scenario_a(temp: Path, browser: str | None) -> str:
+def scenario_a(temp: Path, browser: str | None) -> None:
     spec = write_spec(temp, "a", [entry_a(MOTIONS_A)])
     out = temp / "out-a"
     code, envelope = run_capture(spec, out, browser)
@@ -1038,7 +1127,6 @@ def scenario_a(temp: Path, browser: str | None) -> str:
     require(min(pixel(rows, channels, 60, 440)) > 200, f"A: a--alt.png at (60, 440) is {pixel(rows, channels, 60, 440)}, not light")
     check_frames(out / "a--fade.png", is_blue, True, False, "A: the fade strip's")
     require(report.get("defects") == [], f"A: the report's defects are {report.get('defects')!r}")
-    return str(report["browser"])
 
 
 def one_line(lines: list[str], prefix: str, *contains: str) -> None:
@@ -1189,7 +1277,7 @@ def scenario_i(temp: Path, browser: str | None) -> None:
              entry_of("sound"), entry_of("lost"), entry_of("leaf", pdf=True), entry_of("sheet", pdf=True), entry_of("rows"),
              entry_of("ground", pdf=True), entry_of("slips"), entry_of("app"), entry_of("deep"),
              entry_of("pinned", states=["again"]), entry_of("tail", states=["open"]), entry_of("frost"), entry_of("rail"),
-             entry_of("locked"), entry_of("grain"), entry_of("zoomed"), entry_of("glass"), entry_of("foot")]
+             entry_of("locked"), entry_of("grain", blank=["#dust"]), entry_of("zoomed"), entry_of("glass"), entry_of("foot")]
     paper = [entry_of(ident, pdf=True) for ident in PAPER]
     dense = [entry_of("dense", height=7000)]
     out, paper_out, dense_out = temp / "out-i", temp / "out-i-paper", temp / "out-i-dense"
@@ -1289,32 +1377,79 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     require(any(has_dark(opened[y], channels, 450, 510) for y in range(300, 320)), "I: the menu shows no dark ink")
 
 
-def exercise(browser: str | None, font: str | None) -> str:
+def scenario_j(temp: Path, browser: str | None) -> None:
+    refused = (
+        (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed"),
+        (entry_of("opened", states=["open"]), " in state open", "#c"),
+        (entry_of("printed", pdf=True), " in print", "#c"),
+        (entry_of("once", fold=True), " in the first screen", "#c"),
+        (entry_of("leaves", motions=[{"name": "out", "animation": "out"}]), " in motion out", "#c"),
+        (entry_of("arrives", motions=[{"name": "in", "animation": "in"}]), " in motion in", "#c"),
+    )
+    dimmed = [{"name": "dim", "animation": "filter", "state": "open"}]
+    same = {"page": "pages/same.html", "width": 640, "height": 400, "states": ["open"], "motions": dimmed, "fold": True,
+            "pdf": True}
+    captured = [entry_of("slow", fold=True), entry_of("moving"), entry_of("signature", blank=["#signature"]),
+                {"id": "judged", **same}, {"id": "named", **same, "blank": ["#two", "#gl"]}]
+    pages = [[entry] for entry, _, _ in refused] + [captured, [entry_of("signature", blank="#signature")]]
+    specs = [(write_spec(temp, f"j-{number}", entries), temp / f"out-j-{number}") for number, entries in enumerate(pages)]
+    # One capture for each refused entry, side by side, since each waits out the whole time a canvas has.
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    for (entry, where, names), (code, envelope), (_, out) in zip(refused, runs, specs):
+        lines = problem_lines(envelope)
+        require(code == 3 and envelope.get("status") == "blocked", f"J: {entry['id']}: exit {code}, lines {lines}")
+        wanted = f"{entry['id']}{where}: canvas {names} shows nothing, shows one flat colour, or is covered, 10 s after"
+        require(len(lines) == 1 and lines[0].startswith(wanted), f"J: {entry['id']}'s lines are {lines}")
+        require(not out.exists(), f"J: {out} exists")
+    (code, envelope), (_, out) = runs[-1], specs[-1]
+    lines = problem_lines(envelope)
+    require(code == 3 and len(lines) == 1 and "(signature).blank must be a list of canvas names" in lines[0],
+            f"J: a blank that is a string: exit {code}, lines {lines}")
+    require(not out.exists(), "J: out exists after a refused spec")
+    (code, envelope), (_, out) = runs[-2], specs[-2]
+    require(code == 0 and envelope.get("status") == "complete", f"J: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    require(envelope["result"]["defects"] == [], f"J: the defects are {envelope['result']['defects']}")
+    for name in ("slow.png", "slow--fold.png"):
+        _, _, channels, rows = decode_png((out / name).read_bytes())
+        halves = pixel(rows, channels, 60, 60), pixel(rows, channels, 100, 60)
+        require(is_red(*halves[0]) and is_blue(*halves[1]), f"J: {name} holds {halves}, not red and blue")
+    for name in (".png", "--fold.png", "--open.png", "--dim.png"):
+        judged, named = decode_png((out / f"judged{name}").read_bytes()), decode_png((out / f"named{name}").read_bytes())
+        require(judged == named, f"J: judged{name} differs from the image of the page whose canvases are not checked")
+    _, width, channels, rows = decode_png((out / "judged.png").read_bytes())
+    reds = [y for y, row in enumerate(rows) if span_has([row], channels, 0, 640, is_red)]
+    blues = [y for y, row in enumerate(rows) if span_has([row], channels, 0, 640, is_blue)]
+    for found, colour in ((reds, "red"), (blues, "blue")):
+        require(bool(found) and found[-1] - found[0] > 60, f"J: judged.png lacks {colour} in one of its canvases: rows {found}")
+
+
+SCENARIOS = {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,
+             "g": scenario_g, "h": scenario_h, "i": scenario_i, "j": scenario_j}
+
+
+def exercise(browser: str | None, font: str | None, letters: list[str]) -> None:
     face = find_font(font)
     with tempfile.TemporaryDirectory(prefix="canon-capture-exercise-", ignore_cleanup_errors=True) as temporary:
         temp = Path(temporary).resolve()
         write_pages(temp, face)
-        product = scenario_a(temp, browser)
-        scenario_b(temp, browser)
-        scenario_c(temp, browser)
-        scenario_d(temp, browser)
-        scenario_e(temp, browser)
-        scenario_f(temp, browser)
-        scenario_g(temp, browser)
-        scenario_h(temp, browser)
-        scenario_i(temp, browser)
-    return product
+        for letter in letters:
+            SCENARIOS[letter](temp, browser)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", help="path to a Chrome, Edge, or other Chromium-based browser")
     parser.add_argument("--font", help="path to a font file for the throwaway pages")
+    parser.add_argument("--only", required=True, help=f"the scenarios to run, by their letters from {''.join(SCENARIOS)}")
     arguments = parser.parse_args(sys.argv[1:])
+    letters = sorted(set(arguments.only))
+    if not letters or any(letter not in SCENARIOS for letter in letters):
+        parser.error(f"--only takes letters from {''.join(SCENARIOS)}, not {arguments.only!r}")
     try:
-        product = exercise(arguments.browser, arguments.font)
+        exercise(arguments.browser, arguments.font, letters)
     except Exception as exc:
         print(f"Canon capture exercise failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Canon capture exercise passed in {product}: {SCENARIOS} scenarios.")
+    print(f"Canon capture exercise passed: scenarios {''.join(letters)}.")
     return 0

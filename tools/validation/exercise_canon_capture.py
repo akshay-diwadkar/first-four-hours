@@ -797,6 +797,22 @@ const halves = (canvas) => {
 };
 const first = (key, draw) => { if (!localStorage.getItem(key)) { localStorage.setItem(key, '1'); draw(); } };
 """
+# A canvas drawn once, 6 s after a moment of the page's own, and only while the window is wider than 1 px; the page says
+# it is waiting until it has tried.
+LATE_DRAW = """window.waiting = false;
+const drawLater = (id) => {
+  window.waiting = true;
+  setTimeout(() => { if (innerWidth > 1) halves(at(id)); window.waiting = false; }, 6000);
+};
+"""
+# Clips a canvas can name: a circle, a `use` with a clip of its own, and a `use` of the page's own rectangle. The letter
+# is kept apart, since its text sets in a fallback face, which a page that is captured may not use.
+LETTER = ('<svg width="0" height="0" style="position:absolute"><clipPath id="letter">'
+          '<text x="40" y="36" font-size="40">M</text></clipPath></svg>')
+CLIPS = ('<svg width="0" height="0" style="position:absolute"><defs><rect id="slab" width="120" height="40"></rect></defs>'
+         '<clipPath id="disc"><circle cx="60" cy="20" r="18"></circle></clipPath>'
+         '<clipPath id="slice"><use href="#slab" clip-path="url(#disc)"></use></clipPath>'
+         '<clipPath id="tint"><use href="#swatch"></use></clipPath></svg>')
 
 
 def art_page(title: str, css: str, body: str, script: str = "") -> str:
@@ -823,6 +839,27 @@ SLOT_AWAY = ("at('slotted').attachShadow({ mode: 'open' }).innerHTML = "
              "'<div style=\"width:0;height:0;overflow:hidden\"><slot></slot></div>';")
 
 
+def clipped_by(ident: str, clip: str) -> str:
+    return canvas(ident, style=f"clip-path:url(#{clip})")
+
+
+def wrapped(ident: str) -> str:
+    return f'<div style="clip-path:url(#disc)">{canvas(ident)}</div>'
+
+
+# Never drawn, each behind a clip, `shut` slotted into a closed shadow root that clips it; and `tinted`, flat red, its
+# clip a rectangle that also shows on the page over part of it.
+CLIPPED_EMPTY = (LETTER + clipped_by("cut", "disc") + clipped_by("lettered", "letter") + clipped_by("nested", "slice")
+                 + wrapped("wrapped") + f'<div id="shutter">{canvas("shut")}</div>'
+                 + f'<div style="position:relative">{clipped_by("tinted", "tint")}<svg width="80" height="40" '
+                   'style="position:absolute;left:40px;top:0"><rect id="swatch" width="80" height="40" fill="#0000ff" '
+                   'visibility="visible"></rect></svg></div>')
+SHUT = ("at('shutter').attachShadow({ mode: 'closed' }).innerHTML = '<svg width=\"0\" height=\"0\" style=\"position:absolute\">'\n"
+        "  + '<clipPath id=\"shade\"><circle cx=\"60\" cy=\"20\" r=\"18\"></circle></clipPath></svg>'\n"
+        "  + '<div style=\"clip-path:url(#shade)\"><slot></slot></div>';\n"
+        "const red = at('tinted').getContext('2d');\nred.fillStyle = '#ff0000'; red.fillRect(0, 0, 120, 40);")
+
+
 PAGE_EMPTY = art_page(
     "empty", """body{height:900px}
 #never{background:linear-gradient(90deg,#ff0000,#0000ff)}
@@ -833,22 +870,24 @@ PAGE_EMPTY = art_page(
     canvas("never") + canvas("painted") + canvas("flat") + canvas("off") + canvas("module") + canvas("resize")
     + f'<div id="under">{canvas("covered")}<div id="box"></div></div><div id="closed"></div>'
     + framed("background:linear-gradient(90deg,#ff0000 50%,#0000ff 50%)")
-    + '<script type="module" src="art.js"></script>',
+    + CLIPS + CLIPPED_EMPTY + '<script type="module" src="art.js"></script>',
     """halves(at('painted'));
 const gl = at('flat').getContext('webgl');
 gl.clearColor(0, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
 halves(at('resize'));
+let redraw;
 addEventListener('resize', () => {
   const r = at('resize');
   r.getContext('2d').clearRect(0, 0, r.width, r.height);
-  setTimeout(() => halves(r), 400);
+  clearTimeout(redraw);
+  redraw = setTimeout(() => halves(r), 3000);
 });
 halves(at('covered'));
 const inner = document.createElement('canvas');
 inner.width = 120; inner.height = 40; inner.style.display = 'block';
 halves(inner);
 at('closed').attachShadow({ mode: 'closed' }).append(inner);
-""" + SLOT_AWAY)
+""" + SLOT_AWAY + "\n" + SHUT)
 MODULE_ART = """const g = document.getElementById('module').getContext('2d');
 g.fillRect(0, 0, 20, 20);
 """
@@ -946,57 +985,184 @@ const g = at('tall').getContext('2d');
 g.fillStyle = '#ff0000'; g.fillRect(0, 0, 120, 17000);
 g.fillStyle = '#0000ff'; g.fillRect(0, 16500, 120, 500);""")
 
+# Three of the clips of `empty`, on canvases that hold two colours, one drawn late.
+PAGE_CLIPPED = art_page(
+    "clipped", "", CLIPS + clipped_by("cut", "disc") + clipped_by("nested", "slice") + wrapped("wrapped"),
+    "setTimeout(() => halves(at('cut')), 1500);\nhalves(at('nested'));\nhalves(at('wrapped'));")
 
-# Runs the shipped `capture.py` with only its connection's `call` wrapped: before some pictures beyond the viewport the
-# page is really laid out at 1x1 and back, as a picture itself can lay it out. It fails when the look's load or the print
-# form had no such picture.
+# Pages that draw late and once. A motion of another element runs beside the first one's canvas, inside its strip.
+PAGE_MISSED = art_page(
+    "missed", "#box{position:absolute;left:0;top:44px;width:20px;height:20px;background:#00aa00;"
+    "animation:move 400ms linear both}\n@keyframes move{from{transform:translateX(0)}to{transform:translateX(200px)}}",
+    canvas("c") + '<div id="box"></div>', LATE_DRAW + "drawLater('c');")
+PAGE_MISPRINTED = art_page(
+    "misprinted", "@page{size:800px 400px;margin:0}\n#c{display:none}\n@media print and (min-width:700px){#c{display:block}}",
+    canvas("c"), LATE_DRAW + """let wide = false;
+const widened = () => { if (!wide && innerWidth >= 700) { wide = true; drawLater('c'); } };
+addEventListener('resize', widened);
+widened();""")
+PAGE_MISPLAYED = art_page(
+    "misplayed", "#c{display:none}\nhtml[data-capture-state=two] #c{display:block}", canvas("c"), LATE_DRAW + """let one = false;
+new MutationObserver(() => {
+  const state = document.documentElement.dataset.captureState;
+  if (state === 'one') one = true;
+  if (state === 'two' && one) drawLater('c');
+}).observe(document.documentElement, { attributeFilter: ['data-capture-state'] });""")
+# Cleared for good by a resize the jolter marks.
+PAGE_WIPED = art_page("wiped", "", canvas("c"), """halves(at('c'));
+addEventListener('resize', () => { if (window.jolt) at('c').getContext('2d').clearRect(0, 0, 120, 40); });""")
+
+# Canvases an opaque box covers.
+PAGE_VEILED = art_page(
+    "veiled", """.seat{position:relative;width:120px;height:40px}
+.veil{position:absolute;left:0;top:0;width:120px;height:40px;background:#333333}
+#a{clip-path:inset(100%)}
+html[data-capture-state=open] #a{clip-path:none}
+#b{display:none}
+@media print{#b{display:block}}""",
+    "".join(f'<div class="seat">{canvas(ident)}<div class="veil"></div></div>' for ident in ("a", "b")),
+    "halves(at('a'));\nhalves(at('b'));")
+
+
+def swept_page(title: str, width: int, keyframes: str) -> str:
+    """A canvas only a motion's state shows: the state's own image comes after state `shut`, which keeps it away, and the
+    motion's load sets state `open` alone. A box that the motion moves lies over it."""
+    return art_page(
+        title, f"""#c,#veil{{display:none}}
+html[data-capture-state=open] body:not(.shut) #c{{display:block}}
+html[data-capture-state=open] body:not(.shut) #veil{{display:block;animation:sweep 400ms linear both}}
+#veil{{position:absolute;left:0;top:0;width:{width}px;height:40px;background:#333333}}
+@keyframes sweep{{{keyframes}}}""", canvas("c") + '<div id="veil"></div>', """halves(at('c'));
+new MutationObserver(() => {
+  if (document.documentElement.dataset.captureState === 'shut') document.body.classList.add('shut');
+}).observe(document.documentElement, { attributeFilter: ['data-capture-state'] });""")
+
+
+PAGE_SWEPT = swept_page("swept", 200, "from{transform:translateX(-40px)}to{transform:translateX(0)}")
+PAGE_PEEPED = swept_page("peeped", 120, "0%{transform:translateX(0)}50%{transform:translateX(300px)}100%{transform:translateX(0)}")
+PAGE_LATE_OPENED = art_page(
+    "opened-later", """#c,#veil{display:none}
+html[data-capture-state=open] :is(#c,#veil){display:block}
+#veil{position:absolute;left:0;top:0;width:120px;height:40px;background:#333333}
+@media print{#c{display:block}}""", canvas("c") + '<div id="veil"></div>', "halves(at('c'));")
+# A state puts an element before two canvases without ids, which changes both their paths, and covers the second.
+PAGE_RENAMED = art_page(
+    "renamed", """#row{display:flex;gap:20px}
+#veil{display:none;position:absolute;left:140px;top:0;width:120px;height:40px;background:#333333}
+html[data-capture-state=open] #veil{display:block}""",
+    '<div id="row"><canvas width="120" height="40"></canvas><canvas width="120" height="40"></canvas></div><div id="veil"></div>',
+    """for (const one of document.querySelectorAll('canvas')) halves(one);
+new MutationObserver(() => {
+  const added = document.createElement('b');
+  added.hidden = true;
+  at('row').prepend(added);
+}).observe(document.documentElement, { attributeFilter: ['data-capture-state'] });""")
+
+
+# Runs the shipped `capture.py` with only its connection's `call` wrapped, so that around some pictures the page is
+# really laid out at 1x1 and back, as a picture itself can lay it out. The first argument says when: `jolted` before some
+# pictures beyond the viewport; `held` before every picture taken while the page says it is waiting, until it has tried;
+# `wiped` and `stuck` before a picture of the whole look, the first one and the first of every load, with the resize
+# marked for the page. The second names the images that must each have met it, told apart by what capture asks for.
 JOLTER = r'''import importlib.util
+import re
 import sys
 import time
 
+mode, needed = sys.argv.pop(1), sys.argv.pop(1).split(",")
 spec = importlib.util.spec_from_file_location("capture", sys.argv.pop(1))
 capture = importlib.util.module_from_spec(spec)
 sys.modules["capture"] = capture
 spec.loader.exec_module(capture)
 call = capture.Connection.call
 FRAMES = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
-seen = {"loads": 0, "media": "", "size": None, "changed": 0.0, "jolted": 0.0, "whole": False, "look": 0, "print": 0}
+seen = {"size": None, "changed": 0.0, "jolted": 0.0, "whole": False, "media": "", "last": "", "form": False,
+        "motion": False, "state": "", "done": False, "met": set()}
+
+
+def run(page, expression):
+    params = {"expression": expression, "returnByValue": True, "awaitPromise": True}
+    return call(page, "Runtime.evaluate", params).get("result", {}).get("value")
 
 
 def resize(page, size):
     call(page, "Emulation.setDeviceMetricsOverride", size)
-    call(page, "Runtime.evaluate", {"expression": FRAMES, "awaitPromise": True})
+    run(page, FRAMES)
+
+
+def small(page):
+    resize(page, {**seen["size"], "width": 1, "height": 1})
+
+
+def image(params):
+    if seen["form"]:
+        return "in print"
+    if seen["media"] == "print":
+        return "in the print check"
+    if not params["captureBeyondViewport"]:
+        return "in the first screen"
+    if seen["motion"]:
+        return "in motion"
+    return f"in state {seen['state']}" if seen["state"] else "in the look"
+
+
+def before(page, params):
+    clip, beyond = params["clip"], params["captureBeyondViewport"]
+    whole = (clip["x"], clip["y"], clip["width"], clip["height"]) == (0, 0, 640, 400)
+    if mode == "jolted" and beyond:
+        now = time.monotonic()
+        first = whole and not seen["whole"]
+        if first or now - seen["changed"] < 4 and now - seen["jolted"] >= 0.5:
+            seen["whole"] = seen["whole"] or first
+            seen["jolted"] = now
+            small(page)
+            resize(page, seen["size"])
+            seen["met"].add(image(params))
+    elif mode == "held" and run(page, "!!window.waiting"):
+        small(page)
+        until = time.monotonic() + 15
+        while run(page, "!!window.waiting") and time.monotonic() < until:
+            time.sleep(0.1)
+        resize(page, seen["size"])
+        seen["met"].add(image(params))
+    elif mode in ("wiped", "stuck") and beyond and whole and not seen["done"] and image(params) == "in the look":
+        run(page, "window.jolt = true")
+        small(page)
+        resize(page, seen["size"])
+        run(page, "window.jolt = false")
+        seen["done"] = True
+        seen["met"].add(image(params))
 
 
 def jolting(page, method, params=None, timeout=30):
-    if method == "Page.captureScreenshot" and params["captureBeyondViewport"]:
-        now, clip = time.monotonic(), params["clip"]
-        whole = not seen["whole"] and (clip["x"], clip["y"], clip["width"], clip["height"]) == (0, 0, 640, 400)
-        if whole or now - seen["changed"] < 4 and now - seen["jolted"] >= 0.5:
-            seen["whole"] = seen["whole"] or whole
-            seen["jolted"] = now
-            resize(page, {**seen["size"], "width": 1, "height": 1})
-            resize(page, seen["size"])
-            if seen["loads"] == 1:
-                seen["look"] += 1
-            elif seen["loads"] == 2 and seen["media"] == "print":
-                seen["print"] += 1
+    if method == "Page.captureScreenshot":
+        before(page, params)
     result = call(page, method, params, timeout)
-    if method in ("Page.navigate", "Emulation.setDeviceMetricsOverride", "Emulation.setEmulatedMedia"):
-        seen["changed"] = time.monotonic()
+    if method == "Runtime.evaluate":
+        state = re.search(r'__ffhCapture\.setState\("([^"]*)"\)', params["expression"])
+        if state:
+            seen["state"] = state.group(1)
+    elif method == "Animation.setPlaybackRate":
+        seen["motion"] = not params["playbackRate"]
+    elif method in ("Page.printToPDF", "Page.navigate", "Emulation.setDeviceMetricsOverride", "Emulation.setEmulatedMedia"):
         if method == "Page.navigate":
-            seen["loads"] += 1
+            seen.update(changed=time.monotonic(), form=False, state="")
+            if mode == "stuck":
+                seen["done"] = False
+        elif method == "Emulation.setDeviceMetricsOverride":
+            seen.update(changed=time.monotonic(), size=params)
         elif method == "Emulation.setEmulatedMedia":
-            seen["media"] = params["media"]
-        else:
-            seen["size"] = params
+            # The judged print form is the print media set right after a print.
+            seen.update(changed=time.monotonic(), media=params["media"],
+                        form=params["media"] == "print" and seen["last"] == "Page.printToPDF")
+        seen["last"] = method
     return result
 
 
 capture.Connection.call = jolting
 code = capture.main()
-if not seen["look"] or not seen["print"]:
-    print(f"disturbed {seen['look']} pictures in the look's load and {seen['print']} in the print form")
+if set(needed) - seen["met"]:
+    print(f"disturbed only {sorted(seen['met'])}, not all of {needed}")
     code = 3
 raise SystemExit(code)
 '''
@@ -1064,7 +1230,10 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("empty", PAGE_EMPTY), ("opened", PAGE_OPENED), ("printed", PAGE_PRINTED), ("once", PAGE_ONCE),
                        ("leaves", PAGE_LEAVES), ("arrives", PAGE_ARRIVES), ("slow", PAGE_SLOW), ("moving", PAGE_MOVING),
                        ("signature", PAGE_SIGNATURE), ("same", PAGE_SAME), ("edges", PAGE_EDGES), ("lifted", PAGE_LIFTED),
-                       ("framed", PAGE_FRAMED), ("follows", PAGE_FOLLOWS), ("long", PAGE_LONG)):
+                       ("framed", PAGE_FRAMED), ("follows", PAGE_FOLLOWS), ("long", PAGE_LONG), ("clipped", PAGE_CLIPPED),
+                       ("missed", PAGE_MISSED), ("misprinted", PAGE_MISPRINTED), ("misplayed", PAGE_MISPLAYED),
+                       ("wiped", PAGE_WIPED), ("veiled", PAGE_VEILED), ("swept", PAGE_SWEPT), ("peeped", PAGE_PEEPED),
+                       ("opened-later", PAGE_LATE_OPENED), ("renamed", PAGE_RENAMED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -1524,7 +1693,7 @@ def pdf_pictures(data: bytes) -> list[tuple[int, int, set[bytes]]]:
 def check_pdf_canvas(path: Path, width: int, height: int) -> None:
     pictures = [colours for across, down, colours in pdf_pictures(path.read_bytes()) if (across, down) == (width, height)]
     require(any(any(is_red(*colour) for colour in colours) and any(is_blue(*colour) for colour in colours) for colours in pictures),
-            f"J: {path.name} holds no {width}x{height} picture with red and blue")
+            f"{path.name} holds no {width}x{height} picture with red and blue")
 
 
 def holds_halves(rows: list[bytearray], channels: int, left: int, top: int, width: int, height: int) -> tuple[bool, bool]:
@@ -1535,7 +1704,8 @@ def holds_halves(rows: list[bytearray], channels: int, left: int, top: int, widt
 
 def scenario_j(temp: Path, browser: str | None) -> None:
     refused = (
-        (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed, #framed, #sunk"),
+        (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed, #framed, #sunk, "
+                                "#cut, #lettered, #nested, #wrapped, #shut, #tinted"),
         (entry_of("opened", states=["open"]), " in state open", "#c"),
         (entry_of("printed", pdf=True), " in print", "#c"),
         (entry_of("once", fold=True), " in the first screen", "#c"),
@@ -1549,29 +1719,13 @@ def scenario_j(temp: Path, browser: str | None) -> None:
                 {"id": "judged", **same}, {"id": "named", **same, "blank": ["#two", "#gl"]}]
     edged = [entry_of("edges", fold=True, states=["veiled"], motions=[{"name": "slide", "animation": "move"}]),
              entry_of("lifted", states=["open"]), entry_of("framed"), entry_of("follows", pdf=True),
-             {**entry_of("follows", pdf=True, blank=["#g", "#p"]), "id": "unjudged"}, entry_of("long", pdf=True)]
+             {**entry_of("follows", pdf=True, blank=["#g", "#p"]), "id": "unjudged"}, entry_of("long", pdf=True),
+             entry_of("clipped")]
     pages = [[entry] for entry, _, _ in refused] + [edged, captured, [entry_of("signature", blank="#signature")]]
     specs = [(write_spec(temp, f"j-{number}", entries), temp / f"out-j-{number}") for number, entries in enumerate(pages)]
-    # `follows` once more, its pictures disturbing the page, in a process of its own.
-    jolter = temp / "jolter.py"
-    jolter.write_text(JOLTER, encoding="utf-8", newline="\n")
-    jolted_spec = write_spec(temp, "j-jolted", [{**entry_of("follows", pdf=True), "id": "jolted"}])
-    jolted_out = temp / "out-j-jolted"
-    command = [sys.executable, str(jolter), str((ROOT / CLI).with_name("capture.py")), "--repo-root", str(ROOT),
-               "--spec", str(jolted_spec), "--out", str(jolted_out)]
-    if browser:
-        command += ["--browser", browser]
     # One capture for each refused entry, side by side, since each waits out the whole time a canvas has.
-    with ThreadPoolExecutor(max_workers=len(specs) + 1) as pool:
-        jolted = pool.submit(subprocess.run, command, cwd=ROOT, capture_output=True, check=False)
+    with ThreadPoolExecutor(max_workers=8) as pool:
         runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
-    process = jolted.result()
-    require(process.returncode == 0, f"J: jolted: exit {process.returncode}, {process.stdout.decode('utf-8', 'replace')[-600:]!r} "
-                                     f"{process.stderr.decode('utf-8', 'replace')[-600:]!r}")
-    _, _, channels, rows = decode_png((jolted_out / "jolted.png").read_bytes())
-    require(holds_halves(rows, channels, 0, 0, 120, 40) == (True, True), "J: jolted.png lacks red or blue in its WebGL canvas")
-    for width in (120, 100):
-        check_pdf_canvas(jolted_out / "jolted.pdf", width, 40)
     for (entry, where, names), (code, envelope), (_, out) in zip(refused, runs, specs):
         lines = problem_lines(envelope)
         require(code == 3 and envelope.get("status") == "blocked", f"J: {entry['id']}: exit {code}, lines {lines}")
@@ -1606,7 +1760,7 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     require(envelope["result"]["defects"] == [], f"J: the defects are {envelope['result']['defects']}")
     boxes = {"edges.png": [(0, 390, 120, 40), (150, 390, 120, 40), (300, 380, 120, 40), (50, 100, 200, 40)],
              "lifted--open.png": [(0, 0, 120, 40)], "framed.png": [(440, 100, 120, 40), (440, 180, 120, 40)],
-             "follows.png": [(0, 0, 120, 40)]}
+             "follows.png": [(0, 0, 120, 40)], "clipped.png": [(0, 0, 120, 40), (0, 40, 120, 40), (0, 80, 120, 40)]}
     for name, places in boxes.items():
         _, _, channels, rows = decode_png((out / name).read_bytes())
         for place in places:
@@ -1617,8 +1771,79 @@ def scenario_j(temp: Path, browser: str | None) -> None:
         check_pdf_canvas(out / f"{name}.pdf", width, 40)
 
 
+def scenario_k(temp: Path, browser: str | None) -> None:
+    jolter = temp / "jolter.py"
+    jolter.write_text(JOLTER, encoding="utf-8", newline="\n")
+    moved = [{"name": "move", "animation": "move"}]
+    # Each with the images the jolter must have disturbed, in a process of its own; the longest captures first.
+    jolts = (
+        ("held", "in the look,in the first screen,in motion", entry_of("missed", fold=True, motions=moved)),
+        ("stuck", "in the look", {**entry_of("wiped"), "id": "stuck"}),
+        ("jolted", "in the look,in print", {**entry_of("follows", pdf=True), "id": "jolted"}),
+        ("wiped", "in the look", entry_of("wiped")),
+        ("held", "in print", entry_of("misprinted", pdf=True)),
+        ("held", "in state two", entry_of("misplayed", states=["one", "two"])),
+    )
+    swept: dict[str, Any] = {"states": ["shut", "open"], "motions": [{"name": "sweep", "animation": "sweep", "state": "open"}]}
+    refused = (
+        (entry_of("veiled", states=["open"], pdf=True), "#a in state open, #b in print"),
+        (entry_of("swept", **swept), "#c in motion sweep"),
+    )
+    captured = [entry_of("peeped", **swept), entry_of("opened-later", states=["open"], pdf=True),
+                entry_of("renamed", states=["open"])]
+    pages = [[entry] for entry, _ in refused] + [captured]
+    specs = [(write_spec(temp, f"k-{number}", entries), temp / f"out-k-{number}") for number, entries in enumerate(pages)]
+    outs = {entry["id"]: temp / f"out-k-{entry['id']}" for _, _, entry in jolts}
+
+    def disturbed(mode: str, images: str, entry: dict[str, Any]) -> subprocess.CompletedProcess[bytes]:
+        ident = entry["id"]
+        command = [sys.executable, str(jolter), mode, images, str((ROOT / CLI).with_name("capture.py")), "--repo-root",
+                   str(ROOT), "--spec", str(write_spec(temp, f"k-{ident}", [entry])), "--out", str(outs[ident])]
+        if browser:
+            command += ["--browser", browser]
+        return subprocess.run(command, cwd=ROOT, capture_output=True, check=False)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        processes = [pool.submit(disturbed, *jolt) for jolt in jolts]
+        runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    for (_, _, entry), pending in zip(jolts, processes):
+        ident, process = entry["id"], pending.result()
+        said = process.stdout.decode("utf-8", "replace")
+        if ident == "stuck":
+            line = ("stuck: canvas #c is cleared when the browser resizes the page for a picture; draw it again on resize, "
+                    "or capture the page again")
+            require(process.returncode == 1 and said.splitlines() == [line], f"K: stuck: exit {process.returncode}, {said[-600:]!r}")
+            require(not outs[ident].exists(), f"K: {outs[ident]} exists")
+        else:
+            require(process.returncode == 0, f"K: {ident}: exit {process.returncode}, {said[-600:]!r} "
+                                             f"{process.stderr.decode('utf-8', 'replace')[-600:]!r}")
+    for ident, name in (("jolted", "jolted.png"), ("wiped", "wiped.png"), ("missed", "missed.png"),
+                        ("missed", "missed--fold.png"), ("misplayed", "misplayed--two.png")):
+        _, _, channels, rows = decode_png((outs[ident] / name).read_bytes())
+        require(holds_halves(rows, channels, 0, 0, 120, 40) == (True, True), f"K: {name} lacks red or blue in its canvas")
+    width, height, channels, rows = decode_png((outs["missed"] / "missed--move.png").read_bytes())
+    require(holds_halves(rows, channels, 0, 0, width, height) == (True, True), "K: missed--move.png lacks red or blue")
+    for width in (120, 100):
+        check_pdf_canvas(outs["jolted"] / "jolted.pdf", width, 40)
+    check_pdf_canvas(outs["misprinted"] / "misprinted.pdf", 120, 40)
+    for (entry, names), (code, envelope), (_, out) in zip(refused, runs, specs):
+        lines = problem_lines(envelope)
+        wanted = (f"{entry['id']}: canvas {names} is covered in every image that should show it; uncover it, or, only if it "
+                  'is meant to be hidden, name it in the entry\'s "blank"')
+        require(code == 3 and envelope.get("status") == "blocked" and lines == [wanted],
+                f"K: {entry['id']}: exit {code}, lines {lines}")
+        require(not out.exists(), f"K: {out} exists")
+    (code, envelope), (_, out) = runs[-1], specs[-1]
+    require(code == 0 and envelope.get("status") == "complete",
+            f"K: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    require(envelope["result"]["defects"] == [], f"K: the defects are {envelope['result']['defects']}")
+    width, height, channels, rows = decode_png((out / "peeped--sweep.png").read_bytes())
+    require(holds_halves(rows, channels, 0, 0, width, height) == (True, True), "K: peeped--sweep.png lacks red or blue")
+    check_pdf_canvas(out / "opened-later.pdf", 120, 40)
+
+
 SCENARIOS = {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,
-             "g": scenario_g, "h": scenario_h, "i": scenario_i, "j": scenario_j}
+             "g": scenario_g, "h": scenario_h, "i": scenario_i, "j": scenario_j, "k": scenario_k}
 
 
 def exercise(browser: str | None, font: str | None, letters: list[str]) -> None:

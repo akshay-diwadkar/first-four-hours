@@ -17,11 +17,16 @@ Any text glyph rendered in a face not loaded from a font file fails the capture;
 in states and under print media at the PDF's page size, and every face a requested PDF names, page-margin text included, must be one the page loads from a font file.
 An image past 16384 px, a negative delay, or a motion too short to sample fails the capture.
 
-A canvas an image shows has up to 10 s to show art before that image is taken. One of which all the page shows is then
-empty or one flat colour, or which the look shows covered, fails the capture, unless the entry's `blank`, a list for
-canvases meant to show nothing, names it as the failure does. A canvas inside an iframe, or one that a page adds or
-first shows after loading, is not checked. A page with a canvas to check is printed to its PDF in the very form it is
-judged in: print media at the PDF's page size.
+A canvas an image shows has up to 10 s to show art before that image is taken. An image is made once more, from a
+fresh load on which no picture is taken for 10 s, before a canvas is refused, since the capture's own pictures can lose
+art. One of which all the page shows is then empty or one flat colour, or which the look shows covered, fails the
+capture, and so does one that an image should show and that is covered in every such image, though one an image shows
+may be covered in another. The entry's `blank`, a list for canvases meant to show nothing or to stay hidden, names a
+canvas as the failure does and spares it. A canvas slotted into a closed shadow root that holds a `clipPath`, and
+empty when pictured alone, cannot be judged and counts as showing nothing. A canvas inside an iframe, or one that a page
+adds or first shows after loading, is not checked. A picture can lay the page out at 1x1 for a moment, so on rare
+occasions art drawn late, only once, and sized from the window is captured too small. A page with a canvas to check is
+printed to its PDF in the very form it is judged in: print media at the PDF's page size.
 
 The printed object also lists `defects`: in each page's look, in each state, and in print when it asks for a PDF,
 content that overflows sideways, text that is clipped or overlapped, and text with too little contrast against the
@@ -51,7 +56,7 @@ import urllib.parse
 import urllib.request
 import zlib
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, partial
 from itertools import takewhile
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -299,6 +304,7 @@ PROBE_SHEETS = r"""
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
   for (const element of bare) element.setAttribute("data-ffh-bare", "");
   window.__ffhProbe = {
+    roots,  // the document and each open shadow root
     async mode(css, mark) {
       for (const [element, parts] of textClipped) {
         if (mark) element.setAttribute("data-ffh-clip", parts); else element.removeAttribute("data-ffh-clip");
@@ -989,7 +995,8 @@ ART_ALONE_CSS = (",".join(f"*:not([data-ffh-keep]){SURE}{part}" for part in ("",
                  + "{visibility:hidden!important}"
                  + f":is(html,body){SURE},::backdrop{{background:transparent!important}}"
                  + ART_CLIP + art_rule("self", "visibility:visible") + art_rule("visibility", "visibility:visible")
-                 + "".join(art_rule(name, f"{name}:{value}") for name, value in {**ART_EFFECTS, **ART_DRESS}.items()))
+                 + "".join(art_rule(name, f"{name}:{value}")
+                           for name, value in {**ART_EFFECTS, **ART_DRESS, "fill": "none", "stroke": "none"}.items()))
 
 
 def art_shape_css(width: float, height: float, position: str) -> str:
@@ -1002,8 +1009,11 @@ def art_shape_css(width: float, height: float, position: str) -> str:
 
 # Mark a canvas and all around it with each property the check may change there: one that a transition is moving stays,
 # since changing it would end the transition. An element whose visibility is moving is never hidden. An SVG element
-# around the canvas is marked to stay visible, since nothing in a hidden `svg` is painted. Return the size `object-fit`
-# gives the bitmap and where `object-position` puts it, in the canvas's own px.
+# around the canvas is marked to stay visible, since nothing in a hidden `svg` is painted. What a `clipPath` is made of
+# clips only while visible, so all of it keeps the visibility the page gave it: the `clipPath` is marked to stay visible
+# where the page shows it, and its content, with what each `use` in it draws, is spared from the rule that hides every
+# element. It loses its fill and stroke, never its opacity, so none of it adds a colour and all of it still clips. Return
+# the size `object-fit` gives the bitmap and where `object-position` puts it, in the canvas's own px.
 ART_MARK = r"""
 function (dress, effects, held) {
   // Read before the marks, which the rules of the last canvas's shots still answer to.
@@ -1015,15 +1025,33 @@ function (dress, effects, held) {
       window.__ffhProbe.tag(a.effect.target, "data-ffh-keep", "1");
     }
   }
-  for (let at = this, first = true; at; first = false) {
+  // Mark `at` with each name whose property no transition is moving, and with an effect only where it has one.
+  const mark = (at, names) => {
     const moving = new Set(at.getAnimations().map((a) => a.transitionProperty));
     const styled = getComputedStyle(at);
-    const own = first ? ["self", "object-position"] : at instanceof SVGElement ? ["visibility"] : [];
-    const names = [...own, ...dress, ...effects]
-      .filter((name) => !moving.has(name) && (!held.includes(name) || styled.getPropertyValue(name) !== "none"));
-    if (first && !moving.has("background-image")) names.push("ground");
-    window.__ffhProbe.tag(at, "data-ffh-art", names.join(" "));
+    const marked = names.filter((name) => !moving.has(name === "ground" ? "background-image" : name)
+      && (!held.includes(name) || styled.getPropertyValue(name) !== "none"));
+    window.__ffhProbe.tag(at, "data-ffh-art", marked.join(" "));
+  };
+  for (let at = this, first = true; at; first = false) {
+    const own = first ? ["self", "object-position", "ground"] : at instanceof SVGElement ? ["visibility"] : [];
+    mark(at, [...own, ...dress, ...effects]);
     at = at.assignedSlot || at.parentElement || at.getRootNode().host;
+  }
+  const clips = window.__ffhProbe.roots.flatMap((root) => [...root.querySelectorAll("clipPath")]);
+  for (const clip of clips) if (getComputedStyle(clip).visibility === "visible") mark(clip, ["visibility"]);
+  const parts = new Set(clips.flatMap((clip) => [...clip.querySelectorAll("*")]));
+  for (const part of parts) {  // a set's walk also reaches what is added to it on the way
+    if (part instanceof SVGUseElement) {
+      // What it draws from this page, named by `#id` alone or after the page's own address.
+      const href = part.href.baseVal, hash = href.indexOf("#");
+      const here = hash === 0
+        || hash > 0 && new URL(href, part.baseURI).href.split("#")[0] === document.URL.split("#")[0];
+      const drawn = here && part.getRootNode().getElementById(href.slice(hash + 1));
+      if (drawn instanceof SVGElement) for (const one of [drawn, ...drawn.querySelectorAll("*")]) parts.add(one);
+    }
+    window.__ffhProbe.tag(part, "data-ffh-keep", "1");
+    mark(part, ["fill", "stroke", ...dress, ...effects]);
   }
   const contain = Math.min(across / this.width, down / this.height);
   const scale = { contain, cover: Math.max(across / this.width, down / this.height), none: 1,
@@ -1120,6 +1148,15 @@ class NoReply(CaptureError):
 
 class EntryProblem(Exception):
     """A problem with one spec entry; it skips that entry's remaining captures."""
+
+
+class ArtRefused(EntryProblem):
+    """A canvas an image is refused for; the image is made once more, from a fresh load, before the entry fails."""
+
+
+def canvas_names(found: list[tuple[int, str]] | set[tuple[int, str]]) -> str:
+    """The names of canvases given with their places in the document, in that order and each once."""
+    return ", ".join(dict.fromkeys(name for _, name in sorted(found)))
 
 
 @dataclass
@@ -4211,18 +4248,38 @@ class CanvasLayout(Layout):
 
     def __init__(self, page: Connection, width: int, height: int) -> None:
         self.closed: dict[Node, Node] = {}  # each canvas of a closed shadow root, and the element that hosts the root
+        self.slots: dict[Node, int] = {}  # each slotted element, and the backend id of its slot
+        self.clipping: set[Node] = set()  # what lies in a closed shadow root that holds a `clipPath`
         super().__init__(page, width, height, False)
 
     def add(self, raw: dict[str, Any], parent: Node | None, tree: int) -> None:
         at = len(self.nodes)
         super().add(raw, parent, tree)
         host = self.nodes[at]
+        self.note_slot(host, raw)
         for root in raw.get("shadowRoots", []):
             if root.get("shadowRootType") == "closed":
+                held: list[Node] = []
                 for child in root.get("children", []):
-                    self.add_closed(child, host, host)
+                    self.add_closed(child, host, host, held)
+                if any(node.tag == "clipPath" for node in held):
+                    self.clipping.update(held)
 
-    def add_closed(self, raw: dict[str, Any], parent: Node, host: Node) -> None:
+    def note_slot(self, node: Node, raw: dict[str, Any]) -> None:
+        if "assignedSlot" in raw:
+            self.slots[node] = raw["assignedSlot"]["backendNodeId"]
+
+    def barred(self, node: Node) -> bool:
+        """Whether the node is slotted, at any depth around it, into a closed shadow root that holds a `clipPath`: no style
+        sheet of the check reaches that one, so what it clips cannot be judged."""
+        at: Node | None = node
+        while at is not None:
+            if at in self.clipping:
+                return True
+            at = self.by_backend.get(self.slots[at]) if at in self.slots else at.parent
+        return False
+
+    def add_closed(self, raw: dict[str, Any], parent: Node, host: Node, held: list[Node]) -> None:
         """Take in an element no selector reaches; it is kept out of the nodes the layout names."""
         if raw.get("nodeType") != 1:
             return
@@ -4230,11 +4287,13 @@ class CanvasLayout(Layout):
         node = Node(parent, str(raw.get("localName") or ""), dict(zip(flat[::2], flat[1::2])),
                     backend=raw["backendNodeId"], tree=-1, order=host.order)
         self.by_backend[node.backend] = node
+        self.note_slot(node, raw)
+        held.append(node)
         if node.tag == "canvas":
             self.closed[node] = host
         inner = [child for root in raw.get("shadowRoots", []) for child in root.get("children", [])]
         for child in [*inner, *raw.get("children", [])]:
-            self.add_closed(child, node, host)
+            self.add_closed(child, node, host, held)
 
     def canvases(self, area: Box, blank: list[str]) -> list[tuple[int, str, Node | None, tuple[int, int, int, int]]]:
         """Each canvas an image of `area` shows at least 2 px of each way, but for those `blank` names: its place in the
@@ -4313,6 +4372,10 @@ class Capturer:
         self.strips = 0
         self.window = (0, 0)  # the size the page is set to while its canvases are pictured
         self.disturbed = 0  # pictures of a page with a canvas after which it had heard another size
+        self.places: dict[int, int] = {}  # each canvas of the last load, by backend id, and its place among them all
+        self.sights: dict[int, tuple[bool, str]] = {}  # by place: whether the image being made shows or hides a canvas
+        self.shown: set[int] = set()  # the places of the canvases some image of the entry shows
+        self.hidden: dict[int, str] = {}  # each canvas an image of the entry hides, named with the first such image
 
     def ready(self) -> None:
         self.page.evaluate(
@@ -4326,6 +4389,8 @@ class Capturer:
         self.page.navigate(entry.page.as_uri())
         self.page.evaluate(PAGE_HELPERS)
         self.ready()
+        # A canvas is known across loads by its place among them all, taken before a state, a seek, or print media.
+        self.places = {backend: at for at, backend in enumerate(self.canvas_backends())}
 
     def frames(self) -> None:
         self.page.evaluate("window.__ffhCapture.frames()")
@@ -4360,9 +4425,12 @@ class Capturer:
         width, height = self.content_size()
         return (0, 0, width, height)
 
-    def has_canvas(self) -> bool:
+    def canvas_backends(self) -> list[int]:
         root = self.page.call("DOM.getDocument", {"depth": -1, "pierce": True})["root"]
-        return any(node.get("localName") == "canvas" for node in walk(root))
+        return [node["backendNodeId"] for node in walk(root) if node.get("localName") == "canvas"]
+
+    def has_canvas(self) -> bool:
+        return bool(self.canvas_backends())
 
     def judges_canvas(self, entry: Entry) -> bool:
         """Whether the page's own document or its shadow roots hold a canvas, shown or not, that `blank` does not name."""
@@ -4372,17 +4440,21 @@ class Capturer:
                    for node in [*layout.nodes, *layout.closed])
 
     def wait_for_art(self, entry: Entry, where: str, file: str, area: Callable[[], Box], beyond: bool = True,
-                     forms: tuple[Callable[[], Any], ...] = (lambda: None,), look: bool = False) -> bool:
+                     forms: tuple[Callable[[], Any], ...] = (lambda: None,), look: bool = False, quiet: bool = False) -> bool:
         """Before an image of `area`, give each canvas it shows time to show art and then to hold still, in each form of
         the page the image takes, and refuse those that show none. A covered canvas is waited for as long, and refused
-        only in the `look`: in any other image something else is drawn over it. Say whether the image showed any canvas."""
-        if not self.has_canvas():
+        only in the `look`: in any other image something else is drawn over it. In the `quiet` try, no picture is taken
+        for `ART_WAIT` after the page reaches each form, and what is found wanting then is refused once confirmed. Say
+        whether the image showed any canvas."""
+        if not quiet and not self.has_canvas():
             return False
         self.page.evaluate(HEAR_SIZES)
         waited = False
         empty: set[tuple[int, str]] = set()
         for form in forms:
             form()
+            if quiet:
+                time.sleep(ART_WAIT)
             start = time.monotonic()
             while True:
                 judged = time.monotonic()
@@ -4391,33 +4463,40 @@ class Capturer:
                 found = layout.canvases(area(), entry.blank)
                 if not found:
                     break
-                shown, refused, covered = self.without_art(entry, file, layout, found, beyond)
+                sights: dict[int, tuple[bool, str]] = {}
+                shown, refused, covered = self.without_art(entry, file, layout, found, beyond, sights=sights)
                 waited = waited or bool(shown)
                 if look:
                     refused, covered = refused + covered, []
-                late = judged - start >= ART_WAIT
+                if quiet and refused:
+                    refused = self.confirm(entry, where, refused, self.disturbed != before,
+                                           lambda only: self.judge_round(entry, file, area, beyond, only, look=look,
+                                                                         sights=sights))
+                late = quiet or judged - start >= ART_WAIT
                 if not refused and (late or not covered):
+                    self.note(sights)
                     if shown:
                         self.hold_still(entry, file, shown, beyond)
                         if self.disturbed != before:
-                            self.make_sure(entry, file, area, beyond)
+                            self.make_sure(entry, file, where, area, beyond)
                     break
                 if late:
                     empty.update(refused)
                     break
                 time.sleep(ART_AGAIN)
         if empty:
-            names = ", ".join(dict.fromkeys(name for _, name in sorted(empty)))
-            raise EntryProblem(f"{entry.ident}{where}: canvas {names} shows nothing, shows one flat colour, or is covered, "
-                               f"{ART_WAIT} s after loading; draw it as the page loads, without a module file or fetched "
-                               'data, or, only if it is meant to be empty, name it in the entry\'s "blank"')
+            raise ArtRefused(f"{entry.ident}{where}: canvas {canvas_names(empty)} shows nothing, shows one flat colour, or "
+                             f"is covered, {ART_WAIT} s after loading; draw it as the page loads, without a module file or "
+                             'fetched data, or, only if it is meant to be empty, name it in the entry\'s "blank"')
         return waited
 
     def without_art(self, entry: Entry, file: str, layout: CanvasLayout,
-                    found: list[tuple[int, str, Node | None, tuple[int, int, int, int]]], beyond: bool, sure: bool = False
+                    found: list[tuple[int, str, Node | None, tuple[int, int, int, int]]], beyond: bool, sure: bool = False,
+                    sights: dict[int, tuple[bool, str]] | None = None
                     ) -> tuple[list[tuple[int, int, int, int]], list[tuple[int, str]], list[tuple[int, str]]]:
         """The boxes of the canvases that would show in the image, those of them that show no art now, and those that are
-        covered. One in a closed shadow root cannot be judged, so its box counts and it has no art."""
+        covered. One in a closed shadow root cannot be judged, so its box counts and it has no art. `sights` takes, by
+        place, whether the image shows or hides each canvas."""
         shown = [box for _, _, node, box in found if node is None]
         empty = [(order, name) for order, name, node, _ in found if node is None]
         covered: list[tuple[int, str]] = []
@@ -4426,9 +4505,11 @@ class Capturer:
             for order, name, node, box in found:
                 if node is None:
                     continue
-                verdict = self.judge_art(entry, file, layout, node, box, beyond, sure)
+                verdict, shows = self.judge_art(entry, file, layout, node, box, beyond, sure)
                 if verdict is None:
                     continue
+                if sights is not None and shows is not None and node.backend in self.places:
+                    sights[self.places[node.backend]] = (shows, name)
                 shown.append(box)
                 if verdict == "plain":
                     empty.append((order, name))
@@ -4439,11 +4520,13 @@ class Capturer:
         return shown, empty, covered
 
     def judge_art(self, entry: Entry, file: str, layout: CanvasLayout, node: Node, box: tuple[int, int, int, int],
-                  beyond: bool, sure: bool = False) -> str | None:
-        """"art" when the canvas's own drawing has two colours or more and taking it away changes the page's picture, else
-        "plain" or "covered"; None when the image, which shows `box` of it, would show no pixel of it even painted solid.
-        Where that part settles neither, all the page shows of the canvas is judged. With `sure`, for a canvas judged
-        already, two colours are art."""
+                  beyond: bool, sure: bool = False) -> tuple[str | None, bool | None]:
+        """The verdict: "art" when the canvas's own drawing has two colours or more and taking it away changes the page's
+        picture, else "plain" or "covered"; None when the image, which shows `box` of it, would show no pixel of it even
+        painted solid, and no closed shadow root may be what clips it away. Where that part settles neither, all the page
+        shows of the canvas is judged. With `sure`, for a canvas judged already, two colours are art. Then whether the
+        image shows the canvas, True, or hides it under something, False, or neither can be said, None: that goes by
+        `box` alone, and by a "covered" verdict."""
 
         def picture(css: str, piece: tuple[int, int, int, int], outside: bool) -> str:
             self.page.evaluate(f"window.__ffhProbe.mode({json.dumps(css)}, false)")
@@ -4476,13 +4559,17 @@ class Capturer:
         try:
             seen = alone(box, beyond)
             if not seen:
-                return None
+                return ("plain" if layout.barred(node) else None), None
             whole = layout.shown_box(node, self.whole()) or box
-            if not two_colours(seen) and (whole == box or not two_colours(alone(whole, True))):
-                return "plain"
-            if sure or taken_away(box, beyond) or whole != box and taken_away(whole, True):
-                return "art"
-            return "covered"
+            two = two_colours(seen)
+            if not two and (whole == box or not two_colours(alone(whole, True))):
+                return "plain", None
+            if sure:
+                return "art", None
+            changed = taken_away(box, beyond)
+            if changed or whole != box and taken_away(whole, True):
+                return "art", changed if two else None
+            return "covered", False
         finally:
             # The rules go before the marks, so that no element they spare is hidden in between.
             unmark = ("window.__ffhProbe.mode('', false).then(() => {"
@@ -4502,20 +4589,91 @@ class Capturer:
             previous = shots
             time.sleep(ART_APART)
 
-    def make_sure(self, entry: Entry, file: str, area: Callable[[], Box], beyond: bool) -> None:
+    def note(self, sights: dict[int, tuple[bool, str]]) -> None:
+        """Add one judgment's sights to those of the image being made; what any of its judgments shows, it shows."""
+        for place, sight in sights.items():
+            if sight[0] or place not in self.sights:
+                self.sights[place] = sight
+
+    def judge_round(self, entry: Entry, file: str, area: Callable[[], Box], beyond: bool, only: set[str] | None = None,
+                    sure: bool = False, look: bool = False, sights: dict[int, tuple[bool, str]] | None = None
+                    ) -> tuple[list[tuple[int, str]], bool]:
+        """Judge once each canvas the image shows, or those of them `only` names: give the ones that show no art, covered
+        ones among them in the `look`, and whether a picture disturbed the page."""
+        before = self.disturbed
+        layout = CanvasLayout(self.page, entry.width, entry.height)
+        found = [item for item in layout.canvases(area(), entry.blank) if only is None or item[1] in only]
+        if sights is not None and only is not None:
+            for place in [place for place, (_, name) in sights.items() if name in only]:
+                del sights[place]
+        _, empty, covered = self.without_art(entry, file, layout, found, beyond, sure, sights)
+        return empty + covered if look else empty, self.disturbed != before
+
+    def confirm(self, entry: Entry, where: str, empty: list[tuple[int, str]], disturbed: bool,
+                judge: Callable[[set[str]], tuple[list[tuple[int, str]], bool]]) -> list[tuple[int, str]]:
+        """The canvases confirmed empty, starting with a round that found `empty` and `disturbed` the page or not: a
+        picture can clear a canvas, so only a round whose pictures left the page be confirms one. A disturbed round is
+        followed by a wait without pictures and, where it found some empty, a round over those."""
+        for taken in range(1, ART_PICTURES + 1):
+            if not empty or not disturbed:
+                break
+            if taken == ART_PICTURES:
+                raise self.unsettled(entry, where)
+            time.sleep(ART_WAIT)
+            empty, disturbed = judge({name for _, name in empty})
+        if disturbed:
+            time.sleep(ART_WAIT)
+        return empty
+
+    def make_sure(self, entry: Entry, file: str, where: str, area: Callable[[], Box], beyond: bool) -> None:
         """After a picture disturbed the page, picture each judged canvas the image still shows alone again, until one
         round over all of them leaves the page be and finds art in each. Where none does in time, take no picture for as
-        long as a canvas has to show art, since only a picture disturbs the page. No canvas is refused here."""
+        long as a canvas has to show art, since only a picture disturbs the page, and refuse those then confirmed empty."""
+
+        def judge(only: set[str] | None = None) -> tuple[list[tuple[int, str]], bool]:
+            return self.judge_round(entry, file, area, beyond, only, sure=True)
+
         start = time.monotonic()
+        empty: list[tuple[int, str]] = []
         while time.monotonic() - start < ART_WAIT:
-            before = self.disturbed
-            layout = CanvasLayout(self.page, entry.width, entry.height)
-            found = layout.canvases(area(), entry.blank)
-            _, plain, _ = self.without_art(entry, file, layout, found, beyond, sure=True)
-            if not plain and self.disturbed == before:
+            empty, disturbed = judge()
+            if not empty and not disturbed:
                 return
             time.sleep(ART_AGAIN)
         time.sleep(ART_WAIT)
+        if not empty:
+            return
+        empty, disturbed = judge({name for _, name in empty})
+        empty = self.confirm(entry, where, empty, disturbed, judge)
+        if empty:
+            raise ArtRefused(f"{entry.ident}{where}: canvas {canvas_names(empty)} is cleared when the browser resizes the "
+                             "page for a picture; draw it again on resize, or capture the page again")
+
+    def judge_between(self, entry: Entry, file: str, where: str, area: Callable[[], Box],
+                      forms: tuple[Callable[[], Any], ...], moments: list[Callable[[], Any]]) -> None:
+        """A canvas that the first or last frame of a strip hides, that neither shows, and that no earlier image showed is
+        judged at the `moments` between too, without waiting for it."""
+        wanted = {place for place, (shows, _) in self.sights.items() if not shows and place not in self.shown}
+        before = self.disturbed
+        for moment in moments:
+            if not wanted:
+                break
+            moment()
+            layout = CanvasLayout(self.page, entry.width, entry.height)
+            found = [item for item in layout.canvases(area(), entry.blank)
+                     if item[2] is not None and self.places.get(item[2].backend) in wanted]
+            sights: dict[int, tuple[bool, str]] = {}
+            self.without_art(entry, file, layout, found, True, sights=sights)
+            self.note(sights)
+            wanted -= {place for place, (shows, _) in sights.items() if shows}
+        if self.disturbed != before:
+            for form in forms:
+                form()
+                self.make_sure(entry, file, where, area, True)
+
+    def unsettled(self, entry: Entry, where: str) -> EntryProblem:
+        return EntryProblem(f"{entry.ident}{where}: the browser resized the page during each of {ART_PICTURES} pictures; "
+                            "capture it again")
 
     def keep(self, entry: Entry, file: str, where: str, piece: tuple[int, int, int, int], area: Callable[[], Box],
              forms: tuple[Callable[[], Any], ...] = (lambda: None,), back: Callable[[], Any] = lambda: None) -> bytes:
@@ -4530,9 +4688,8 @@ class Capturer:
             if taken < ART_PICTURES:
                 for form in forms:
                     form()
-                    self.make_sure(entry, file, area, True)
-        raise EntryProblem(f"{entry.ident}{where}: the browser resized the page during each of {ART_PICTURES} pictures; "
-                           "capture it again")
+                    self.make_sure(entry, file, where, area, True)
+        raise self.unsettled(entry, where)
 
     def check_fonts(self, label: str) -> None:
         found = find_fallback(self.page)
@@ -4622,11 +4779,26 @@ class Capturer:
         finally:
             self.restore("Emulation.setEmulatedMedia", {"media": ""})
 
-    def look(self, entry: Entry) -> None:
+    def image(self, where: str, make: Callable[[bool], None]) -> None:
+        """Make one image; where a canvas of it is refused, make it once more, from a fresh load and with a quiet start.
+        Then take note of the canvases the try that was kept shows and hides."""
+        try:
+            self.sights = {}
+            make(False)
+        except ArtRefused:
+            self.sights = {}
+            make(True)
+        for place, (shows, name) in self.sights.items():
+            if shows:
+                self.shown.add(place)
+            else:
+                self.hidden.setdefault(place, f"{name}{where}")
+
+    def look(self, entry: Entry, again: bool) -> None:
         self.load(entry)
         self.settle()
         file = f"{entry.ident}.png"
-        judged = self.wait_for_art(entry, "", file, self.whole, look=True)
+        judged = self.wait_for_art(entry, "", file, self.whole, look=True, quiet=again)
         if judged:
             self.settle()
         self.check_fonts(entry.ident)
@@ -4637,23 +4809,37 @@ class Capturer:
         self.captures.append({"id": entry.ident, "kind": "look", "file": name})
         self.report(entry, "", self.check_defects(entry, "", entry.width))
 
-    def fold(self, entry: Entry) -> None:
-        self.load(entry)
-        self.settle()
+    def scroll_up(self) -> None:
         self.page.evaluate("window.scrollTo(0, 0)")
         self.ready()
+
+    def fold(self, entry: Entry, again: bool) -> None:
+        self.load(entry)
+        self.settle()
+        self.scroll_up()
         file = f"{entry.ident}--fold.png"
-        if self.wait_for_art(entry, " in the first screen", file, lambda: (0, 0, entry.width, entry.height), beyond=False):
+        if self.wait_for_art(entry, " in the first screen", file, lambda: (0, 0, entry.width, entry.height), beyond=False,
+                             quiet=again):
             self.settle()
         name = self.write(file, self.shot(entry, file, 0, 0, entry.width, entry.height, beyond=False))
         self.captures.append({"id": entry.ident, "kind": "fold", "file": name})
 
-    def state(self, entry: Entry, state: str) -> None:
+    def set_state(self, state: str) -> None:
         self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(state)})")
         self.ready()
         self.settle()
+
+    def state(self, entry: Entry, state: str, again: bool) -> None:
+        if again:  # a fresh load, brought to the state as the first time
+            self.load(entry)
+            self.settle()
+            if entry.fold:
+                self.scroll_up()
+            for earlier in entry.states[:entry.states.index(state)]:
+                self.set_state(earlier)
+        self.set_state(state)
         file = f"{entry.ident}--{state}.png"
-        judged = self.wait_for_art(entry, f" in state {state}", file, self.whole)
+        judged = self.wait_for_art(entry, f" in state {state}", file, self.whole, quiet=again)
         if judged:
             self.settle()
         self.check_fonts(f"{entry.ident} in state {state}")
@@ -4667,11 +4853,11 @@ class Capturer:
     def motion(self, entry: Entry, motion: Motion) -> None:
         self.page.call("Animation.setPlaybackRate", {"playbackRate": 0})
         try:
-            self.capture_motion(entry, motion)
+            self.image(f" in motion {motion.name}", partial(self.capture_motion, entry, motion))
         finally:
             self.restore("Animation.setPlaybackRate", {"playbackRate": 1})
 
-    def capture_motion(self, entry: Entry, motion: Motion) -> None:
+    def capture_motion(self, entry: Entry, motion: Motion, again: bool) -> None:
         self.load(entry)
         if motion.state is not None:
             self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(motion.state)})")
@@ -4731,9 +4917,10 @@ class Capturer:
         def area() -> Box:
             return (left, top, left + width, top + height)
 
-        judged = self.wait_for_art(entry, where, file, area, forms=forms)
+        judged = self.wait_for_art(entry, where, file, area, forms=forms, quiet=again)
         if judged:
             left, top, width, height = framed()
+            self.judge_between(entry, file, where, area, forms, [partial(seek, moment) for moment in times[1:-1]])
         frames: list[bytes] = []
         for moment in times:
             if judged:
@@ -4809,7 +4996,7 @@ class Capturer:
             left = self.page.evaluate(f"window.__ffhRangeProbes({RANGE_PROBE_BATCH})")
             self.ready()
 
-    def pdf(self, entry: Entry) -> None:
+    def pdf(self, entry: Entry, again: bool) -> None:
         # A fresh load, so the PDF shows the page's own look and not the last state or motion seek.
         self.load(entry)
         self.settle()
@@ -4819,8 +5006,8 @@ class Capturer:
         try:
             # A canvas to judge leaves the page in the judged print form, and the PDF kept is printed in it: going back
             # first can lose art for good.
-            if self.has_canvas() and self.judges_canvas(entry):
-                self.wait_for_print_art(entry)
+            if again or self.has_canvas() and self.judges_canvas(entry):
+                self.wait_for_print_art(entry, again)
             data = self.print_pdf()
             # Check the fonts at the PDF's page, in print media.
             width, height = self.page_size(entry, data)
@@ -4852,7 +5039,7 @@ class Capturer:
             raise EntryProblem(f"{entry.ident}: the PDF names no page size")
         return round((points[2] - points[0]) * 4 / 3), round((points[3] - points[1]) * 4 / 3)
 
-    def wait_for_print_art(self, entry: Entry) -> None:
+    def wait_for_print_art(self, entry: Entry, quiet: bool) -> None:
         """Print once to learn the page's size, then wait for art in print media at that size, and stay in that form."""
         width, height = self.page_size(entry, self.print_pdf())
         # The media first, so that a canvas only print shows has a width when the page hears of the new size.
@@ -4862,22 +5049,27 @@ class Capturer:
         self.window = (width, height)
         self.ready()
         self.settle()
-        self.wait_for_art(entry, " in print", f"{entry.ident}.pdf", self.whole)
+        self.wait_for_art(entry, " in print", f"{entry.ident}.pdf", self.whole, quiet=quiet)
         self.settle()
         # Print media can unload faces, and text only in a page margin never loads its own again.
         self.page.evaluate(LOAD_FACES)
         self.ready()
 
     def entry(self, entry: Entry) -> None:
-        self.look(entry)
+        self.shown, self.hidden = set(), {}
+        self.image("", partial(self.look, entry))
         if entry.fold:
-            self.fold(entry)
+            self.image(" in the first screen", partial(self.fold, entry))
         for state in entry.states:
-            self.state(entry, state)
+            self.image(f" in state {state}", partial(self.state, entry, state))
         for motion in entry.motions:
             self.motion(entry, motion)
         if entry.pdf:
-            self.pdf(entry)
+            self.image(" in print", partial(self.pdf, entry))
+        covered = [name for place, name in sorted(self.hidden.items()) if place not in self.shown]
+        if covered:
+            raise EntryProblem(f"{entry.ident}: canvas {', '.join(covered)} is covered in every image that should show it; "
+                               'uncover it, or, only if it is meant to be hidden, name it in the entry\'s "blank"')
 
 
 def run(arguments: argparse.Namespace) -> int:

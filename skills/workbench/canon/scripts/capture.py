@@ -22,10 +22,10 @@ fresh load on which no picture is taken for 10 s, before a canvas is refused, si
 art. One of which all the page shows is then empty or one flat colour, or which the look shows covered, fails the
 capture, and so does one that an image should show and that is covered in every such image, though one an image shows
 may be covered in another. The entry's `blank`, a list for canvases meant to show nothing or to stay hidden, names a
-canvas as the failure does and spares it. A canvas slotted into a closed shadow root that holds a `clipPath`, and
-empty when pictured alone, cannot be judged and counts as showing nothing. A canvas inside an iframe, or one that a page
-adds or first shows after loading, is not checked. A picture can lay the page out at 1x1 for a moment, so on rare
-occasions art drawn late, only once, and sized from the window is captured too small. A page with a canvas to check is
+canvas as the failure does and spares it. A canvas inside a closed shadow root is named by the element that hosts the
+root. A canvas inside an iframe, or one that a page adds or first shows after loading, is not checked. A picture can
+lay the page out at 1x1 for a moment, so on rare occasions art drawn late, only once, and sized from the window is
+captured too small. A page with a canvas to check is
 printed to its PDF in the very form it is judged in: print media at the PDF's page size.
 
 The printed object also lists `defects`: in each page's look, in each state, and in print when it asks for a PDF,
@@ -279,13 +279,17 @@ READ_COLOURS = r"""
 # The first stops transitions for as long as anything injected is in place.
 PROBE_SHEETS = r"""
 (() => {
-  const roots = [document];
+  // The canvas check hands in each closed shadow root of the document; the defect check hands in none.
+  const roots = [document, ...(window.__ffhClosed || [])];
+  delete window.__ffhClosed;
+  const slots = new Map();  // each node a slot takes, and that slot, which `assignedSlot` hides for a closed root
   const textClipped = [];  // elements with a background clipped to text, and which of their parts have one
   const bare = [];  // form controls that show no text of their own
   const tagged = [];  // the marks put on elements, so that all of them can be taken away
   for (const root of roots) {
     for (const element of root.querySelectorAll("*")) {
       if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (element instanceof HTMLSlotElement) for (const node of element.assignedNodes()) slots.set(node, element);
       const parts = ["self", "before", "after", "first-letter", "first-line"].filter((part) =>
         getComputedStyle(element, part === "self" ? null : "::" + part).backgroundClip.includes("text"));
       if (parts.length) textClipped.push([element, parts.join(" ")]);
@@ -304,7 +308,9 @@ PROBE_SHEETS = r"""
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
   for (const element of bare) element.setAttribute("data-ffh-bare", "");
   window.__ffhProbe = {
-    roots,  // the document and each open shadow root
+    roots,  // the document, each open shadow root, and each closed one handed in
+    slots,
+    drawn: new Map(),  // for the canvas check: each `use`, and the `id` of what the browser drew for it
     async mode(css, mark) {
       for (const [element, parts] of textClipped) {
         if (mark) element.setAttribute("data-ffh-clip", parts); else element.removeAttribute("data-ffh-clip");
@@ -1012,8 +1018,12 @@ def art_shape_css(width: float, height: float, position: str) -> str:
 # around the canvas is marked to stay visible, since nothing in a hidden `svg` is painted. What a `clipPath` is made of
 # clips only while visible, so all of it keeps the visibility the page gave it: the `clipPath` is marked to stay visible
 # where the page shows it, and its content, with what each `use` in it draws, is spared from the rule that hides every
-# element. It loses its fill and stroke, never its opacity, so none of it adds a colour and all of it still clips. Return
-# the size `object-fit` gives the bitmap and where `object-position` puts it, in the canvas's own px.
+# element. What a `use` draws is the element the browser drew a copy of for it, found again by the copy's `id` in the
+# `use` element's own tree. Neither a `clipPath` nor a drawn element is looked into past an `image` or a
+# `foreignObject`, and a drawn element that is one is not spared at all; what encloses the `clipPath` or the drawn
+# element never matters. What is spared loses its fill and stroke, never its opacity, so none of it adds a colour and
+# all of it still clips. Return the size `object-fit` gives the bitmap and where `object-position` puts it, in the
+# canvas's own px.
 ART_MARK = r"""
 function (dress, effects, held) {
   // Read before the marks, which the rules of the last canvas's shots still answer to.
@@ -1036,19 +1046,23 @@ function (dress, effects, held) {
   for (let at = this, first = true; at; first = false) {
     const own = first ? ["self", "object-position", "ground"] : at instanceof SVGElement ? ["visibility"] : [];
     mark(at, [...own, ...dress, ...effects]);
-    at = at.assignedSlot || at.parentElement || at.getRootNode().host;
+    at = at.assignedSlot || window.__ffhProbe.slots.get(at) || at.parentElement || at.getRootNode().host;
   }
   const clips = window.__ffhProbe.roots.flatMap((root) => [...root.querySelectorAll("clipPath")]);
   for (const clip of clips) if (getComputedStyle(clip).visibility === "visible") mark(clip, ["visibility"]);
-  const parts = new Set(clips.flatMap((clip) => [...clip.querySelectorAll("*")]));
+  const parts = new Set();
+  // Add `one` and all in it to the parts, stopping at a picture.
+  const take = (one) => {
+    if (one.matches("image, foreignObject")) return;
+    parts.add(one);
+    for (const child of one.children) take(child);
+  };
+  for (const clip of clips) for (const child of clip.children) take(child);
   for (const part of parts) {  // a set's walk also reaches what is added to it on the way
     if (part instanceof SVGUseElement) {
-      // What it draws from this page, named by `#id` alone or after the page's own address.
-      const href = part.href.baseVal, hash = href.indexOf("#");
-      const here = hash === 0
-        || hash > 0 && new URL(href, part.baseURI).href.split("#")[0] === document.URL.split("#")[0];
-      const drawn = here && part.getRootNode().getElementById(href.slice(hash + 1));
-      if (drawn instanceof SVGElement) for (const one of [drawn, ...drawn.querySelectorAll("*")]) parts.add(one);
+      const id = window.__ffhProbe.drawn.get(part);
+      const drawn = id && part.getRootNode().getElementById(id);
+      if (drawn instanceof SVGElement) take(drawn);
     }
     window.__ffhProbe.tag(part, "data-ffh-keep", "1");
     mark(part, ["fill", "stroke", ...dress, ...effects]);
@@ -4244,42 +4258,38 @@ class Layout:
 
 
 class CanvasLayout(Layout):
-    """A layout that also places each canvas a closed shadow root holds, under the element that hosts the root."""
+    """A layout that also places each canvas a closed shadow root holds, under the element that hosts the root, and
+    notes those roots and what the browser drew for each `use`."""
 
     def __init__(self, page: Connection, width: int, height: int) -> None:
         self.closed: dict[Node, Node] = {}  # each canvas of a closed shadow root, and the element that hosts the root
-        self.slots: dict[Node, int] = {}  # each slotted element, and the backend id of its slot
-        self.clipping: set[Node] = set()  # what lies in a closed shadow root that holds a `clipPath`
+        self.closed_roots: list[int] = []  # each closed shadow root, by backend id
+        self.drawn: dict[int, str] = {}  # each `use`, by backend id, and the `id` of what the browser drew for it
         super().__init__(page, width, height, False)
 
     def add(self, raw: dict[str, Any], parent: Node | None, tree: int) -> None:
         at = len(self.nodes)
         super().add(raw, parent, tree)
         host = self.nodes[at]
-        self.note_slot(host, raw)
+        self.note_drawn(raw)
         for root in raw.get("shadowRoots", []):
             if root.get("shadowRootType") == "closed":
-                held: list[Node] = []
+                self.closed_roots.append(root["backendNodeId"])
                 for child in root.get("children", []):
-                    self.add_closed(child, host, host, held)
-                if any(node.tag == "clipPath" for node in held):
-                    self.clipping.update(held)
+                    self.add_closed(child, host, host)
 
-    def note_slot(self, node: Node, raw: dict[str, Any]) -> None:
-        if "assignedSlot" in raw:
-            self.slots[node] = raw["assignedSlot"]["backendNodeId"]
+    def note_drawn(self, raw: dict[str, Any]) -> None:
+        """Note a `use`'s copy, which the browser draws in a shadow root of its own, by the `id` it was found by."""
+        if raw.get("localName") != "use":
+            return
+        for root in raw.get("shadowRoots", []):
+            for copy in root.get("children", []):
+                flat = copy.get("attributes", [])
+                ident = dict(zip(flat[::2], flat[1::2])).get("id")
+                if ident:
+                    self.drawn[raw["backendNodeId"]] = ident
 
-    def barred(self, node: Node) -> bool:
-        """Whether the node is slotted, at any depth around it, into a closed shadow root that holds a `clipPath`: no style
-        sheet of the check reaches that one, so what it clips cannot be judged."""
-        at: Node | None = node
-        while at is not None:
-            if at in self.clipping:
-                return True
-            at = self.by_backend.get(self.slots[at]) if at in self.slots else at.parent
-        return False
-
-    def add_closed(self, raw: dict[str, Any], parent: Node, host: Node, held: list[Node]) -> None:
+    def add_closed(self, raw: dict[str, Any], parent: Node, host: Node) -> None:
         """Take in an element no selector reaches; it is kept out of the nodes the layout names."""
         if raw.get("nodeType") != 1:
             return
@@ -4287,18 +4297,19 @@ class CanvasLayout(Layout):
         node = Node(parent, str(raw.get("localName") or ""), dict(zip(flat[::2], flat[1::2])),
                     backend=raw["backendNodeId"], tree=-1, order=host.order)
         self.by_backend[node.backend] = node
-        self.note_slot(node, raw)
-        held.append(node)
+        self.note_drawn(raw)
         if node.tag == "canvas":
             self.closed[node] = host
-        inner = [child for root in raw.get("shadowRoots", []) for child in root.get("children", [])]
+        roots = raw.get("shadowRoots", [])
+        self.closed_roots += [root["backendNodeId"] for root in roots if root.get("shadowRootType") == "closed"]
+        inner = [child for root in roots for child in root.get("children", [])]
         for child in [*inner, *raw.get("children", [])]:
-            self.add_closed(child, node, host, held)
+            self.add_closed(child, node, host)
 
-    def canvases(self, area: Box, blank: list[str]) -> list[tuple[int, str, Node | None, tuple[int, int, int, int]]]:
+    def canvases(self, area: Box, blank: list[str]) -> list[tuple[int, str, Node, tuple[int, int, int, int]]]:
         """Each canvas an image of `area` shows at least 2 px of each way, but for those `blank` names: its place in the
-        document, its name, its node unless a closed shadow root holds it, and the box of it the image shows."""
-        found: list[tuple[int, str, Node | None, tuple[int, int, int, int]]] = []
+        document, its name, its node, and the box of it the image shows."""
+        found: list[tuple[int, str, Node, tuple[int, int, int, int]]] = []
         for node in [*self.nodes, *self.closed]:
             if node.tag != "canvas" or node.svg or node.pseudo or node.style is None or undisplayed(node):
                 continue
@@ -4306,7 +4317,7 @@ class CanvasLayout(Layout):
             name = self.path(host or node)
             box = None if name in blank else self.shown_box(node, area)
             if box:
-                found.append(((host or node).order, name, None if host else node, box))
+                found.append(((host or node).order, name, node, box))
         return sorted(found, key=lambda item: item[0])
 
     def shown_box(self, node: Node, area: Box) -> tuple[int, int, int, int] | None:
@@ -4491,20 +4502,22 @@ class Capturer:
         return waited
 
     def without_art(self, entry: Entry, file: str, layout: CanvasLayout,
-                    found: list[tuple[int, str, Node | None, tuple[int, int, int, int]]], beyond: bool, sure: bool = False,
+                    found: list[tuple[int, str, Node, tuple[int, int, int, int]]], beyond: bool, sure: bool = False,
                     sights: dict[int, tuple[bool, str]] | None = None
                     ) -> tuple[list[tuple[int, int, int, int]], list[tuple[int, str]], list[tuple[int, str]]]:
         """The boxes of the canvases that would show in the image, those of them that show no art now, and those that are
-        covered. One in a closed shadow root cannot be judged, so its box counts and it has no art. `sights` takes, by
-        place, whether the image shows or hides each canvas."""
-        shown = [box for _, _, node, box in found if node is None]
-        empty = [(order, name) for order, name, node, _ in found if node is None]
+        covered. `sights` takes, by place, whether the image shows or hides each canvas."""
+        shown: list[tuple[int, int, int, int]] = []
+        empty: list[tuple[int, str]] = []
         covered: list[tuple[int, str]] = []
+        for root in layout.closed_roots:  # none of an iframe's, whose document takes no sheet of this one
+            self.call_on(root, "function () { if (this.ownerDocument === document) "
+                               "(window.__ffhClosed ||= []).push(this); }")
         self.page.evaluate(PROBE_SHEETS.replace("__HOLD__", json.dumps(ART_HOLD_CSS)))
         try:
+            for use, ident in layout.drawn.items():
+                self.call_on(use, "function (id) { window.__ffhProbe.drawn.set(this, id); }", ident)
             for order, name, node, box in found:
-                if node is None:
-                    continue
                 verdict, shows = self.judge_art(entry, file, layout, node, box, beyond, sure)
                 if verdict is None:
                     continue
@@ -4519,11 +4532,20 @@ class Capturer:
             self.restore("Runtime.evaluate", {"expression": "window.__ffhProbe.done()", "awaitPromise": True})
         return shown, empty, covered
 
+    def call_on(self, backend: int, function: str, *values: str) -> None:
+        """Call `function` on a node of the page, passing over one that has left the page since it was read."""
+        try:
+            handle = self.page.call("DOM.resolveNode", {"backendNodeId": backend})["object"]["objectId"]
+            self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": function,
+                                                      "arguments": [{"value": value} for value in values]})
+        except ProtocolReply:
+            pass
+
     def judge_art(self, entry: Entry, file: str, layout: CanvasLayout, node: Node, box: tuple[int, int, int, int],
                   beyond: bool, sure: bool = False) -> tuple[str | None, bool | None]:
         """The verdict: "art" when the canvas's own drawing has two colours or more and taking it away changes the page's
         picture, else "plain" or "covered"; None when the image, which shows `box` of it, would show no pixel of it even
-        painted solid, and no closed shadow root may be what clips it away. Where that part settles neither, all the page
+        painted solid. Where that part settles neither, all the page
         shows of the canvas is judged. With `sure`, for a canvas judged already, two colours are art. Then whether the
         image shows the canvas, True, or hides it under something, False, or neither can be said, None: that goes by
         `box` alone, and by a "covered" verdict."""
@@ -4550,7 +4572,12 @@ class Capturer:
             """Whether taking the canvas's drawing away changes the page's picture of `part`."""
             return any(picture("", piece, outside) != picture(ART_GONE_CSS, piece, outside) for piece in pieces(part))
 
-        handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+        try:
+            handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+        except ProtocolReply:
+            if node not in layout.closed:
+                raise
+            return None, None  # its closed shadow root has left the page since it was read
         footprint = self.page.call("Runtime.callFunctionOn", {
             "objectId": handle, "functionDeclaration": ART_MARK, "returnByValue": True,
             "arguments": [{"value": list(ART_DRESS)}, {"value": list(ART_EFFECTS)}, {"value": list(ART_HELD)}],
@@ -4559,7 +4586,7 @@ class Capturer:
         try:
             seen = alone(box, beyond)
             if not seen:
-                return ("plain" if layout.barred(node) else None), None
+                return None, None
             whole = layout.shown_box(node, self.whole()) or box
             two = two_colours(seen)
             if not two and (whole == box or not two_colours(alone(whole, True))):
@@ -4661,7 +4688,7 @@ class Capturer:
             moment()
             layout = CanvasLayout(self.page, entry.width, entry.height)
             found = [item for item in layout.canvases(area(), entry.blank)
-                     if item[2] is not None and self.places.get(item[2].backend) in wanted]
+                     if self.places.get(item[2].backend) in wanted]
             sights: dict[int, tuple[bool, str]] = {}
             self.without_art(entry, file, layout, found, True, sights=sights)
             self.note(sights)
@@ -5066,7 +5093,7 @@ class Capturer:
             self.motion(entry, motion)
         if entry.pdf:
             self.image(" in print", partial(self.pdf, entry))
-        covered = [name for place, name in sorted(self.hidden.items()) if place not in self.shown]
+        covered = dict.fromkeys(name for place, name in sorted(self.hidden.items()) if place not in self.shown)
         if covered:
             raise EntryProblem(f"{entry.ident}: canvas {', '.join(covered)} is covered in every image that should show it; "
                                'uncover it, or, only if it is meant to be hidden, name it in the entry\'s "blank"')

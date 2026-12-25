@@ -812,7 +812,11 @@ LETTER = ('<svg width="0" height="0" style="position:absolute"><clipPath id="let
 CLIPS = ('<svg width="0" height="0" style="position:absolute"><defs><rect id="slab" width="120" height="40"></rect></defs>'
          '<clipPath id="disc"><circle cx="60" cy="20" r="18"></circle></clipPath>'
          '<clipPath id="slice"><use href="#slab" clip-path="url(#disc)"></use></clipPath>'
-         '<clipPath id="tint"><use href="#swatch"></use></clipPath></svg>')
+         '<clipPath id="tint"><use><set attributeName="href" to="#sw%C3%A5tch%"></set></use><use href="#badge"></use>'
+         '</clipPath></svg>')
+# A picture in one blue.
+BLUE_PICTURE = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='40'%3E"
+                "%3Crect width='20' height='40' fill='%230000ff'/%3E%3C/svg%3E")
 
 
 def art_page(title: str, css: str, body: str, script: str = "") -> str:
@@ -848,16 +852,28 @@ def wrapped(ident: str) -> str:
 
 
 # Never drawn, each behind a clip, `shut` slotted into a closed shadow root that clips it; and `tinted`, flat red, its
-# clip a rectangle that also shows on the page over part of it.
+# clip a rectangle and an image that also show on the page over parts of it.
 CLIPPED_EMPTY = (LETTER + clipped_by("cut", "disc") + clipped_by("lettered", "letter") + clipped_by("nested", "slice")
                  + wrapped("wrapped") + f'<div id="shutter">{canvas("shut")}</div>'
                  + f'<div style="position:relative">{clipped_by("tinted", "tint")}<svg width="80" height="40" '
-                   'style="position:absolute;left:40px;top:0"><rect id="swatch" width="80" height="40" fill="#0000ff" '
-                   'visibility="visible"></rect></svg></div>')
+                   'style="position:absolute;left:40px;top:0"><rect id="swåtch%" width="80" height="40" fill="#0000ff" '
+                   f'visibility="visible"></rect><image id="badge" href="{BLUE_PICTURE}" width="20" height="40" '
+                   'visibility="visible"></image></svg></div>')
 SHUT = ("at('shutter').attachShadow({ mode: 'closed' }).innerHTML = '<svg width=\"0\" height=\"0\" style=\"position:absolute\">'\n"
         "  + '<clipPath id=\"shade\"><circle cx=\"60\" cy=\"20\" r=\"18\"></circle></clipPath></svg>'\n"
         "  + '<div style=\"clip-path:url(#shade)\"><slot></slot></div>';\n"
         "const red = at('tinted').getContext('2d');\nred.fillStyle = '#ff0000'; red.fillRect(0, 0, 120, 40);")
+
+
+# Never drawn: `inset` in a `foreignObject` that holds the clip it uses, `apart` using that clip from outside it, and
+# `borrowed` using a clip whose `use` draws a circle held there.
+ENCLOSED_EMPTY = ('<svg width="120" height="40"><foreignObject width="120" height="40">'
+                  '<svg width="0" height="0" style="position:absolute">'
+                  '<clipPath id="held"><circle cx="60" cy="20" r="18"></circle></clipPath>'
+                  '<defs><circle id="round" cx="60" cy="20" r="18"></circle></defs></svg>'
+                  + clipped_by("inset", "held") + '</foreignObject></svg>' + clipped_by("apart", "held")
+                  + '<svg width="0" height="0" style="position:absolute"><clipPath id="loan"><use href="#round"></use>'
+                    '</clipPath></svg>' + clipped_by("borrowed", "loan"))
 
 
 PAGE_EMPTY = art_page(
@@ -870,7 +886,8 @@ PAGE_EMPTY = art_page(
     canvas("never") + canvas("painted") + canvas("flat") + canvas("off") + canvas("module") + canvas("resize")
     + f'<div id="under">{canvas("covered")}<div id="box"></div></div><div id="closed"></div>'
     + framed("background:linear-gradient(90deg,#ff0000 50%,#0000ff 50%)")
-    + CLIPS + CLIPPED_EMPTY + '<script type="module" src="art.js"></script>',
+    + CLIPS + CLIPPED_EMPTY + f'<div id="split"></div><div id="mist"><div>{canvas("faint")}</div></div>'
+    + ENCLOSED_EMPTY + '<script type="module" src="art.js"></script>',
     """halves(at('painted'));
 const gl = at('flat').getContext('webgl');
 gl.clearColor(0, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -885,8 +902,12 @@ addEventListener('resize', () => {
 halves(at('covered'));
 const inner = document.createElement('canvas');
 inner.width = 120; inner.height = 40; inner.style.display = 'block';
-halves(inner);
-at('closed').attachShadow({ mode: 'closed' }).append(inner);
+let host = at('closed');
+for (const mode of ['closed', 'closed']) host = host.attachShadow({ mode }).appendChild(document.createElement('div'));
+host.attachShadow({ mode: 'open' }).append(inner);
+at('split').attachShadow({ mode: 'open' }).innerHTML = '<canvas id="pane" width="120" height="40"></canvas>';
+halves(at('faint'));
+at('mist').attachShadow({ mode: 'closed' }).innerHTML = '<div style="filter:opacity(0)"><slot></slot></div>';
 """ + SLOT_AWAY + "\n" + SHUT)
 MODULE_ART = """const g = document.getElementById('module').getContext('2d');
 g.fillRect(0, 0, 20, 20);
@@ -985,10 +1006,29 @@ const g = at('tall').getContext('2d');
 g.fillStyle = '#ff0000'; g.fillRect(0, 0, 120, 17000);
 g.fillStyle = '#0000ff'; g.fillRect(0, 16500, 120, 500);""")
 
-# Three of the clips of `empty`, on canvases that hold two colours, one drawn late.
+# Canvases that hold two colours behind clips, some drawn late: three clips of `empty`; one a `use` draws by the page's
+# own file name, beside one that names no address, on a page whose script has a `URL` of its own; and two that closed
+# shadow roots clip. `spare`'s closed root holds a canvas never drawn, which `blank` names by its host.
+CODED = ('<svg width="0" height="0" style="position:absolute"><clipPath id="code"><use href="clipped.html#slab"></use>'
+         '<use href="http://#slab"></use></clipPath></svg>')
+CLOSED_CLIPS = """const URL = 'not the browser one';
+const shade = '<svg width="0" height="0" style="position:absolute"><clipPath id="shade">'
+  + '<circle cx="60" cy="20" r="18"></circle></clipPath></svg>';
+halves(at('coded'));
+halves(at('housed'));
+const house = at('house').attachShadow({ mode: 'closed' });
+house.innerHTML = shade + '<div style="clip-path:url(#shade)"><slot></slot></div>';
+const vault = at('vault').attachShadow({ mode: 'closed' });
+vault.innerHTML = shade + '<canvas width="120" height="40" style="display:block;clip-path:url(#shade)"></canvas>';
+setTimeout(() => halves(vault.querySelector('canvas')), 1500);
+const spare = at('spare').attachShadow({ mode: 'closed' });
+spare.innerHTML = '<canvas width="120" height="40" style="display:block"></canvas>';
+"""
 PAGE_CLIPPED = art_page(
-    "clipped", "", CLIPS + clipped_by("cut", "disc") + clipped_by("nested", "slice") + wrapped("wrapped"),
-    "setTimeout(() => halves(at('cut')), 1500);\nhalves(at('nested'));\nhalves(at('wrapped'));")
+    "clipped", "", CLIPS + CODED + clipped_by("cut", "disc") + clipped_by("nested", "slice") + wrapped("wrapped")
+    + clipped_by("coded", "code") + f'<div id="house">{canvas("housed")}</div>'
+    + '<div id="vault"></div><div id="spare"></div>',
+    "setTimeout(() => halves(at('cut')), 1500);\nhalves(at('nested'));\nhalves(at('wrapped'));\n" + CLOSED_CLIPS)
 
 # Pages that draw late and once. A motion of another element runs beside the first one's canvas, inside its strip.
 PAGE_MISSED = art_page(
@@ -1705,7 +1745,8 @@ def holds_halves(rows: list[bytearray], channels: int, left: int, top: int, widt
 def scenario_j(temp: Path, browser: str | None) -> None:
     refused = (
         (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed, #framed, #sunk, "
-                                "#cut, #lettered, #nested, #wrapped, #shut, #tinted"),
+                                "#cut, #lettered, #nested, #wrapped, #shut, #tinted, #split >>> #pane, #faint, "
+                                "#inset, #apart, #borrowed"),
         (entry_of("opened", states=["open"]), " in state open", "#c"),
         (entry_of("printed", pdf=True), " in print", "#c"),
         (entry_of("once", fold=True), " in the first screen", "#c"),
@@ -1720,7 +1761,7 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     edged = [entry_of("edges", fold=True, states=["veiled"], motions=[{"name": "slide", "animation": "move"}]),
              entry_of("lifted", states=["open"]), entry_of("framed"), entry_of("follows", pdf=True),
              {**entry_of("follows", pdf=True, blank=["#g", "#p"]), "id": "unjudged"}, entry_of("long", pdf=True),
-             entry_of("clipped")]
+             entry_of("clipped", blank=["#spare"])]
     pages = [[entry] for entry, _, _ in refused] + [edged, captured, [entry_of("signature", blank="#signature")]]
     specs = [(write_spec(temp, f"j-{number}", entries), temp / f"out-j-{number}") for number, entries in enumerate(pages)]
     # One capture for each refused entry, side by side, since each waits out the whole time a canvas has.
@@ -1760,7 +1801,7 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     require(envelope["result"]["defects"] == [], f"J: the defects are {envelope['result']['defects']}")
     boxes = {"edges.png": [(0, 390, 120, 40), (150, 390, 120, 40), (300, 380, 120, 40), (50, 100, 200, 40)],
              "lifted--open.png": [(0, 0, 120, 40)], "framed.png": [(440, 100, 120, 40), (440, 180, 120, 40)],
-             "follows.png": [(0, 0, 120, 40)], "clipped.png": [(0, 0, 120, 40), (0, 40, 120, 40), (0, 80, 120, 40)]}
+             "follows.png": [(0, 0, 120, 40)], "clipped.png": [(0, top, 120, 40) for top in range(0, 240, 40)]}
     for name, places in boxes.items():
         _, _, channels, rows = decode_png((out / name).read_bytes())
         for place in places:

@@ -805,8 +805,22 @@ def art_page(title: str, css: str, body: str, script: str = "") -> str:
             f"<body>\n{body}\n<script>\n{ART_HELPERS}{script}\n</script>\n</body></html>\n")
 
 
-def canvas(ident: str, width: int = 120, height: int = 40) -> str:
-    return f'<canvas id="{ident}" width="{width}" height="{height}"></canvas>'
+def canvas(ident: str, width: int = 120, height: int = 40, style: str = "") -> str:
+    return f'<canvas id="{ident}" width="{width}" height="{height}" style="{style}"></canvas>'
+
+
+def framed(ground: str = "") -> str:
+    """Three canvases that a check of each alone can lose: one in a `foreignObject` of an `svg` on `ground`, one fixed
+    inside a box with a `filter`, and one that `SLOT_AWAY` clips away through a slot."""
+    return (f'<svg width="120" height="40" style="position:absolute;left:440px;top:100px;{ground}">'
+            f'<foreignObject width="120" height="40">{canvas("framed")}</foreignObject></svg>'
+            '<div style="position:absolute;left:440px;top:180px;width:120px;height:40px;filter:brightness(1)">'
+            f'{canvas("sunk", style="position:fixed;left:0;top:0")}</div>'
+            f'<div id="slotted" style="position:absolute;left:440px;top:260px">{canvas("clipped")}</div>')
+
+
+SLOT_AWAY = ("at('slotted').attachShadow({ mode: 'open' }).innerHTML = "
+             "'<div style=\"width:0;height:0;overflow:hidden\"><slot></slot></div>';")
 
 
 PAGE_EMPTY = art_page(
@@ -818,6 +832,7 @@ PAGE_EMPTY = art_page(
 #box{position:absolute;left:0;top:0;width:120px;height:40px;background:#333333}""",
     canvas("never") + canvas("painted") + canvas("flat") + canvas("off") + canvas("module") + canvas("resize")
     + f'<div id="under">{canvas("covered")}<div id="box"></div></div><div id="closed"></div>'
+    + framed("background:linear-gradient(90deg,#ff0000 50%,#0000ff 50%)")
     + '<script type="module" src="art.js"></script>',
     """halves(at('painted'));
 const gl = at('flat').getContext('webgl');
@@ -832,7 +847,8 @@ halves(at('covered'));
 const inner = document.createElement('canvas');
 inner.width = 120; inner.height = 40; inner.style.display = 'block';
 halves(inner);
-at('closed').attachShadow({ mode: 'closed' }).append(inner);""")
+at('closed').attachShadow({ mode: 'closed' }).append(inner);
+""" + SLOT_AWAY)
 MODULE_ART = """const g = document.getElementById('module').getContext('2d');
 g.fillRect(0, 0, 20, 20);
 """
@@ -840,7 +856,7 @@ PAGE_OPENED = art_page("opened", "#c{display:none}\nhtml[data-capture-state=open
 PAGE_PRINTED = art_page(
     "printed", "@page{size:800px 400px;margin:0}\n#c{display:none}\n"
     "@media print and (min-width:700px){#c{display:block;margin-top:600px}}", canvas("c"))
-PAGE_ONCE = art_page("once", "", canvas("c"), "first('once', () => halves(at('c')));")
+PAGE_ONCE = art_page("once", "#c{margin-top:396px}", canvas("c"), "first('once', () => halves(at('c')));")
 PAGE_LEAVES = art_page("leaves", "#c{animation:out 400ms linear both}\n@keyframes out{from{opacity:1}to{opacity:0}}",
                        canvas("c"))
 PAGE_ARRIVES = art_page("arrives", "#c{animation:in 400ms linear both}\n@keyframes in{from{opacity:0}to{opacity:1}}",
@@ -873,6 +889,117 @@ html[data-capture-state=open] #wrap{{filter:brightness(0.5)}}
 const gl = at('gl').getContext('webgl');
 gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
 gl.enable(gl.SCISSOR_TEST); gl.scissor(50, 0, 50, 40); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);""")
+
+# Canvases of which an image shows only a plain or covered part, or none of what a cover hides for good.
+PAGE_EDGES = art_page(
+    "edges", """body{height:1000px}canvas{position:absolute}
+#clear{left:0;top:390px}#top{left:150px;top:390px}#barred{left:300px;top:380px}#wide{left:50px;top:100px}
+#bar{position:fixed;left:300px;bottom:0;width:120px;height:30px;background:#222222}
+#veil{display:none;position:absolute;left:0;top:0;width:640px;height:1000px;background:#333333}
+html[data-capture-state=veiled] #veil{display:block}
+#box{position:absolute;left:0;top:100px;width:40px;height:40px;background:#00aa00;animation:move 400ms linear both}
+@keyframes move{from{transform:translateY(0)}to{transform:translateY(40px)}}""",
+    canvas("clear") + canvas("top") + canvas("barred") + canvas("wide", 200)
+    + '<div id="box"></div><div id="bar"></div><div id="veil"></div>',
+    """const below = (id, from) => {
+  const g = at(id).getContext('2d');
+  g.fillStyle = '#ff0000'; g.fillRect(from, 20, 60, 20);
+  g.fillStyle = '#0000ff'; g.fillRect(from + 60, 20, 60, 20);
+};
+for (const id of ['top', 'barred']) {
+  const g = at(id).getContext('2d');
+  g.fillStyle = '#ff0000'; g.fillRect(0, 0, 120, 20);
+}
+below('clear', 0); below('top', 0); below('barred', 0); below('wide', 80);""")
+PAGE_LIFTED = art_page(
+    "lifted", """#veil{display:none;position:absolute;left:0;top:0;width:640px;height:400px;background:#333333}
+html[data-capture-state=open] #veil{display:block}""", canvas("c") + '<div id="veil"></div>', """halves(at('c'));
+new MutationObserver(() => setTimeout(() => at('veil').remove(), 1500))
+  .observe(document.documentElement, { attributeFilter: ['data-capture-state'] });""")
+PAGE_FRAMED = art_page("framed", "body{height:400px}", framed(),
+                       "for (const id of ['framed', 'sunk', 'clipped']) halves(at(id));\n" + SLOT_AWAY)
+# A canvas that clears itself when the page's width changes, and one only print shows that also needs a width to redraw.
+PAGE_FOLLOWS = art_page(
+    "follows", "@page{size:800px 400px;margin:0}\n#p{display:none}\n@media print and (min-width:700px){#p{display:block}}",
+    canvas("g") + canvas("p", 100), """const gl = at('g').getContext('webgl');
+const paint = () => {
+  gl.disable(gl.SCISSOR_TEST); gl.clearColor(1, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.SCISSOR_TEST); gl.scissor(60, 0, 60, 40); gl.clearColor(0, 0, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+};
+paint();
+halves(at('p'));
+let width = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === width) return;
+  width = innerWidth;
+  gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  at('p').getContext('2d').clearRect(0, 0, 100, 40);
+  setTimeout(paint, 200);
+  setTimeout(() => { if (at('p').offsetWidth) halves(at('p')); }, 200);
+});""")
+# Print shows a canvas taller than one picture may be between two others; its second colour lies past that height.
+PAGE_LONG = art_page(
+    "long", "#tall{display:none}\n@media print{#tall{display:block}}",
+    canvas("a") + canvas("tall", 120, 17000) + canvas("b", 100), """halves(at('a'));
+halves(at('b'));
+const g = at('tall').getContext('2d');
+g.fillStyle = '#ff0000'; g.fillRect(0, 0, 120, 17000);
+g.fillStyle = '#0000ff'; g.fillRect(0, 16500, 120, 500);""")
+
+
+# Runs the shipped `capture.py` with only its connection's `call` wrapped: before some pictures beyond the viewport the
+# page is really laid out at 1x1 and back, as a picture itself can lay it out. It fails when the look's load or the print
+# form had no such picture.
+JOLTER = r'''import importlib.util
+import sys
+import time
+
+spec = importlib.util.spec_from_file_location("capture", sys.argv.pop(1))
+capture = importlib.util.module_from_spec(spec)
+sys.modules["capture"] = capture
+spec.loader.exec_module(capture)
+call = capture.Connection.call
+FRAMES = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
+seen = {"loads": 0, "media": "", "size": None, "changed": 0.0, "jolted": 0.0, "whole": False, "look": 0, "print": 0}
+
+
+def resize(page, size):
+    call(page, "Emulation.setDeviceMetricsOverride", size)
+    call(page, "Runtime.evaluate", {"expression": FRAMES, "awaitPromise": True})
+
+
+def jolting(page, method, params=None, timeout=30):
+    if method == "Page.captureScreenshot" and params["captureBeyondViewport"]:
+        now, clip = time.monotonic(), params["clip"]
+        whole = not seen["whole"] and (clip["x"], clip["y"], clip["width"], clip["height"]) == (0, 0, 640, 400)
+        if whole or now - seen["changed"] < 4 and now - seen["jolted"] >= 0.5:
+            seen["whole"] = seen["whole"] or whole
+            seen["jolted"] = now
+            resize(page, {**seen["size"], "width": 1, "height": 1})
+            resize(page, seen["size"])
+            if seen["loads"] == 1:
+                seen["look"] += 1
+            elif seen["loads"] == 2 and seen["media"] == "print":
+                seen["print"] += 1
+    result = call(page, method, params, timeout)
+    if method in ("Page.navigate", "Emulation.setDeviceMetricsOverride", "Emulation.setEmulatedMedia"):
+        seen["changed"] = time.monotonic()
+        if method == "Page.navigate":
+            seen["loads"] += 1
+        elif method == "Emulation.setEmulatedMedia":
+            seen["media"] = params["media"]
+        else:
+            seen["size"] = params
+    return result
+
+
+capture.Connection.call = jolting
+code = capture.main()
+if not seen["look"] or not seen["print"]:
+    print(f"disturbed {seen['look']} pictures in the look's load and {seen['print']} in the print form")
+    code = 3
+raise SystemExit(code)
+'''
 
 
 class ExerciseError(Exception):
@@ -936,7 +1063,8 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("zoomed", PAGE_ZOOMED), ("glass", PAGE_GLASS), ("foot", PAGE_FOOT), ("dense", PAGE_DENSE),
                        ("empty", PAGE_EMPTY), ("opened", PAGE_OPENED), ("printed", PAGE_PRINTED), ("once", PAGE_ONCE),
                        ("leaves", PAGE_LEAVES), ("arrives", PAGE_ARRIVES), ("slow", PAGE_SLOW), ("moving", PAGE_MOVING),
-                       ("signature", PAGE_SIGNATURE), ("same", PAGE_SAME)):
+                       ("signature", PAGE_SIGNATURE), ("same", PAGE_SAME), ("edges", PAGE_EDGES), ("lifted", PAGE_LIFTED),
+                       ("framed", PAGE_FRAMED), ("follows", PAGE_FOLLOWS), ("long", PAGE_LONG)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -1377,9 +1505,37 @@ def scenario_i(temp: Path, browser: str | None) -> None:
     require(any(has_dark(opened[y], channels, 450, 510) for y in range(300, 320)), "I: the menu shows no dark ink")
 
 
+def pdf_pictures(data: bytes) -> list[tuple[int, int, set[bytes]]]:
+    """The width, height, and colours of each picture a PDF holds as it holds a canvas: Flate-compressed, three bytes a
+    pixel, of the bitmap's size. One stored another way is skipped."""
+    found: list[tuple[int, int, set[bytes]]] = []
+    for match in re.finditer(rb"\bobj\s*<<((?:(?!endobj).)*?)>>\s*stream\r?\n", data, re.S):
+        head = match.group(1)
+        sizes = [re.search(rb"/" + key + rb"\s+(\d+)\b(?!\s+\d+\s+R)", head) for key in (b"Width", b"Height", b"Length")]
+        width, height, length = (int(size.group(1)) if size else 0 for size in sizes)
+        if not re.search(rb"/Subtype\s*/Image", head) or not re.search(rb"/Filter\s*/FlateDecode", head) or not length:
+            continue
+        pixels = zlib.decompress(data[match.end():match.end() + length])
+        if len(pixels) == 3 * width * height:
+            found.append((width, height, {pixels[at:at + 3] for at in range(0, len(pixels), 3)}))
+    return found
+
+
+def check_pdf_canvas(path: Path, width: int, height: int) -> None:
+    pictures = [colours for across, down, colours in pdf_pictures(path.read_bytes()) if (across, down) == (width, height)]
+    require(any(any(is_red(*colour) for colour in colours) and any(is_blue(*colour) for colour in colours) for colours in pictures),
+            f"J: {path.name} holds no {width}x{height} picture with red and blue")
+
+
+def holds_halves(rows: list[bytearray], channels: int, left: int, top: int, width: int, height: int) -> tuple[bool, bool]:
+    """Whether the box of a PNG holds red and whether it holds blue."""
+    part = rows[top:top + height]
+    return span_has(part, channels, left, left + width, is_red), span_has(part, channels, left, left + width, is_blue)
+
+
 def scenario_j(temp: Path, browser: str | None) -> None:
     refused = (
-        (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed"),
+        (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed, #framed, #sunk"),
         (entry_of("opened", states=["open"]), " in state open", "#c"),
         (entry_of("printed", pdf=True), " in print", "#c"),
         (entry_of("once", fold=True), " in the first screen", "#c"),
@@ -1391,11 +1547,31 @@ def scenario_j(temp: Path, browser: str | None) -> None:
             "pdf": True}
     captured = [entry_of("slow", fold=True), entry_of("moving"), entry_of("signature", blank=["#signature"]),
                 {"id": "judged", **same}, {"id": "named", **same, "blank": ["#two", "#gl"]}]
-    pages = [[entry] for entry, _, _ in refused] + [captured, [entry_of("signature", blank="#signature")]]
+    edged = [entry_of("edges", fold=True, states=["veiled"], motions=[{"name": "slide", "animation": "move"}]),
+             entry_of("lifted", states=["open"]), entry_of("framed"), entry_of("follows", pdf=True),
+             {**entry_of("follows", pdf=True, blank=["#g", "#p"]), "id": "unjudged"}, entry_of("long", pdf=True)]
+    pages = [[entry] for entry, _, _ in refused] + [edged, captured, [entry_of("signature", blank="#signature")]]
     specs = [(write_spec(temp, f"j-{number}", entries), temp / f"out-j-{number}") for number, entries in enumerate(pages)]
+    # `follows` once more, its pictures disturbing the page, in a process of its own.
+    jolter = temp / "jolter.py"
+    jolter.write_text(JOLTER, encoding="utf-8", newline="\n")
+    jolted_spec = write_spec(temp, "j-jolted", [{**entry_of("follows", pdf=True), "id": "jolted"}])
+    jolted_out = temp / "out-j-jolted"
+    command = [sys.executable, str(jolter), str((ROOT / CLI).with_name("capture.py")), "--repo-root", str(ROOT),
+               "--spec", str(jolted_spec), "--out", str(jolted_out)]
+    if browser:
+        command += ["--browser", browser]
     # One capture for each refused entry, side by side, since each waits out the whole time a canvas has.
-    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+    with ThreadPoolExecutor(max_workers=len(specs) + 1) as pool:
+        jolted = pool.submit(subprocess.run, command, cwd=ROOT, capture_output=True, check=False)
         runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    process = jolted.result()
+    require(process.returncode == 0, f"J: jolted: exit {process.returncode}, {process.stdout.decode('utf-8', 'replace')[-600:]!r} "
+                                     f"{process.stderr.decode('utf-8', 'replace')[-600:]!r}")
+    _, _, channels, rows = decode_png((jolted_out / "jolted.png").read_bytes())
+    require(holds_halves(rows, channels, 0, 0, 120, 40) == (True, True), "J: jolted.png lacks red or blue in its WebGL canvas")
+    for width in (120, 100):
+        check_pdf_canvas(jolted_out / "jolted.pdf", width, 40)
     for (entry, where, names), (code, envelope), (_, out) in zip(refused, runs, specs):
         lines = problem_lines(envelope)
         require(code == 3 and envelope.get("status") == "blocked", f"J: {entry['id']}: exit {code}, lines {lines}")
@@ -1422,6 +1598,23 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     blues = [y for y, row in enumerate(rows) if span_has([row], channels, 0, 640, is_blue)]
     for found, colour in ((reds, "red"), (blues, "blue")):
         require(bool(found) and found[-1] - found[0] > 60, f"J: judged.png lacks {colour} in one of its canvases: rows {found}")
+    for name in ("judged", "named"):
+        check_pdf_canvas(out / f"{name}.pdf", 100, 40)
+
+    (code, envelope), (_, out) = runs[-3], specs[-3]
+    require(code == 0 and envelope.get("status") == "complete", f"J: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    require(envelope["result"]["defects"] == [], f"J: the defects are {envelope['result']['defects']}")
+    boxes = {"edges.png": [(0, 390, 120, 40), (150, 390, 120, 40), (300, 380, 120, 40), (50, 100, 200, 40)],
+             "lifted--open.png": [(0, 0, 120, 40)], "framed.png": [(440, 100, 120, 40), (440, 180, 120, 40)],
+             "follows.png": [(0, 0, 120, 40)]}
+    for name, places in boxes.items():
+        _, _, channels, rows = decode_png((out / name).read_bytes())
+        for place in places:
+            require(holds_halves(rows, channels, *place) == (True, True), f"J: {name} lacks red or blue in {place}")
+    _, _, channels, rows = decode_png((out / "framed.png").read_bytes())
+    require(holds_halves(rows, channels, 440, 260, 120, 40) == (False, False), "J: framed.png shows the canvas clipped away")
+    for name, width in ((name, width) for name in ("follows", "unjudged", "long") for width in (120, 100)):
+        check_pdf_canvas(out / f"{name}.pdf", width, 40)
 
 
 SCENARIOS = {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,

@@ -15,4 +15,4 @@ Return the changes worth making, the one that matters most first, each naming th
 
 ## Compare
 
-The brief gives the captures of several versions of one sample, its thesis, the intake, and any mix instructions, not which version is later. Look at every version before reading the rest, noting what each leaves unfinished. Then, of those leaving least unfinished, name exactly one, the version that carries the sample's idea furthest while it follows those instructions and its real content stays easy to read and use, with the reason in a sentence or two.
+The brief gives the captures of several versions of one sample, its thesis, the intake, and any mix instructions, not which version is later. Look at every version before reading the rest, noting what each leaves unfinished. Rule out a version when another finishes parts that, left unfinished, pull it below professional work, unless it finishes such parts the other leaves. Then name exactly one, the version that carries the sample's idea furthest while following those instructions and keeping its real content easy to read and use, or on a near tie the more finished, with a short reason.

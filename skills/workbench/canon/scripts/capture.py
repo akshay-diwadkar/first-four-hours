@@ -291,7 +291,7 @@ PAGE_HELPERS = r"""
   // Whether a static box is the containing block of a fixed or absolute descendant.
   const holds = (style) => {
     const none = (value) => value === 'none' || value === '';
-    return !none(style.transform) || !none(style.translate) || !none(style.scale) || !none(style.perspective)
+    return !none(style.transform) || !none(style.translate) || !none(style.rotate) || !none(style.scale) || !none(style.perspective)
       || !none(style.filter) || !none(style.backdropFilter) || style.transformStyle === 'preserve-3d'
       || !none(style.offsetPath) || /\b(paint|layout|strict|content)\b/.test(style.contain)
       || style.willChange.split(/[\s,]+/).some((name) => ['transform', 'translate', 'rotate', 'scale', 'perspective',
@@ -310,10 +310,24 @@ PAGE_HELPERS = r"""
       let escape = getComputedStyle(el).position;
       for (let up = el.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
         const style = getComputedStyle(up);
-        if (style.display === 'contents' || (style.display === 'inline' && !(up instanceof SVGElement))) { continue; }
+        if (style.display === 'contents') { continue; }
+        if (style.display === 'inline' && !(up instanceof SVGElement)) {
+          // Chrome lets a filter or backdrop filter, or a will-change naming one, make an inline box hold a fixed or
+          // absolute descendant, though it ignores the other signals of `holds` on one. A will-change naming position
+          // holds an absolute one, as a position other than static does.
+          const filtered = (value) => value !== 'none' && value !== '';
+          const willChange = style.willChange.split(/[\s,]+/);
+          const lifts = filtered(style.filter) || filtered(style.backdropFilter)
+            || willChange.some((name) => name === 'filter' || name === 'backdrop-filter');
+          const placed = style.position !== 'static' || willChange.includes('position');
+          if (((escape === 'fixed' || escape === 'absolute') && lifts) || (escape !== 'fixed' && placed)) {
+            escape = style.position;
+          }
+          continue;
+        }
         if (escape === 'fixed' && !holds(style)) { continue; }
         if (escape === 'absolute' && style.position === 'static' && !holds(style)) { continue; }
-        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible' || /\b(paint|strict|content)\b/.test(style.contain)) {
           const box = up.getBoundingClientRect();
           left = Math.max(left, box.left);
           top = Math.max(top, box.top);

@@ -1,7 +1,8 @@
-"""Prepare the repository-local ignored .first-four-hours/canon-verdicts/<slug>/ workspace."""
+"""Prepare the repository-local ignored canon folders under .first-four-hours/: verdict workspaces and hubs."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -14,6 +15,10 @@ WORKSPACE_PARTS = (ARTIFACT_ROOT, "canon-verdicts")
 WORKSPACE_DIR = "/".join(WORKSPACE_PARTS)
 WORKSPACE_RULE = f"/{WORKSPACE_DIR}/"
 RESULT_FILENAME = "verdict.json"
+HUB_PARTS = (ARTIFACT_ROOT, "canon")
+HUB_DIR = "/".join(HUB_PARTS)
+HUB_RULE = f"/{HUB_DIR}/"
+HUB_FILENAME = "index.html"
 GIT_TIMEOUT_SECONDS = 30
 
 
@@ -21,12 +26,12 @@ class WorkspaceError(Exception):
     """A named workspace defect with its smallest credible repair."""
 
 
-def normalize_slug(name: str) -> str:
-    """Normalize one human verdict name to a safe lower-kebab path segment."""
+def normalize_slug(name: str, label: str = "verdict slug") -> str:
+    """Normalize one human name to a safe lower-kebab path segment."""
     normalized = name.strip().casefold()
     slug = re.sub(r"-+", "-", "".join(character if character.isalnum() else "-" for character in normalized)).strip("-")
     if not slug:
-        raise WorkspaceError("verdict slug must contain at least one letter or digit; choose a short descriptive slug")
+        raise WorkspaceError(f"{label} must contain at least one letter or digit; choose a short descriptive slug")
     return slug
 
 
@@ -46,11 +51,24 @@ def _is_link(path: Path) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(reparse)
 
 
-def _git_exclude(root: Path) -> Path | None:
-    """Return the worktree-local exclude path, or None for a non-Git target."""
+def _refuse_unconfirmed(root: Path, detail: str) -> None:
+    """Refuse a hub when git confirms no work tree although a .git entry says there is one."""
+    if any(os.path.lexists(folder / ".git") for folder in (root, *root.parents)):
+        raise WorkspaceError(
+            f"git does not confirm a work tree, so the {HUB_DIR}/ folder might not be ignored; repair it and retry: {detail}"
+        )
+
+
+def _git_exclude(root: Path, namespace: str = WORKSPACE_DIR, before: str = "sealing", strict: bool = False) -> Path | None:
+    """Return the worktree-local exclude path, or None for a non-Git target.
+
+    A strict caller is refused, not told there is no repository, when a .git entry exists here or above.
+    """
     try:
         probe = _git(root, "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-path", "info/exclude")
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        if strict:
+            _refuse_unconfirmed(root, str(exc))
         if os.path.lexists(root / ".git"):
             raise WorkspaceError("git is unavailable for a Git target; install Git and retry") from None
         return None
@@ -65,11 +83,15 @@ def _git_exclude(root: Path) -> Path | None:
     else:
         try:
             inside = _git(root, "rev-parse", "--is-inside-work-tree")
-        except FileNotFoundError:
+        except FileNotFoundError as exc:
+            if strict:
+                _refuse_unconfirmed(root, str(exc))
             if os.path.lexists(root / ".git"):
                 raise WorkspaceError("git is unavailable for a Git target; install Git and retry") from None
             return None
         if inside.returncode != 0 or inside.stdout.strip() != "true":
+            if strict:
+                _refuse_unconfirmed(root, inside.stderr.strip() or f"rev-parse --is-inside-work-tree said {inside.stdout.strip()}")
             return None
         top = _git(root, "rev-parse", "--show-toplevel")
         if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root:
@@ -86,20 +108,20 @@ def _git_exclude(root: Path) -> Path | None:
     through_link = os.path.normcase(str(resolved_exclude)) != os.path.normcase(os.path.abspath(exclude))
     if _is_link(exclude) or through_link or exclude.exists() and not exclude.is_file():
         raise WorkspaceError(
-            f"Git exclude path is linked or not a regular file: {exclude}; repair it before sealing"
+            f"Git exclude path is linked or not a regular file: {exclude}; repair it before {before}"
         )
     exclude = resolved_exclude
-    tracked = _git(root, "ls-files", "--", f":(icase){WORKSPACE_DIR}")
+    tracked = _git(root, "ls-files", "--", f":(icase){namespace}")
     if tracked.returncode != 0:
-        raise WorkspaceError(f"cannot establish whether the {WORKSPACE_DIR}/ namespace is tracked; repair Git metadata and retry")
+        raise WorkspaceError(f"cannot establish whether the {namespace}/ namespace is tracked; repair Git metadata and retry")
     if tracked.stdout.strip():
         raise WorkspaceError(
-            f"the {WORKSPACE_DIR}/ namespace already contains tracked project files; resolve that project conflict before sealing"
+            f"the {namespace}/ namespace already contains tracked project files; resolve that project conflict before {before}"
         )
     return exclude
 
 
-def _ensure_ignored(root: Path, exclude: Path, relative: str) -> None:
+def _ensure_ignored(root: Path, exclude: Path, relative: str, rule: str) -> None:
     def ignored() -> int:
         return _git(root, "check-ignore", "--no-index", "--quiet", "--", relative).returncode
 
@@ -110,11 +132,11 @@ def _ensure_ignored(root: Path, exclude: Path, relative: str) -> None:
         raise WorkspaceError("cannot query the repository ignore boundary; repair Git ignore metadata and retry")
     existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
     lines = {line.strip() for line in existing.replace("\r\n", "\n").splitlines()}
-    if WORKSPACE_RULE not in lines and f"{WORKSPACE_DIR}/" not in lines:
+    if rule not in lines and rule.removeprefix("/") not in lines:
         separator = "" if not existing or existing.endswith(("\n", "\r")) else "\n"
         exclude.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="", dir=exclude.parent, delete=False) as temp:
-            temp.write(existing + separator + WORKSPACE_RULE + "\n")
+            temp.write(existing + separator + rule + "\n")
         os.replace(temp.name, exclude)
     if ignored() != 0:
         raise WorkspaceError(
@@ -122,21 +144,60 @@ def _ensure_ignored(root: Path, exclude: Path, relative: str) -> None:
         )
 
 
-def prepare_workspace(repo_root: Path, slug: str) -> tuple[Path, bool]:
-    """Create .first-four-hours/canon-verdicts/<slug>/, ignore it locally for Git targets, and return (output path, git_ignored)."""
+def _existing_root(repo_root: Path) -> Path:
     root = repo_root.resolve()
     if not root.is_dir():
         raise WorkspaceError(f"repo-root is not an existing directory: {repo_root}")
+    return root
+
+
+def _real_folders(root: Path, namespace: str, slug: str, label: str) -> tuple[Path, ...]:
+    """Return the folders down to <namespace>/<slug>, refusing any that is linked or not a directory."""
+    folders = (root / ARTIFACT_ROOT, root / namespace, root / namespace / slug)
+    for path in folders:
+        if _is_link(path) or path.exists() and not path.is_dir():
+            raise WorkspaceError(f"{label} entry is not a real directory: {path}; replace it with a directory")
+    return folders
+
+
+def prepare_workspace(repo_root: Path, slug: str) -> tuple[Path, bool]:
+    """Create .first-four-hours/canon-verdicts/<slug>/, ignore it locally for Git targets, and return (output path, git_ignored)."""
+    root = _existing_root(repo_root)
     normalized = normalize_slug(slug)
     exclude = _git_exclude(root)
     relative = f"{WORKSPACE_DIR}/{normalized}/{RESULT_FILENAME}"
-    for path in (root / ARTIFACT_ROOT, root / WORKSPACE_DIR, root / WORKSPACE_DIR / normalized):
-        if _is_link(path) or path.exists() and not path.is_dir():
-            raise WorkspaceError(f"Canon verdict workspace entry is not a real directory: {path}; replace it with a directory")
+    _real_folders(root, WORKSPACE_DIR, normalized, "Canon verdict workspace")
     if exclude is not None:
-        _ensure_ignored(root, exclude, relative)
+        _ensure_ignored(root, exclude, relative, WORKSPACE_RULE)
     destination = root / relative
     if _is_link(destination) or destination.exists() and not destination.is_file():
         raise WorkspaceError(f"{destination} is not a regular file; remove it before sealing")
     destination.parent.mkdir(parents=True, exist_ok=True)
     return destination, exclude is not None
+
+
+def prepare_hub(repo_root: Path, slug: str) -> tuple[Path, bool, bool]:
+    """Create .first-four-hours/canon/<slug>/, prove git ignores that folder, and return (page path, git_ignored, page exists)."""
+    root = _existing_root(repo_root)
+    normalized = normalize_slug(slug, f"the slug of the {HUB_DIR}/<slug>/ folder")
+    relative = f"{HUB_DIR}/{normalized}"
+    exclude = _git_exclude(root, HUB_DIR, before=f"using the {relative}/ folder", strict=True)
+    folders = _real_folders(root, HUB_DIR, normalized, f"Canon hub folder {relative}/")
+    destination = root / relative / HUB_FILENAME
+    if _is_link(destination) or destination.exists() and not destination.is_file():
+        raise WorkspaceError(f"{destination} is not a regular file; remove it before using the {relative}/ folder")
+    made: list[Path] = []
+    try:
+        for folder in folders:
+            if not folder.is_dir():
+                folder.mkdir()
+                made.append(folder)
+        # Git answers for an ignored folder only once it exists, and only without a trailing slash.
+        if exclude is not None:
+            _ensure_ignored(root, exclude, relative, HUB_RULE)
+    except Exception:
+        for folder in reversed(made):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        raise
+    return destination, exclude is not None, destination.is_file()

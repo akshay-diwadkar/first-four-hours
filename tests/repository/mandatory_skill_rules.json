@@ -602,6 +602,20 @@
     "text": "It opens no file but this one and those its brief names: no other file of this skill, and nothing in a project's `.canon/` folder."
   },
   {
+    "id": "canon.judge-hub-isolation",
+    "skill": "canon",
+    "source": "references/judge.md",
+    "surface": "doctor",
+    "text": "In either mode, and even to locate a cause, it never opens the project's `.first-four-hours/canon/` folder, which holds what the user was shown."
+  },
+  {
+    "id": "canon.hub-ignored-first",
+    "skill": "canon",
+    "source": "references/direction.md",
+    "surface": "doctor",
+    "text": "Save nothing in it before `hub` reports `complete`"
+  },
+  {
     "id": "canon.unseen-design",
     "skill": "canon",
     "source": "references/viewing.md",

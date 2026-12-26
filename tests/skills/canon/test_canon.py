@@ -886,6 +886,41 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert written["results"][1]["canon_findings"] == [raised("Viewing contexts #1")]
     assert written["results"][0]["canon_findings"] == []
     assert written["unrendered"] == []
+
+    hubbed = tmp_path / "hubbed"
+    subprocess.run(["git", "init", "-q", str(hubbed)], check=True)
+    (hubbed / ".gitignore").write_bytes(b"*.html\r\n\r\n")
+    shop = hubbed.resolve() / ".first-four-hours" / "canon" / "shop"
+    code, envelope = _run(hubbed, "hub", slug="shop")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    made = envelope["result"]
+    assert Path(made["path"]) == shop / "index.html" and made["git_ignored"] is True and made["existing"] is False, made
+    assert not (shop / "index.html").exists()
+    (shop / "reference.png").write_bytes(b"shot")
+    assert subprocess.run(["git", "check-ignore", "-q", str(shop / "reference.png")], cwd=hubbed, check=False).returncode == 0
+    (shop / "index.html").write_bytes(b"<h1>hub</h1>")
+    hub_files = _files(shop)
+    code, envelope = _run(hubbed, "hub", slug="shop")
+    assert code == 0 and envelope["status"] == "complete" and envelope["result"]["existing"] is True, envelope
+    assert _files(shop) == hub_files
+    (hubbed / ".gitignore").write_text("*\n!*/\n!*.png\n", encoding="utf-8")
+    code, envelope = _run(hubbed, "hub", slug="other")
+    assert code == 3 and envelope["status"] == "blocked", envelope
+    assert not (shop.parent / "other").exists() and _files(shop) == hub_files
+    subprocess.run(["git", "add", "-f", str(shop / "index.html")], cwd=hubbed, check=True)
+    code, envelope = _run(hubbed, "hub", slug="other")
+    assert code == 3 and envelope["status"] == "blocked", envelope
+    assert "tracked" in envelope["diagnostics"][0]["message"], envelope
+    assert not (shop.parent / "other").exists()
+    plain, unreadable = tmp_path / "plain", tmp_path / "unreadable"
+    plain.mkdir()
+    (unreadable / ".git").mkdir(parents=True)
+    code, envelope = _run(plain, "hub", slug="shop")
+    assert code == 0 and envelope["status"] == "complete" and envelope["result"]["git_ignored"] is False, envelope
+    code, envelope = _run(unreadable, "hub", slug="shop")
+    assert code == 3 and envelope["status"] == "blocked", envelope
+    assert not (unreadable / ".first-four-hours").exists()
+
     code, envelope = _run(project, "seal", verdict=incomplete, canon=canon, slug="partial")
     assert code == 0 and envelope["status"] == "complete", envelope
     partial = json.loads((sealed.parent.parent / "partial" / "verdict.json").read_text(encoding="utf-8"))

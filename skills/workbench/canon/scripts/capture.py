@@ -25,7 +25,8 @@ art. One of which all the page shows is then empty or one flat colour, or which 
 capture, and so does one that an image should show and that is covered in every such image, though one an image shows
 may be covered in another. The entry's `blank`, a list for canvases meant to show nothing or to stay hidden, names a
 canvas as the failure does and spares it. A canvas inside a closed shadow root is named by the element that hosts the
-root. A canvas inside an iframe, or one that a page adds or first shows after loading, is not checked. A picture can
+root. A canvas inside an iframe, or one that a page adds or first shows after loading, is not checked. Nor is one in a
+`content-visibility: auto` section that is off screen, whose area an image can show empty. A picture can
 lay the page out at 1x1 for a moment, so on rare occasions art drawn late, only once, and sized from the window is
 captured too small. A page with a canvas to check is
 printed to its PDF in the very form it is judged in: print media at the PDF's page size.

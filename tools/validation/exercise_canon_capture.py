@@ -1223,6 +1223,17 @@ PAGE_SLIPPED = scroll_page("slipped", f"#clip{{height:0;overflow:clip}}\n#box{{t
                            '<div id="clip"><span id="hold">' + BOX + "</span></div>")
 PAGE_FLOATED = scroll_page("floated", f"#clip{{height:0;overflow:clip}}\n#hold{{position:relative}}\n"
                            f"#box{{position:fixed;top:0;{SCROLLED}}}", '<div id="clip"><span id="hold">' + BOX + "</span></div>")
+# A filter or backdrop filter on the span, or a will-change naming one, makes it the containing block of a fixed or absolute
+# box, so the clip hides it in the first four. A transform does not on an inline box, so the box in `twisted` escapes.
+HELD = '<div id="clip"><span id="hold">' + BOX + "</span></div>"
+PAGE_BLURRED = scroll_page("blurred", f"#clip{{height:0;overflow:clip}}\n#hold{{filter:blur(0px)}}\n"
+                           f"#box{{position:fixed;top:0;{SCROLLED}}}", HELD)
+PAGE_SMOKED = scroll_page("smoked", f"#clip{{height:0;overflow:clip}}\n#hold{{backdrop-filter:blur(1px)}}\n#box{{top:0;{SCROLLED}}}", HELD)
+PAGE_PRIMED = scroll_page("primed", f"#clip{{height:0;overflow:clip}}\n#hold{{will-change:filter}}\n"
+                          f"#box{{position:fixed;top:0;{SCROLLED}}}", HELD)
+PAGE_MISTED = scroll_page("misted", f"#clip{{height:0;overflow:clip}}\n#hold{{will-change:backdrop-filter}}\n#box{{top:0;{SCROLLED}}}", HELD)
+PAGE_TWISTED = scroll_page("twisted", f"#clip{{height:0;overflow:clip}}\n#hold{{transform:translateX(0)}}\n"
+                           f"#box{{position:fixed;top:0;{SCROLLED}}}", HELD)
 # Red blocks, blue and on a page half the size for someone who prefers reduced motion: by the style sheet, and by a
 # script that asks once, at load.
 PAGE_CALM = art_page(
@@ -1439,7 +1450,9 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("stroked", PAGE_STROKED), ("headed", PAGE_HEADED), ("escaped", PAGE_ESCAPED), ("hidden", PAGE_HIDDEN),
                        ("trapped", PAGE_TRAPPED), ("inset", PAGE_INSET), ("cushioned", PAGE_CUSHIONED),
                         ("spilled", PAGE_SPILLED), ("rotated", PAGE_ROTATED), ("spanned", PAGE_SPANNED),
-                        ("sealed", PAGE_SEALED), ("slipped", PAGE_SLIPPED), ("floated", PAGE_FLOATED)):
+                        ("sealed", PAGE_SEALED), ("slipped", PAGE_SLIPPED), ("floated", PAGE_FLOATED),
+                        ("blurred", PAGE_BLURRED), ("smoked", PAGE_SMOKED), ("primed", PAGE_PRIMED), ("misted", PAGE_MISTED),
+                        ("twisted", PAGE_TWISTED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -2088,9 +2101,10 @@ def scenario_l(temp: Path, browser: str | None) -> None:
         ("odd", [entry_of("calm", reduced_motion="yes")]),
         ("shown", [entry_of("stroked", **scroll_motion("line", "draw")), entry_of("headed", **scroll_motion("bar", "fill")),
                    entry_of("escaped", **scroll_motion("slide")), entry_of("slipped", **scroll_motion("slide")),
-                   entry_of("floated", **scroll_motion("slide"))]),
+                   entry_of("floated", **scroll_motion("slide")), entry_of("twisted", **scroll_motion("slide"))]),
         ("barred", [entry_of(ident, **scroll_motion("slide")) for ident in (
-            "hidden", "trapped", "inset", "cushioned", "spilled", "rotated", "spanned", "sealed")]),
+            "hidden", "trapped", "inset", "cushioned", "spilled", "rotated", "spanned", "sealed", "blurred", "smoked",
+            "primed", "misted")]),
     )]
     # Side by side: a canvas cleared for good is waited for at each of its positions, twice.
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
@@ -2182,14 +2196,14 @@ def scenario_l(temp: Path, browser: str | None) -> None:
     require(code == 0 and envelope.get("status") == "complete",
             f"L: {spec.name}: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
     shown = {item["id"]: item for item in envelope["result"]["captures"] if item["kind"] == "motion"}
-    for ident in ("headed", "escaped", "slipped", "floated"):
+    for ident in ("headed", "escaped", "slipped", "floated", "twisted"):
         require((shown[ident]["frames_px"], shown[ident]["scroll_range"]) == ([0, 520, 1040, 1560, 2080, 2600], "0% 100%"),
                 f"L: {ident} reports {shown[ident]}")
     drawn = shown["stroked"]["frames_px"]
     require(len(drawn) == 6 and all(later > earlier for earlier, later in zip(drawn, drawn[1:]))
             and shown["stroked"]["scroll_range"] == "cover 0% cover 100%", f"L: stroked reports {shown['stroked']}")
     for page, strip in (("stroked", "line"), ("headed", "bar"), ("escaped", "slide"), ("slipped", "slide"),
-                         ("floated", "slide")):
+                         ("floated", "slide"), ("twisted", "slide")):
         width, _, channels, rows = decode_png((out / f"{page}--{strip}.png").read_bytes())
         require(span_has(rows, channels, 0, width, is_red), f"L: {page}--{strip}.png holds no red")
     (code, envelope), (_, out) = runs[7], specs[7]
@@ -2198,7 +2212,8 @@ def scenario_l(temp: Path, browser: str | None) -> None:
     wanted_lines = [f"{ident}: motion slide {said}" for ident, said in (
         ("hidden", shows_no_part), ("trapped", shows_no_part), ("inset", "has a view timeline inset of "),
         ("cushioned", "has a view timeline inset of "), ("spilled", shows_no_part), ("rotated", shows_no_part),
-        ("spanned", shows_no_part), ("sealed", shows_no_part))]
+        ("spanned", shows_no_part), ("sealed", shows_no_part),
+        ("blurred", shows_no_part), ("smoked", shows_no_part), ("primed", shows_no_part), ("misted", shows_no_part))]
     require(code == 3 and len(lines) == len(wanted_lines) and all(line.startswith(want) for line, want in zip(lines, wanted_lines)),
             f"L: barred: exit {code}, lines {lines}")
     require(not out.exists(), f"L: {out} exists")

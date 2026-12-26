@@ -312,7 +312,14 @@ PAGE_HELPERS = r"""
         const style = getComputedStyle(up);
         if (style.display === 'contents') { continue; }
         if (style.display === 'inline' && !(up instanceof SVGElement)) {
-          if (escape !== 'fixed' && style.position !== 'static') { escape = style.position; }
+          // Chrome lets a filter or backdrop filter, or a will-change naming one, make an inline box hold a fixed or
+          // absolute descendant, though it ignores the other signals of `holds` on one.
+          const filtered = (value) => value !== 'none' && value !== '';
+          const lifts = filtered(style.filter) || filtered(style.backdropFilter)
+            || style.willChange.split(/[\s,]+/).some((name) => name === 'filter' || name === 'backdrop-filter');
+          if (((escape === 'fixed' || escape === 'absolute') && lifts) || (escape !== 'fixed' && style.position !== 'static')) {
+            escape = style.position;
+          }
           continue;
         }
         if (escape === 'fixed' && !holds(style)) { continue; }

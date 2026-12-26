@@ -21,15 +21,15 @@ named timeline, `ScrollTimeline`, `ViewTimeline`), is captured by really scrolli
 viewport at six evenly spaced scroll positions in px across the part of its scroll range the page can
 reach, each read from the scroller's start edge. Of several matches, the first whose whole range can be
 reached is captured, else the one with the longest reachable part. It is refused when its matches are
-only partly on a scroll timeline or differ in range or easing, when it has a delay or end delay, a range
-offset that is not a sum of a percentage and px, a paused animation, nothing to scroll, a range of no
-length, or too few px for six positions, when the page moves its own scroll or relays itself out, and
-when no frame shows any part of a matched element. In every other image a view-driven animation shows
-the moment its element is centred, as far as the page can scroll, and any other scroll-driven one shows
-where its scroller stands. Motion that a page's own script drives from scroll events or its own scroll
-library is never captured as scroll-driven, so it can meet no rule that states a scroll range: a script
-that sets styles matches no running animation and is refused, and one that seeks an ordinary animation
-reads as timed.
+only partly on a scroll timeline or differ in range or easing, when it has a delay or end delay, a view
+timeline inset, a range offset that is not a sum of a percentage and px, a paused animation, nothing to
+scroll, a range of no length, or too few px for six positions, when the page moves its own scroll or
+relays itself out, and when no frame shows any part of a matched element. In every other image a
+view-driven animation shows the moment its element is centred, as far as the page can scroll, and any
+other scroll-driven one shows where its scroller stands. Motion that a page's own script drives from
+scroll events or its own scroll library is never captured as scroll-driven, so it can meet no rule that
+states a scroll range: a script that sets styles matches no running animation and is refused, and one
+that seeks an ordinary animation reads as timed.
 
 An entry with `reduced_motion` true is rendered, in every image, as someone who prefers reduced motion
 sees it; any other entry is rendered with no preference, whatever the host is set to.
@@ -203,6 +203,14 @@ PAGE_HELPERS = r"""
     const { startOffset: low, endOffset: high } = timeline;
     return low && high ? [low.to('px').value, high.to('px').value] : null;
   };
+  // How far a view timeline's inset moves its span: its offsets set against those of its zero-inset twin, in px at the
+  // start and the end. Null for any other timeline, or when either has no offsets. The twin drives no animation.
+  const insetOf = (timeline) => {
+    if (!(timeline instanceof ViewTimeline)) { return null; }
+    const live = offsets(timeline);
+    const twin = offsets(new ViewTimeline({ subject: timeline.subject, axis: timeline.axis, inset: [CSS.px(0), CSS.px(0)] }));
+    return live && twin ? [live[0] - twin[0], twin[1] - live[1]] : null;
+  };
   // At rest a view timeline is held with its element centred, as far as the scroller reaches; any other scroll timeline
   // runs on. One already paused, or with nowhere to go, is left as it is.
   const rest = (a) => {
@@ -241,26 +249,86 @@ PAGE_HELPERS = r"""
       if (finite(a)) { a.finish(); } else { a.currentTime = 0; }
     }
   };
-  // Whether any matched element shows in the viewport, past every box that clips it.
-  const shows = () => held.matched.some((a) => {
-    const target = a.effect && a.effect.target;
-    if (!target) { return false; }
-    const r = target.getBoundingClientRect();
-    let left = Math.max(r.left, 0);
-    let top = Math.max(r.top, 0);
-    let right = Math.min(r.right, window.innerWidth);
-    let bottom = Math.min(r.bottom, window.innerHeight);
-    for (let el = target.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-      const style = getComputedStyle(el);
-      if (style.overflowX === 'visible' && style.overflowY === 'visible') { continue; }
-      const box = el.getBoundingClientRect();
-      left = Math.max(left, box.left);
-      top = Math.max(top, box.top);
-      right = Math.min(right, box.right);
-      bottom = Math.min(bottom, box.bottom);
+  // The px a computed stroke-width gives an SVG element; a percentage is one of the normalized diagonal of its svg.
+  const strokeWidth = (el) => {
+    const style = getComputedStyle(el);
+    if (style.stroke === 'none') { return 0; }
+    const svg = el.ownerSVGElement || el;
+    const view = svg.viewBox && svg.viewBox.baseVal;
+    const size = view && view.width > 0 && view.height > 0 ? view : svg.getBoundingClientRect();
+    const parts = { percent: 0, px: 0 };
+    try {
+      for (const term of CSSNumericValue.parse(style.strokeWidth).toSum('px', 'percent').values) {
+        parts[term.unit] += term.value;
+      }
+    } catch (error) {
+      return 0;
     }
-    return right > left && bottom > top;
-  });
+    return parts.px + parts.percent / 100 * Math.sqrt((size.width ** 2 + size.height ** 2) / 2);
+  };
+  // The widest stroke an SVG element paints: its own, and a use's referenced element's and that element's descendants'.
+  const strokeOf = (el) => {
+    let widest = strokeWidth(el);
+    if (el instanceof SVGUseElement) {
+      const link = el.href.baseVal;
+      const named = link.includes('#') ? document.getElementById(link.slice(link.indexOf('#') + 1)) : null;
+      for (const part of named ? [named, ...named.querySelectorAll('*')] : []) {
+        widest = Math.max(widest, strokeWidth(part));
+      }
+    }
+    return widest;
+  };
+  // An element's box in the viewport, an SVG element's grown on every side by half its widest stroke.
+  const paintBox = (el) => {
+    const r = el.getBoundingClientRect();
+    let grow = 0;
+    if (el instanceof SVGGraphicsElement) {
+      const m = el.getScreenCTM();
+      grow = strokeOf(el) / 2 * (m ? Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d)) : 1);
+    }
+    return { left: r.left - grow, top: r.top - grow, right: r.right + grow, bottom: r.bottom + grow };
+  };
+  // Whether a static box is the containing block of a fixed or absolute descendant.
+  const holds = (style) => {
+    const none = (value) => value === 'none' || value === '';
+    return !none(style.transform) || !none(style.translate) || !none(style.scale) || !none(style.perspective)
+      || !none(style.filter) || !none(style.backdropFilter) || style.transformStyle === 'preserve-3d'
+      || !none(style.offsetPath) || /\b(paint|layout|strict|content)\b/.test(style.contain)
+      || style.willChange.split(/[\s,]+/).some((name) => ['transform', 'translate', 'rotate', 'scale', 'perspective',
+        'filter', 'backdrop-filter', 'contain', 'offset-path'].includes(name))
+      || style.contentVisibility === 'auto' || style.contentVisibility === 'hidden';
+  };
+  // Whether an element, or any of its descendants, shows in the viewport, past every box that really clips it.
+  const shows = () => {
+    const targets = new Set(held.matched.map((a) => a.effect && a.effect.target).filter(Boolean));
+    const shown = (el) => {
+      const r = paintBox(el);
+      let left = Math.max(r.left, 0);
+      let top = Math.max(r.top, 0);
+      let right = Math.min(r.right, window.innerWidth);
+      let bottom = Math.min(r.bottom, window.innerHeight);
+      let escape = getComputedStyle(el).position;
+      for (let up = el.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+        const style = getComputedStyle(up);
+        if (style.display === 'contents' || (style.display === 'inline' && !(up instanceof SVGElement))) { continue; }
+        if (escape === 'fixed' && !holds(style)) { continue; }
+        if (escape === 'absolute' && style.position === 'static' && !holds(style)) { continue; }
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+          const box = up.getBoundingClientRect();
+          left = Math.max(left, box.left);
+          top = Math.max(top, box.top);
+          right = Math.min(right, box.right);
+          bottom = Math.min(bottom, box.bottom);
+        }
+        escape = style.position;
+      }
+      return right > left && bottom > top;
+    };
+    for (const target of targets) {
+      if ([target, ...target.querySelectorAll('*')].some(shown)) { return true; }
+    }
+    return false;
+  };
   window.__ffhCapture = {
     frames,
     settle() {
@@ -327,6 +395,7 @@ PAGE_HELPERS = r"""
           range: [rangeEnd(a.rangeStart, 0), rangeEnd(a.rangeEnd, 100)],
           view: timeline instanceof ViewTimeline,
           offsets: offsets(timeline),
+          inset: insetOf(timeline),
           max: maximum(timeline),
           time: timeline.currentTime === null ? null : percent(timeline.currentTime),
           start: a.startTime === null ? null : percent(a.startTime),
@@ -5206,6 +5275,11 @@ class Capturer:
                 raise EntryProblem(f"{label} has a timeline with nothing to scroll")
             if item["start"] is None:
                 raise EntryProblem(f"{label} is paused, so it does not follow the scroll")
+            if item["inset"] is not None and any(round(side) != 0 for side in item["inset"]):
+                above, below = (round(side) for side in item["inset"])
+                raise EntryProblem(f"{label} has a view timeline inset of {above} px at the start and {below} px at the end, "
+                                   "from view(), view-timeline-inset, or its scroller's scroll-padding, which a scroll "
+                                   "range cannot carry; set the inset to 0 and state the offset in animation-range")
             low, high = item["offsets"]
             start, end = (low + share / 100 * (high - low) for share in (item["start"], item["start"] + item["length"]))
             if not number(end) > number(start):

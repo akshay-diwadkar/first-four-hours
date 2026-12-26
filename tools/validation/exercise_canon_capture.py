@@ -1179,6 +1179,36 @@ PAGE_BACK = scroll_page("back", f"#box{{top:1200px;{VIEW}}}", BOX,
 PAGE_LISTENED = scroll_page(
     "listened", "#box{top:200px}", BOX,
     "addEventListener('scroll', () => { at('box').style.transform = `translateX(${scrollY / 10}px)`; });")
+# Each of these shows in its motion, though the element's own box holds none of it, or a box that does not really clip
+# it would hide it.
+PAGE_STROKED = scroll_page(
+    "stroked", "@keyframes draw{from{stroke-dashoffset:1000}to{stroke-dashoffset:0}}\n"
+    "svg{display:block;margin:900px 0 0 100px}\n#line line{stroke:#ff0000;stroke-width:8;stroke-dasharray:1000}\n"
+    "#line{animation:draw linear both;animation-timeline:view()}",
+    '<div style="display:contents;overflow:hidden"><svg width="100" height="1000"><g id="line">'
+    '<line x1="50" y1="0" x2="50" y2="1000"/></g></svg></div>')
+PAGE_HEADED = scroll_page("headed", FILLED + "\nheader{height:60px;overflow:hidden;container-type:inline-size}",
+                          "<header>" + BAR + "</header>")
+PAGE_ESCAPED = scroll_page("escaped", "#hold{height:0;overflow:clip}\n"
+                           "#box{top:200px;animation:slide linear both;animation-timeline:scroll()}",
+                           '<div id="hold">' + BOX + "</div>")
+# These are refused in their motions: the first two by a clip that hides the element, the others by a view timeline
+# inset, whether it is written on the timeline or comes from the scroller's scroll-padding.
+PAGE_HIDDEN = scroll_page("hidden", f"#wrap{{position:absolute;left:0;top:1200px;width:80px;height:0;overflow:clip}}\n"
+                          f"#box{{top:0;{VIEW}}}", '<div id="wrap">' + BOX + "</div>")
+PAGE_TRAPPED = scroll_page(
+    "trapped", "#trap{position:absolute;left:0;top:0;width:640px;height:0;overflow:clip;transform:translateX(0)}\n"
+    "#box{position:fixed;top:0;animation:slide linear both;animation-timeline:scroll()}", '<div id="trap">' + BOX + "</div>")
+PAGE_INSET = scroll_page("inset", "#box{top:1200px;animation:slide linear both;animation-timeline:view(block 40% 40%)}", BOX)
+# Named `cushioned`, as the page `padded` is the paper page of scenario I.
+PAGE_CUSHIONED = scroll_page(
+    "cushioned", "#port{position:absolute;left:0;top:0;width:300px;height:200px;overflow:auto;scroll-padding:50px}\n"
+    "#inner{margin-top:200px;width:40px;height:40px;background:#ff0000;animation:slide linear both;"
+    "animation-timeline:view()}", '<div id="port"><div id="inner"></div><div style="height:600px"></div></div>')
+# Only the inline svg's own 100 px viewport hides the line, which lies below it.
+PAGE_SPILLED = scroll_page(
+    "spilled", "#line{stroke:#ff0000;stroke-width:8;animation:slide linear both;animation-timeline:scroll()}",
+    '<svg width="100" height="100"><line id="line" x1="50" y1="200" x2="50" y2="900"/></svg>')
 # Red blocks, blue and on a page half the size for someone who prefers reduced motion: by the style sheet, and by a
 # script that asks once, at load.
 PAGE_CALM = art_page(
@@ -1391,7 +1421,10 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("glide", PAGE_GLIDE), ("reach", PAGE_REACH), ("timelines", PAGE_TIMELINES), ("several", PAGE_SEVERAL),
                        ("faded", PAGE_FADED), ("reveal", PAGE_REVEAL), ("redrawn", PAGE_REDRAWN), ("cleared", PAGE_CLEARED),
                        ("delayed", PAGE_DELAYED), ("mixed", PAGE_MIXED), ("endless", PAGE_ENDLESS), ("still", PAGE_STILL),
-                       ("tiny", PAGE_TINY), ("back", PAGE_BACK), ("listened", PAGE_LISTENED), ("calm", PAGE_CALM)):
+                       ("tiny", PAGE_TINY), ("back", PAGE_BACK), ("listened", PAGE_LISTENED), ("calm", PAGE_CALM),
+                       ("stroked", PAGE_STROKED), ("headed", PAGE_HEADED), ("escaped", PAGE_ESCAPED), ("hidden", PAGE_HIDDEN),
+                       ("trapped", PAGE_TRAPPED), ("inset", PAGE_INSET), ("cushioned", PAGE_CUSHIONED),
+                        ("spilled", PAGE_SPILLED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -2038,6 +2071,9 @@ def scenario_l(temp: Path, browser: str | None) -> None:
         ("refused", [entry_of(ident, **scroll_motion("slide")) for ident, _ in refused]),
         ("calm", [{**calm, "id": "calm", "reduced_motion": True}, {**calm, "id": "lively"}]),
         ("odd", [entry_of("calm", reduced_motion="yes")]),
+        ("shown", [entry_of("stroked", **scroll_motion("line", "draw")), entry_of("headed", **scroll_motion("bar", "fill")),
+                   entry_of("escaped", **scroll_motion("slide"))]),
+        ("barred", [entry_of(ident, **scroll_motion("slide")) for ident in ("hidden", "trapped", "inset", "cushioned", "spilled")]),
     )]
     # Side by side: a canvas cleared for good is waited for at each of its positions, twice.
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
@@ -2125,6 +2161,28 @@ def scenario_l(temp: Path, browser: str | None) -> None:
     require(code == 3 and len(lines) == 1 and "(calm).reduced_motion must be true or false" in lines[0],
             f"L: a reduced_motion that is a string: exit {code}, lines {lines}")
     require(not out.exists(), "L: out exists after a refused spec")
+    (code, envelope), (spec, out) = runs[6], specs[6]
+    require(code == 0 and envelope.get("status") == "complete",
+            f"L: {spec.name}: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    shown = {item["id"]: item for item in envelope["result"]["captures"] if item["kind"] == "motion"}
+    for ident in ("headed", "escaped"):
+        require((shown[ident]["frames_px"], shown[ident]["scroll_range"]) == ([0, 520, 1040, 1560, 2080, 2600], "0% 100%"),
+                f"L: {ident} reports {shown[ident]}")
+    drawn = shown["stroked"]["frames_px"]
+    require(len(drawn) == 6 and all(later > earlier for earlier, later in zip(drawn, drawn[1:]))
+            and shown["stroked"]["scroll_range"] == "cover 0% cover 100%", f"L: stroked reports {shown['stroked']}")
+    for page, strip in (("stroked", "line"), ("headed", "bar"), ("escaped", "slide")):
+        width, _, channels, rows = decode_png((out / f"{page}--{strip}.png").read_bytes())
+        require(span_has(rows, channels, 0, width, is_red), f"L: {page}--{strip}.png holds no red")
+    (code, envelope), (_, out) = runs[7], specs[7]
+    lines = problem_lines(envelope)
+    shows_no_part = "shows no part of a matched element in any frame"
+    wanted_lines = [f"{ident}: motion slide {said}" for ident, said in (
+        ("hidden", shows_no_part), ("trapped", shows_no_part), ("inset", "has a view timeline inset of "),
+        ("cushioned", "has a view timeline inset of "), ("spilled", shows_no_part))]
+    require(code == 3 and len(lines) == len(wanted_lines) and all(line.startswith(want) for line, want in zip(lines, wanted_lines)),
+            f"L: barred: exit {code}, lines {lines}")
+    require(not out.exists(), f"L: {out} exists")
 
 
 SCENARIOS = {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,

@@ -1,13 +1,13 @@
 # Next step
 
-Read this when findings or follow-ups remain. The report ends with one offer: the first case below that fits. The user's own choice overrides it; when that choice costs a plan or review this order would skip, say so once.
+Read this when findings or follow-ups remain. A `blocked` review has not ended: offer what resolves the blocker, then a re-assessment. Otherwise the report ends with one offer: the first case below that fits. The user's own choice overrides it; when that choice costs a plan or review this order would skip, say so once.
 
 1. **Only `P3` findings or follow-ups: the review ends here.** Say so, and offer to file them all together with `ticket`. If the user wants them fixed now, give a [direct repair](#direct-repair) with no re-assessment.
 2. **Second strike.** A `P0` to `P2` finding is in a mechanism, such as one parser, check, or rule, that the repair of an earlier finding changed. Earlier assessments of this change under `.first-four-hours/assessments/`, and what changed after each, show this, even when this review covered the whole change. Propose no further patch: name the earlier rounds and ask the user to narrow what the mechanism promises, replace its approach, or accept the limit. The first two then go to `blueprint`; tell the user that a later review honours an accepted limit only when the issue or other authority records it.
 3. **Settled fix.** The required truth allows one outcome, and restoring it needs no user choice and changes no requirement, public interface, or stored format. Offer a direct repair, then a re-assessment.
 4. **Anything else.** Offer `blueprint` from the assessment, then `construct`.
 
-When `P0` to `P2` findings fit different cases, offer the earliest and name the others with their case, so one re-assessment follows every repair: a repair prompt then ends with the next finding's step instead of `assess`. A `P3` beside them joins a repair only when the same edit fixes it; the rest wait for case 1.
+When `P0` to `P2` findings fit different cases, offer the earliest and name the others with their case, so one re-assessment follows every repair: a prompt then ends with the next finding's step instead of `assess`. When `blueprint` comes last, its prompt names only the findings left to plan and says to end the `construct` prompt with that re-assessment. A `P3` beside them joins a repair only when the same edit fixes it; the rest wait for case 1.
 
 ## Direct repair
 

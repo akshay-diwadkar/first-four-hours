@@ -35,14 +35,16 @@ A sealed `assessment.md` in its own ignored folder `.first-four-hours/assessment
 - `findings`: evidenced material defects, each with its location, the steps that show it going wrong, its consequence, and severity;
 - `blocked`: missing or contradictory authority or evidence prevents a trustworthy result.
 
-A follow-up is a real but smaller defect that `/assess` defers instead of reporting as a finding, each with its consequence: a working rule nobody asked to test whose silent breakage would be below P2, or a P3 a re-review finds in code the rework left untouched. Follow-ups never change the result. The report shows their count, as in `clear` (2 follow-ups). When every finding is P3, or only follow-ups remain, the review ends there and the next step files them together with `/ticket`.
+A follow-up is a real but smaller defect that `/assess` defers instead of reporting as a finding, each with its consequence: a working rule nobody asked to test whose silent breakage would be below P2, or a P3 a re-review finds in code the rework left untouched. Follow-ups never change the result. The report shows their count, as in `clear` (2 follow-ups). Unless the result is `blocked`, when every finding is P3, or only follow-ups remain, the review ends there and the next step files them together with `/ticket`.
 
-When findings or follow-ups remain, the report offers the first of these that fits:
+A `blocked` review has not ended: the report offers what resolves the blocker, then a re-review. Otherwise, when findings or follow-ups remain, it offers the first of these that fits:
 
 1. Only P3 findings or follow-ups: the review ends, and you can file them together with `/ticket`. If you want them fixed now, you get a direct repair with no re-review.
 2. A P0 to P2 finding in something an earlier repair already changed: no further patch. You choose to narrow what it promises, replace its approach, or accept the limit.
 3. A settled fix, with one right outcome, no choice left for you, and no change to a requirement, public interface, or stored format: a direct repair, then a re-review.
 4. Anything else: a new `/blueprint`, then `/construct`.
+
+When serious findings need different routes, one re-review follows the last repair, even when that repair was planned.
 
 A direct repair is a prompt you run in a fresh session. It starts from a failing test, makes the smallest change, runs the required checks, and goes back to `/blueprint` if the fix turns out not to be settled. You can always choose another route; `/assess` tells you once when it costs a plan or review this order would skip.
 

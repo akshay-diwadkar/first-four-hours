@@ -243,6 +243,9 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
     stated = (
         "- Panels slide in. Duration: `200ms` Delay: `0ms` Easing: `cubic-bezier(0.2, 0, 0, 1)` "
         "Rejected: a slow Duration: `9s` fade. Reason: Motion reason.\n"
+        "- Cards reveal. Scroll range: `entry 0% cover 40%` Easing: `ease` Rejected: a timer. Reason: Motion reason.\n"
+        "- A bar fills. Scroll range: `0% 100%` Rejected: a count. Reason: Motion reason.\n"
+        "- Rails shift. Scroll range: `entry calc(50% + 20px) exit 0%` Rejected: a jump. Reason: Motion reason.\n"
     )
     code, envelope = _check(tmp_path, canon, _logged(tmp_path, canon, complete.replace(motion_line, stated)))
     assert code == 0 and envelope["status"] == "complete", envelope
@@ -252,6 +255,11 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         "Easing: ` `",
         "Duration: `1ms` Duration: `2ms`",
         "Delay: `50ms` Easing: `ease-out`",
+        "Scroll range: `0% 100%` Duration: `1ms`",
+        "Scroll range: `0% 100%` Scroll range: `0% 100%`",
+        "Scroll range: `entry 0%`",
+        "Scroll range: `entry 0% 40%`",
+        "Scroll range: `entry 0vh cover 40%`",
     )
     _assert_blocked(
         _check(
@@ -260,9 +268,10 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
             complete.replace(motion_line, "".join(f"- Panels move. {timing} Rejected: a. Reason: b.\n" for timing in timings)),
         ),
         [
-            f"System > Motion: entry {n} may state Duration:, Delay:, and Easing: only once each, "
-            "each followed by its value in backticks, Duration and Delay as <number>ms"
-            for n in range(1, 5)
+            f"System > Motion: entry {n} may state Duration:, Delay:, Easing:, and Scroll range: only once each, "
+            "each followed by its value in backticks, Duration and Delay as <number>ms, and Scroll range, "
+            "never beside Duration or Delay, as two ends such as entry 0% cover 40%, or 0% 100%"
+            for n in (1, 2, 3, 4, 6, 7, 8, 9, 10)
         ],
     )
     _assert_blocked(
@@ -381,7 +390,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "- Panels tick. Easing: `step-end` Rejected: a slide. Reason: Motion reason.\n"
             "- Panels ramp. Easing: `linear(0, 0.2, 0.4 60%, 0.5 50% 70%, 1)` Rejected: a curve. Reason: Motion reason.\n"
             "- Panels settle. Easing: `cubic-bezier(0.333333333, 1.23456789, 0.1234567, 12.3456789)` "
-            "Rejected: a bounce. Reason: Motion reason.\n",
+            "Rejected: a bounce. Reason: Motion reason.\n"
+            "- Cards reveal. Scroll range: `entry 0% cover 40%` Rejected: a timer. Reason: Motion reason.\n"
+            "- Rails shift. Scroll range: `entry calc(50% + 20px) exit 0%` Rejected: a jump. Reason: Motion reason.\n",
         ),
     )
     (project / ".canon" / "slop-additions.md").write_text(
@@ -418,6 +429,15 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "duration_ms": 200,
             "delay_ms": 0,
             "easing": "cubic-bezier(0.2,0,0,1)",
+            **changes,
+        }
+
+    def scroll(rule: str = "System > Motion #6", **changes: Any) -> dict[str, Any]:
+        return {
+            "rule": rule,
+            "frames_px": [0, 100, 200, 300, 400, 500],
+            "scroll_range": "entry 0% cover 40%",
+            "easing": "linear",
             **changes,
         }
 
@@ -608,6 +628,24 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
                 capture("fold-false.png", fold=False),
                 capture("fold-hover.png", state="hover", fold=True),
                 {**result("pass", []), "subject": first["subject"], "fold": True},
+                capture("scroll-spelled.png", motion=scroll(scroll_range="ENTRY  0.0%   Cover 40.000%")),
+                capture("scroll-calc.png", motion=scroll("System > Motion #7", scroll_range="entry CALC( 50.0% + 20.0px ) exit 0.0%")),
+                capture("scroll-later.png", motion=scroll(frames_px=[800, 850, 900, 950, 1000, 1050])),
+                capture("scroll-easing-only.png", motion=scroll("System > Motion #2", scroll_range="0% 100%", easing="ease-out")),
+                capture(
+                    "scroll-named.png",
+                    "drift",
+                    [finding("canon", "System > Motion #6")],
+                    motion=scroll(scroll_range="entry 0% cover 90%"),
+                ),
+                capture("scroll-percent.png", motion=scroll(scroll_range="entry 0% cover 50%")),
+                capture("scroll-name.png", motion=scroll(scroll_range="entry 0% contain 40%")),
+                capture("scroll-timed.png", motion=motion(rule="System > Motion #6")),
+                capture("scroll-clocked.png", motion=scroll("System > Motion #1", easing="cubic-bezier(0.2,0,0,1)")),
+                capture("scroll-five.png", motion=scroll(frames_px=[0, 100, 200, 300, 400])),
+                capture("scroll-falling.png", motion=scroll(frames_px=[500, 400, 300, 200, 100, 0])),
+                capture("scroll-negative.png", motion=scroll(frames_px=[-100, 0, 100, 200, 300, 400])),
+                capture("scroll-both.png", motion=scroll(frames_ms=[0, 40, 80, 120, 160, 200])),
             ],
         },
     )
@@ -650,6 +688,23 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 34: fold must be true",
             "result 35: a result captures one of a state, a motion, or a first screen",
             "result 36: a first-screen capture must be its own file, but repeats result 1",
+            "result 42: measured scroll_range entry 0% cover 50% contradicts System > Motion #6's entry 0% cover 40%; "
+            "record a drift naming System > Motion #6",
+            "result 43: measured scroll_range entry 0% contain 40% contradicts System > Motion #6's entry 0% cover 40%; "
+            "record a drift naming System > Motion #6",
+            "result 44: a timed motion contradicts System > Motion #6's scroll range entry 0% cover 40%; "
+            "record a drift naming System > Motion #6",
+            "result 45: a motion driven by scrolling contradicts System > Motion #1's Duration 200ms; "
+            "record a drift naming System > Motion #1",
+            "result 45: a motion driven by scrolling contradicts System > Motion #1's Delay 0ms; "
+            "record a drift naming System > Motion #1",
+            "result 46: motion frames_px must rise through six or more positions",
+            "result 47: motion frames_px must rise through six or more positions",
+            *[
+                f"result {n}: a motion driven by scrolling must hold exactly rule, frames_px, scroll_range, and easing, "
+                "positions in px of 0 or more, scroll_range as two ends such as entry 0% cover 40%, and easing not blank"
+                for n in (48, 49)
+            ],
         ],
     )
 

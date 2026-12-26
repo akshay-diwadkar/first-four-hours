@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from canon_workspace import WorkspaceError, prepare_workspace
-from check_canon import REQUIRED, check, entries, kind_of, motion_timing, visible_lines
+from check_canon import REQUIRED, check, entries, kind_of, motion_timing, scroll_range, visible_lines
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 CONTEXTS = "Viewing contexts"
@@ -24,6 +24,7 @@ RULE_RE = re.compile(r"^(.+) #(\d+)$")
 CONTEXT_RE = re.compile(r"^Viewing contexts #(\d+)$")
 MOTION = "System > Motion"
 MOTION_KEYS = {"rule", "frames_ms", "duration_ms", "delay_ms", "easing"}
+SCROLL_KEYS = {"rule", "frames_px", "scroll_range", "easing"}
 ANCHORING = "Anchoring test"
 BAR_PARTS = ("No idea", "Not carried through", "Unfinished", "Ordinary", "Unearned boldness")
 CATALOGUE_RE = re.compile(r"^- \*\*(.+?)\*\*:")
@@ -127,6 +128,22 @@ def motion_shape_ok(motion: Any) -> bool:
     )
 
 
+def scrolled_motion(motion: Any) -> bool:
+    return isinstance(motion, dict) and ("frames_px" in motion or "scroll_range" in motion)
+
+
+def scroll_shape_ok(motion: dict[str, Any]) -> bool:
+    return (
+        set(motion) == SCROLL_KEYS
+        and isinstance(motion["rule"], str)
+        and isinstance(motion["frames_px"], list)
+        and all(number(position) for position in motion["frames_px"])
+        and isinstance(motion["scroll_range"], str)
+        and scroll_range(motion["scroll_range"]) is not None
+        and not blank(motion["easing"])
+    )
+
+
 def squash(value: str) -> str:
     return "".join(value.split()).lower()
 
@@ -222,6 +239,45 @@ def easing_agrees(measured: str, stated: str) -> bool:
     return all(close(a, b) for a, b in zip(left[2], right[2]))
 
 
+def range_agrees(measured: str, stated: str) -> bool:
+    """Whether two well-formed scroll ranges name the same ends at the same places, however each is spelled."""
+    return all(
+        left[0] == right[0] and same_time(left[1], right[1]) and same_time(left[2], right[2])
+        for left, right in zip(scroll_range(measured) or [], scroll_range(stated) or [])
+    )
+
+
+def timing_problems(label: str, motion: dict[str, Any], stated: dict[str, str]) -> list[str]:
+    """Each way a captured motion, timed or driven by scrolling, contradicts what its rule states."""
+    rule, scrolling = motion["rule"], scrolled_motion(motion)
+    problems: list[str] = []
+    for field, name in (("duration_ms", "Duration"), ("delay_ms", "Delay"), ("easing", "Easing"), ("scroll_range", "Scroll range")):
+        if name not in stated:
+            continue
+        if scrolling and name in ("Duration", "Delay"):
+            problems.append(
+                f"{label}: a motion driven by scrolling contradicts {rule}'s {name} {stated[name]}; record a drift naming {rule}"
+            )
+            continue
+        if not scrolling and name == "Scroll range":
+            problems.append(
+                f"{label}: a timed motion contradicts {rule}'s scroll range {stated[name]}; record a drift naming {rule}"
+            )
+            continue
+        measured = motion[field]
+        if field == "easing":
+            agrees = easing_agrees(measured, stated[name])
+        elif field == "scroll_range":
+            agrees = range_agrees(measured, stated[name])
+        else:
+            agrees = same_time(float(measured), float(stated[name].removesuffix("ms")))
+        if not agrees:
+            problems.append(
+                f"{label}: measured {field} {measured} contradicts {rule}'s {stated[name]}; record a drift naming {rule}"
+            )
+    return problems
+
+
 def capture_problems(
     label: str, result: dict[str, Any], n: int, counts: dict[str, int], timings: list[dict[str, str]], subjects: list[Any]
 ) -> list[str]:
@@ -238,7 +294,13 @@ def capture_problems(
         problems.append(f"{label}: state must name the state captured")
     motion = result.get("motion")
     if has_motion:
-        if not motion_shape_ok(motion):
+        scrolling = scrolled_motion(motion)
+        if scrolling and not scroll_shape_ok(motion):
+            problems.append(
+                f"{label}: a motion driven by scrolling must hold exactly rule, frames_px, scroll_range, and easing, "
+                "positions in px of 0 or more, scroll_range as two ends such as entry 0% cover 40%, and easing not blank"
+            )
+        elif not scrolling and not motion_shape_ok(motion):
             problems.append(
                 f"{label}: motion must hold exactly rule, frames_ms, duration_ms, delay_ms, and easing, "
                 "times in ms of 0 or more and easing not blank"
@@ -246,13 +308,16 @@ def capture_problems(
         else:
             match = RULE_RE.match(motion["rule"])
             entry = int(match.group(2)) if match is not None and match.group(1) == MOTION else 0
-            frames = motion["frames_ms"]
+            frames = motion["frames_px" if scrolling else "frames_ms"]
             if not 1 <= entry <= counts.get(MOTION, 0):
                 problems.append(f'{label}: motion rule must name a System > Motion entry of the canon, as "System > Motion #1"')
-            if not (
-                len(frames) >= 6
+            rising = len(frames) >= 6 and all(left < right for left, right in zip(frames, frames[1:]))
+            if scrolling:
+                if not rising:
+                    problems.append(f"{label}: motion frames_px must rise through six or more positions")
+            elif not (
+                rising
                 and frames[0] == 0
-                and all(left < right for left, right in zip(frames, frames[1:]))
                 and (
                     frames[-1] >= motion["delay_ms"] + motion["duration_ms"]
                     or same_time(frames[-1], motion["delay_ms"] + motion["duration_ms"])
@@ -265,20 +330,7 @@ def capture_problems(
                 for finding in findings
             )
             if 1 <= entry <= counts.get(MOTION, 0) and not named:
-                stated = timings[entry - 1]
-                for field, name in (("duration_ms", "Duration"), ("delay_ms", "Delay"), ("easing", "Easing")):
-                    if name not in stated:
-                        continue
-                    measured = motion[field]
-                    if field == "easing":
-                        agrees = easing_agrees(measured, stated[name])
-                    else:
-                        agrees = same_time(float(measured), float(stated[name].removesuffix("ms")))
-                    if not agrees:
-                        problems.append(
-                            f"{label}: measured {field} {measured} contradicts {motion['rule']}'s {stated[name]}; "
-                            f"record a drift naming {motion['rule']}"
-                        )
+                problems.extend(timing_problems(label, motion, timings[entry - 1]))
     if has_state or has_motion:
         m = next((m for m, subject in enumerate(subjects, start=1) if m != n and same_file(result.get("subject"), subject)), None)
         if m is not None:

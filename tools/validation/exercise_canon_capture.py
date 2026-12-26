@@ -37,6 +37,7 @@ FONT_CANDIDATES = (
     Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     Path("/usr/share/fonts/TTF/DejaVuSans.ttf"),
 )
+# Its script takes names that capture's own scripts use.
 PAGE_A = """<!doctype html>
 <html><head><meta charset="utf-8"><title>a</title>
 <style>
@@ -49,8 +50,17 @@ p{margin:24px 40px}
 @keyframes slide{from{transform:translateX(0)}to{transform:translateX(200px)}}
 #blue{position:absolute;left:40px;top:420px;width:40px;height:40px;background:#0000ff;transition:opacity 300ms cubic-bezier(0.2,0,0,1) 50ms}
 html[data-capture-state=alt] #blue{opacity:0}
+svg{position:absolute;left:40px;top:1000px}
+text{font-size:8px;transform:rotate(5deg)}
+input{position:absolute;left:40px;top:1100px;width:200px;height:40px;border:1px solid #000;background:#fff;font:24px "Exercise Face"}
+input::placeholder{color:#000}
 </style></head>
-<body><p>Capture exercise</p><div id="red"></div><div id="blue"></div></body></html>
+<body><p>Capture exercise</p><div id="red"></div><div id="blue"></div>
+<svg viewBox="0 0 100 20" width="300" height="60"><text x="5" y="13">Turned</text></svg><input placeholder="Name">
+<script>
+const Map = 0, Set = 0, Math = 0, Object = 0, Array = 0, Promise = 0, CSSStyleSheet = 0, Blob = 0, Uint8Array = 0,
+  createImageBitmap = 0, getComputedStyle = 0, requestAnimationFrame = 0, HTMLSlotElement = 0;
+</script></body></html>
 """
 PAGE_B = """<!doctype html>
 <html><head><meta charset="utf-8"><title>b</title></head>
@@ -1007,11 +1017,14 @@ g.fillStyle = '#ff0000'; g.fillRect(0, 0, 120, 17000);
 g.fillStyle = '#0000ff'; g.fillRect(0, 16500, 120, 500);""")
 
 # Canvases that hold two colours behind clips, some drawn late: three clips of `empty`; one a `use` draws by the page's
-# own file name, beside one that names no address, on a page whose script has a `URL` of its own; and two that closed
+# own file name, beside one that names no address, on a page whose script has a `URL` and more of its own; and two that closed
 # shadow roots clip. `spare`'s closed root holds a canvas never drawn, which `blank` names by its host.
 CODED = ('<svg width="0" height="0" style="position:absolute"><clipPath id="code"><use href="clipped.html#slab"></use>'
          '<use href="http://#slab"></use></clipPath></svg>')
-CLOSED_CLIPS = """const URL = 'not the browser one';
+CLOSED_CLIPS = """const URL = 'not the browser one', Map = 0;
+class Set {}
+var SVGElement = 0;
+function SVGUseElement() {}
 const shade = '<svg width="0" height="0" style="position:absolute"><clipPath id="shade">'
   + '<circle cx="60" cy="20" r="18"></circle></clipPath></svg>';
 halves(at('coded'));
@@ -1103,7 +1116,9 @@ new MutationObserver(() => {
 # really laid out at 1x1 and back, as a picture itself can lay it out. The first argument says when: `jolted` before some
 # pictures beyond the viewport; `held` before every picture taken while the page says it is waiting, until it has tried;
 # `wiped` and `stuck` before a picture of the whole look, the first one and the first of every load, with the resize
-# marked for the page. The second names the images that must each have met it, told apart by what capture asks for.
+# marked for the page. `moved` instead has the page move itself to `framed.html` as capture loads it: before capture's
+# first script on the first load, the look's, and before its second on the next, the first screen's.
+# The second names the images that must each have met it, told apart by what capture asks for.
 JOLTER = r'''import importlib.util
 import re
 import sys
@@ -1117,7 +1132,7 @@ spec.loader.exec_module(capture)
 call = capture.Connection.call
 FRAMES = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 seen = {"size": None, "changed": 0.0, "jolted": 0.0, "whole": False, "media": "", "last": "", "form": False,
-        "motion": False, "state": "", "done": False, "met": set()}
+        "motion": False, "state": "", "done": False, "loads": 0, "scripts": 0, "met": set()}
 
 
 def run(page, expression):
@@ -1174,9 +1189,30 @@ def before(page, params):
         seen["met"].add(image(params))
 
 
+def there(page):
+    try:
+        return run(page, "location.pathname.endsWith('/framed.html') && document.readyState === 'complete'")
+    except capture.ProtocolReply:  # between the two documents
+        return False
+
+
+def move(page):
+    run(page, "location.replace('framed.html')")
+    until = time.monotonic() + 15
+    while not there(page) and time.monotonic() < until:
+        time.sleep(0.05)
+    seen["met"].add(["in the look", "in the first screen"][seen["loads"] - 1])
+
+
 def jolting(page, method, params=None, timeout=30):
     if method == "Page.captureScreenshot":
         before(page, params)
+    elif method == "Page.navigate":
+        seen.update(loads=seen["loads"] + 1, scripts=0)
+    elif method == "Runtime.evaluate":
+        seen["scripts"] += 1
+        if mode == "moved" and seen["scripts"] == seen["loads"] <= 2:
+            move(page)
     result = call(page, method, params, timeout)
     if method == "Runtime.evaluate":
         state = re.search(r'__ffhCapture\.setState\("([^"]*)"\)', params["expression"])
@@ -1273,7 +1309,7 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("framed", PAGE_FRAMED), ("follows", PAGE_FOLLOWS), ("long", PAGE_LONG), ("clipped", PAGE_CLIPPED),
                        ("missed", PAGE_MISSED), ("misprinted", PAGE_MISPRINTED), ("misplayed", PAGE_MISPLAYED),
                        ("wiped", PAGE_WIPED), ("veiled", PAGE_VEILED), ("swept", PAGE_SWEPT), ("peeped", PAGE_PEEPED),
-                       ("opened-later", PAGE_LATE_OPENED), ("renamed", PAGE_RENAMED)):
+                       ("opened-later", PAGE_LATE_OPENED), ("renamed", PAGE_RENAMED), ("moved", art_page("moved", "", ""))):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -1824,6 +1860,7 @@ def scenario_k(temp: Path, browser: str | None) -> None:
         ("wiped", "in the look", entry_of("wiped")),
         ("held", "in print", entry_of("misprinted", pdf=True)),
         ("held", "in state two", entry_of("misplayed", states=["one", "two"])),
+        ("moved", "in the look,in the first screen", entry_of("moved", fold=True)),
     )
     swept: dict[str, Any] = {"states": ["shut", "open"], "motions": [{"name": "sweep", "animation": "sweep", "state": "open"}]}
     refused = (
@@ -1862,6 +1899,10 @@ def scenario_k(temp: Path, browser: str | None) -> None:
                         ("missed", "missed--fold.png"), ("misplayed", "misplayed--two.png")):
         _, _, channels, rows = decode_png((outs[ident] / name).read_bytes())
         require(holds_halves(rows, channels, 0, 0, 120, 40) == (True, True), f"K: {name} lacks red or blue in its canvas")
+    for name in ("moved.png", "moved--fold.png"):
+        _, _, channels, rows = decode_png((outs["moved"] / name).read_bytes())
+        for top in (100, 180):
+            require(holds_halves(rows, channels, 440, top, 120, 40) == (True, True), f"K: {name} lacks red or blue at {top}")
     width, height, channels, rows = decode_png((outs["missed"] / "missed--move.png").read_bytes())
     require(holds_halves(rows, channels, 0, 0, width, height) == (True, True), "K: missed--move.png lacks red or blue")
     for width in (120, 100):

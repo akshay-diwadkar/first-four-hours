@@ -6,6 +6,8 @@ screenshot, a screenshot per named state, a timed frame strip per named motion, 
 all into a new folder outside the target repository. A page whose spec entry sets `fold` also gets its
 first screen, the viewport before any scroll; `fold` is never a state or motion name.
 
+Capture's own scripts run apart from the page's, so no name the page declares reaches them.
+
 State contract for page authors: a state is applied by setting the attribute `data-capture-state` to
 the state's name on the `<html>` element, so a page styles a state with a rule such as
 `html[data-capture-state=open] .panel { ... }`.
@@ -152,6 +154,7 @@ QUEUE_RANGE_PROBES = r"""
 })()
 """
 RANGE_PROBE_BATCH = 4096
+WORLD_GONE = "Cannot find context with specified id"  # the browser's words for a world whose document has gone
 CMAP_LIMIT = 1 << 20
 
 # Page-side helpers, installed after each load. They keep the matched animations between calls.
@@ -1371,6 +1374,9 @@ class Connection:
         self.sock: socket.socket | None = None
         self.buffer = b""
         self.next_id = 0
+        self.frame = ""  # the main frame
+        self.world = 0  # the isolated world of the document it holds, where every script of capture's own runs
+        self.helpers: str | None = None  # while a page loads, what a new world gets when the page has moved on its own
 
     def handshake(self, url: str) -> None:
         parsed = urllib.parse.urlsplit(url)
@@ -1507,9 +1513,33 @@ class Connection:
         while not self.loads:
             if self.receive(deadline) is None:
                 raise CaptureError(f"{url} did not finish loading within 20 s")
+        self.frame = result["frameId"]
+        self.enter_world()
+
+    def enter_world(self) -> None:
+        """Make the world for the current document: it shares the document with the page, and no name the page declares."""
+        self.world = self.call("Page.createIsolatedWorld", {"frameId": self.frame})["executionContextId"]
+
+    def script(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Run a script in capture's own world, once more in a new one when the page has moved itself to another document."""
+        try:
+            return self.call("Runtime.evaluate", {**params, "contextId": self.world})
+        except ProtocolReply as exc:
+            if WORLD_GONE not in str(exc):  # a script that started is never run again
+                raise
+        self.enter_world()
+        if self.helpers is not None:
+            self.call("Runtime.evaluate", {"expression": self.helpers, "contextId": self.world})
+        return self.call("Runtime.evaluate", {**params, "contextId": self.world})
+
+    def resolve(self, backend: int) -> str:
+        """A handle on a node in capture's own world, where a function called on it runs too."""
+        found = self.call("DOM.resolveNode", {"backendNodeId": backend, "executionContextId": self.world})
+        handle: str = found["object"]["objectId"]
+        return handle
 
     def evaluate(self, expression: str) -> Any:
-        result = self.call("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
+        result = self.script({"expression": expression, "returnByValue": True, "awaitPromise": True})
         if "exceptionDetails" in result:
             details = result["exceptionDetails"]
             description = details.get("exception", {}).get("description") or details.get("text")
@@ -2174,7 +2204,7 @@ class Layout:
                                    quad=quad if frame.turned else None))
 
     def placeholder_style(self, node: Node) -> dict[str, str]:
-        handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+        handle = self.page.resolve(node.backend)
         result: dict[str, str] = self.page.call("Runtime.callFunctionOn", {
             "objectId": handle, "returnByValue": True, "arguments": [{"value": list(PLACEHOLDER_STYLES)}],
             "functionDeclaration": "function (names) { const style = getComputedStyle(this, '::placeholder');"
@@ -2731,7 +2761,7 @@ class Layout:
 
     def painted_scale(self, node: Node) -> float:
         """The painted size of one px of a drawn element, a `viewBox` included, along its letters' own upright."""
-        handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+        handle = self.page.resolve(node.backend)
         value = float(self.page.call("Runtime.callFunctionOn", {
             "objectId": handle, "returnByValue": True,
             "functionDeclaration": "function () { const m = this.getScreenCTM(); return m ? Math.hypot(m.c, m.d) : 1; }",
@@ -2945,7 +2975,7 @@ class Layout:
         key = (node, round(travel))
         if key not in self.shifts:
             element = node.parent if node.pseudo and node.parent else node
-            handle = self.page.call("DOM.resolveNode", {"backendNodeId": element.backend})["object"]["objectId"]
+            handle = self.page.resolve(element.backend)
 
             def top() -> float:
                 model = self.page.call("DOM.getBoxModel", {"backendNodeId": node.backend})["model"]
@@ -3152,7 +3182,7 @@ class Layout:
     def mark(self, node: Node, name: str, token: str) -> None:
         """Mark a node's element for the probe's style sheets; the probe takes every mark away when it is done."""
         element = node.parent if node.pseudo and node.parent else node
-        handle = self.page.call("DOM.resolveNode", {"backendNodeId": element.backend})["object"]["objectId"]
+        handle = self.page.resolve(element.backend)
         self.page.call("Runtime.callFunctionOn", {
             "objectId": handle, "arguments": [{"value": f"data-ffh-{name}"}, {"value": token}],
             "functionDeclaration": "function (name, token) { window.__ffhProbe.tag(this, name, token); }",
@@ -4397,11 +4427,15 @@ class Capturer:
         self.page.call("Emulation.setDeviceMetricsOverride",
                        {"width": entry.width, "height": entry.height, "deviceScaleFactor": 1, "mobile": False})
         self.window = (entry.width, entry.height)
-        self.page.navigate(entry.page.as_uri())
-        self.page.evaluate(PAGE_HELPERS)
-        self.ready()
-        # A canvas is known across loads by its place among them all, taken before a state, a seek, or print media.
-        self.places = {backend: at for at, backend in enumerate(self.canvas_backends())}
+        self.page.helpers = PAGE_HELPERS
+        try:
+            self.page.navigate(entry.page.as_uri())
+            self.page.evaluate(PAGE_HELPERS)
+            self.ready()
+            # A canvas is known across loads by its place among them all, taken before a state, a seek, or print media.
+            self.places = {backend: at for at, backend in enumerate(self.canvas_backends())}
+        finally:
+            self.page.helpers = None
 
     def frames(self) -> None:
         self.page.evaluate("window.__ffhCapture.frames()")
@@ -4535,7 +4569,7 @@ class Capturer:
     def call_on(self, backend: int, function: str, *values: str) -> None:
         """Call `function` on a node of the page, passing over one that has left the page since it was read."""
         try:
-            handle = self.page.call("DOM.resolveNode", {"backendNodeId": backend})["object"]["objectId"]
+            handle = self.page.resolve(backend)
             self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": function,
                                                       "arguments": [{"value": value} for value in values]})
         except ProtocolReply:
@@ -4573,7 +4607,7 @@ class Capturer:
             return any(picture("", piece, outside) != picture(ART_GONE_CSS, piece, outside) for piece in pieces(part))
 
         try:
-            handle = self.page.call("DOM.resolveNode", {"backendNodeId": node.backend})["object"]["objectId"]
+            handle = self.page.resolve(node.backend)
         except ProtocolReply:
             if node not in layout.closed:
                 raise
@@ -4726,7 +4760,10 @@ class Capturer:
     def restore(self, method: str, params: dict[str, Any]) -> None:
         """Undo an emulation setting without letting a failure here replace the error being reported."""
         try:
-            self.page.call(method, params)
+            if method == "Runtime.evaluate":
+                self.page.script(params)
+            else:
+                self.page.call(method, params)
         except (CaptureError, OSError):
             pass
 

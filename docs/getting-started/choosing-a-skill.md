@@ -30,7 +30,7 @@ Every skill works alone. A skill's handoff makes the next step possible, but nev
 - `/architect` settles structure, then `/blueprint` plans around it.
 - `/charter` settles what a project is for, then `/ticket` splits it into tickets.
 - `/ticket` narrows one ready ticket, then `/blueprint` plans it.
-- `/assess` findings go to a new `/blueprint` run rather than a direct edit.
+- `/assess` findings that still need a decision go to a new `/blueprint` run; a settled fix is repaired directly in a fresh session.
 - `/tutor` and `/examiner` can share one study plan for a subject.
 
 [How skills hand work to each other](../concepts/handoffs.md) describes each real handoff.

@@ -33,7 +33,7 @@ The hub canon makes for you under .first-four-hours/canon/ is ignored in the sam
 
 ## Planning and execution
 
-[`/blueprint`](../skills/blueprint.md) owns every planning decision; [`/construct`](../skills/construct.md) owns carrying them out. `/construct` may fix its own coding mistakes inside a valid plan, and drift canon's judge finds on its renders when the plan and the canon settle the fix, but when the plan is stale, wrong, or incomplete against the actual code it stops with `plan-contradiction` instead of redesigning. The fix is a new `/blueprint` run in a fresh task folder, followed by a fresh `/construct` run. Review findings from [`/assess`](../skills/assess.md) go the same way, so the planner keeps every decision.
+[`/blueprint`](../skills/blueprint.md) owns every planning decision; [`/construct`](../skills/construct.md) owns carrying them out. `/construct` may fix its own coding mistakes inside a valid plan, and drift canon's judge finds on its renders when the plan and the canon settle the fix, but when the plan is stale, wrong, or incomplete against the actual code it stops with `plan-contradiction` instead of redesigning. The fix is a new `/blueprint` run in a fresh task folder, followed by a fresh `/construct` run. Review findings from [`/assess`](../skills/assess.md) go the same way when their fix still needs a decision, so the planner keeps it; a settled fix is repaired directly in a fresh session.
 
 ## Inputs to planning
 
@@ -43,7 +43,7 @@ Six skills produce work that `/blueprint` can plan from, and you decide whether 
 - [`/diagnose`](../skills/diagnose.md) finds causes. Name one finding when you ask `/blueprint` to plan a fix, or ask `/architect` first when that fix needs a structural decision. `/diagnose`'s advisory directions are leads, not a chosen design.
 - [`/architect`](../skills/architect.md) decides structure. `/blueprint` plans around that decision instead of reopening it.
 - [`/ticket`](../skills/ticket.md) `select` narrows one ready ticket into a `plan-ready` scope.
-- [`/assess`](../skills/assess.md) reviews a change. When its result is `findings`, `/blueprint` plans the repair from the sealed `assessment.md`: every finding, or only the ones you name.
+- [`/assess`](../skills/assess.md) reviews a change. When its result is `findings`, `/blueprint` plans the repair from the sealed `assessment.md`: every finding, or only the ones you name. Its report offers this route when a fix still needs a decision, a direct repair when the fix is settled, and filing when only P3s remain.
 - [`/temper`](../skills/temper.md) audits a test suite. `/blueprint` plans from the sealed `test-audit.md` the same way, every finding or only the ones you name, and `/construct` reruns `/temper`'s `verify` to show the remaining tests still catch each planned finding's mutants.
 
 ## Inside a Blueprint run

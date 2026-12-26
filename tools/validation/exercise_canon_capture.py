@@ -1112,6 +1112,84 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { attributeFilter: ['data-capture-state'] });""")
 
 
+# Pages whose motions follow the scroll, on a page 3000 px tall unless their own style says otherwise.
+def scroll_page(title: str, css: str, body: str, script: str = "") -> str:
+    return art_page(title, "body{height:3000px}\n@keyframes slide{from{transform:translateX(0)}to{transform:translateX(200px)}}\n"
+                    ".box{position:absolute;left:0;width:80px;height:80px;background:#ff0000}\n" + css, body, script)
+
+
+VIEW = "animation:slide linear both;animation-timeline:view()"  # the timeline after the shorthand, which would reset it
+BOX = '<div id="box" class="box"></div>'
+FILLED = ("@keyframes fill{from{transform:scaleX(0)}to{transform:scaleX(1)}}\n"
+          "#bar{position:fixed;left:0;top:0;width:100%;height:10px;background:#ff0000;transform-origin:left;"
+          "animation:fill linear both;animation-timeline:scroll()}")
+BAR = '<div id="bar"></div>'
+# Smooth, snapping scrolls, with a snap area at 900 px, past the middle of the box's range.
+PAGE_GLIDE = scroll_page(
+    "glide", f"""html{{scroll-behavior:smooth;scroll-snap-type:y mandatory}}
+#box{{top:1200px;{VIEW};animation-range:entry 0% cover 40%}}
+.snap{{position:absolute;left:400px;width:1px;height:1px;scroll-snap-align:start}}""",
+    BOX + "".join(f'<div class="snap" style="top:{top}px"></div>' for top in (0, 900, 2600)))
+PAGE_REACH = scroll_page("reach", f"#box{{top:20px;height:50px;{VIEW}}}", BOX)
+PAGE_TIMELINES = scroll_page(
+    "timelines", f"""body{{height:1400px}}
+{FILLED}
+#port{{position:absolute;left:0;top:1000px;width:300px;height:200px;overflow:auto}}
+#inner{{margin-top:200px;width:40px;height:40px;background:#0000ff;{VIEW}}}""",
+    BAR + '<div id="port"><div id="inner"></div><div style="height:600px"></div></div>')
+PAGE_SEVERAL = scroll_page("several", f".box{{{VIEW}}}",
+                           '<div class="box" style="top:600px"></div><div class="box" style="top:1400px"></div>')
+PAGE_FADED = scroll_page(
+    "faded", f"""{FACE}
+body{{height:1400px}}
+@keyframes pulse{{0%,100%{{opacity:0}}40%,60%{{opacity:1}}}}
+#fade{{position:absolute;left:40px;top:1000px;margin:0;font:40px/48px "Exercise Face";color:#000;
+animation:pulse linear both;animation-timeline:view()}}
+#timed{{top:40px;animation:slide 400ms linear both}}""",
+    '<div id="timed" class="box"></div><p id="fade">Fading words</p>')
+PAGE_REVEAL = scroll_page(
+    "reveal", f"""body{{height:1400px}}
+{FILLED}
+#shy{{position:absolute;left:40px;top:700px;width:80px;height:80px;background:#0000ff;opacity:0;transition:opacity 300ms}}
+#shy.seen{{opacity:1}}""",
+    BAR + '<div id="shy"></div>',
+    "new IntersectionObserver((seen) => { for (const one of seen) if (one.isIntersecting) one.target.classList.add('seen'); })"
+    ".observe(at('shy'));")
+
+
+def scrolled_canvas(title: str, cleared: str) -> str:
+    """A canvas on screen only in the middle of the box's range, cleared by the page's first scroll."""
+    return scroll_page(
+        title, f"#box{{top:1000px;{VIEW}}}\n#c{{position:absolute;left:300px;top:1020px}}", BOX + canvas("c"),
+        "halves(at('c'));\naddEventListener('scroll', () => { at('c').getContext('2d').clearRect(0, 0, 120, 40); "
+        f"{cleared}}}, {{ once: true }});")
+
+
+PAGE_REDRAWN = scrolled_canvas("redrawn", "setTimeout(() => halves(at('c')), 3000); ")
+PAGE_CLEARED = scrolled_canvas("cleared", "")
+# Each of these is refused in its motion.
+PAGE_DELAYED = scroll_page("delayed", "#box{top:1200px;animation:slide 1s linear 1s both;animation-timeline:view()}", BOX)
+PAGE_MIXED = scroll_page("mixed", f"#box{{top:1200px;{VIEW}}}\n#timed{{top:40px;animation:slide 1s linear both}}",
+                         BOX + '<div id="timed" class="box"></div>')
+PAGE_ENDLESS = scroll_page("endless", "#box{top:1200px;animation:slide linear infinite;animation-timeline:view()}", BOX)
+PAGE_STILL = scroll_page("still", f"body{{height:auto}}\n#box{{top:20px;{VIEW}}}", BOX)
+PAGE_TINY = scroll_page("tiny", f"#box{{top:600px;{VIEW};animation-range:cover 0px cover 4px}}", BOX)
+PAGE_BACK = scroll_page("back", f"#box{{top:1200px;{VIEW}}}", BOX,
+                        "addEventListener('scroll', () => scrollTo({ top: 0, behavior: 'instant' }));")
+PAGE_LISTENED = scroll_page(
+    "listened", "#box{top:200px}", BOX,
+    "addEventListener('scroll', () => { at('box').style.transform = `translateX(${scrollY / 10}px)`; });")
+# Red blocks, blue and on a page half the size for someone who prefers reduced motion: by the style sheet, and by a
+# script that asks once, at load.
+PAGE_CALM = art_page(
+    "calm", """@page{size:640px 400px;margin:0}
+#a,#b{position:absolute;top:0;width:100px;height:100px;background:#ff0000}
+#b{left:200px}
+@media (prefers-reduced-motion: reduce){@page{size:320px 200px;margin:0}#a{background:#0000ff}}""",
+    '<div id="a"></div><div id="b"></div>',
+    "if (matchMedia('(prefers-reduced-motion: reduce)').matches) at('b').style.background = '#0000ff';")
+
+
 # Runs the shipped `capture.py` with only its connection's `call` wrapped, so that around some pictures the page is
 # really laid out at 1x1 and back, as a picture itself can lay it out. The first argument says when: `jolted` before some
 # pictures beyond the viewport; `held` before every picture taken while the page says it is waiting, until it has tried;
@@ -1309,7 +1387,11 @@ def write_pages(temp: Path, font: Path) -> Path:
                        ("framed", PAGE_FRAMED), ("follows", PAGE_FOLLOWS), ("long", PAGE_LONG), ("clipped", PAGE_CLIPPED),
                        ("missed", PAGE_MISSED), ("misprinted", PAGE_MISPRINTED), ("misplayed", PAGE_MISPLAYED),
                        ("wiped", PAGE_WIPED), ("veiled", PAGE_VEILED), ("swept", PAGE_SWEPT), ("peeped", PAGE_PEEPED),
-                       ("opened-later", PAGE_LATE_OPENED), ("renamed", PAGE_RENAMED), ("moved", art_page("moved", "", ""))):
+                       ("opened-later", PAGE_LATE_OPENED), ("renamed", PAGE_RENAMED), ("moved", art_page("moved", "", "")),
+                       ("glide", PAGE_GLIDE), ("reach", PAGE_REACH), ("timelines", PAGE_TIMELINES), ("several", PAGE_SEVERAL),
+                       ("faded", PAGE_FADED), ("reveal", PAGE_REVEAL), ("redrawn", PAGE_REDRAWN), ("cleared", PAGE_CLEARED),
+                       ("delayed", PAGE_DELAYED), ("mixed", PAGE_MIXED), ("endless", PAGE_ENDLESS), ("still", PAGE_STILL),
+                       ("tiny", PAGE_TINY), ("back", PAGE_BACK), ("listened", PAGE_LISTENED), ("calm", PAGE_CALM)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -1924,8 +2006,129 @@ def scenario_k(temp: Path, browser: str | None) -> None:
     check_pdf_canvas(out / "opened-later.pdf", 120, 40)
 
 
+def scroll_motion(name: str, animation: str = "slide") -> dict[str, Any]:
+    return {"motions": [{"name": name, "animation": animation}]}
+
+
+def in_frame(index: int, left: int, top: int) -> tuple[int, int]:
+    """Where a point of the viewport lies in frame `index` of a scroll strip of 640 px frames in one row."""
+    return 16 + index * 656 + left, 56 + top
+
+
+def scenario_l(temp: Path, browser: str | None) -> None:
+    glide = entry_of("glide", **scroll_motion("glide"))
+    timelines = [{"name": "bar", "animation": "fill"}, {"name": "inner", "animation": "slide"}]
+    captured = [glide, entry_of("reach", **scroll_motion("reach")), entry_of("timelines", motions=timelines),
+                entry_of("several", **scroll_motion("several")), entry_of("faded"),
+                entry_of("reveal", **scroll_motion("bar", "fill")), entry_of("redrawn", **scroll_motion("box"))]
+    refused = (
+        ("delayed", "has a delay or end delay, which a scroll range cannot carry; state it in animation-range"),
+        ("mixed", "matches both timed and scroll-driven animations"),
+        ("endless", "has a scroll range of no length"),
+        ("still", "has a timeline with nothing to scroll"),
+        ("tiny", "can scroll through too little of its range for six distinct positions"),
+        ("back", "asked for 800 px of scroll and its timeline does not stand there"),
+        ("listened", "matches no running animation named slide"),
+    )
+    calm = {"page": "pages/calm.html", "width": 640, "height": 400, "states": ["s"], "fold": True, "pdf": True}
+    specs = [(write_spec(temp, f"l-{name}", pages), temp / f"out-l-{name}") for name, pages in (
+        ("captured", captured),
+        ("cleared", [entry_of("cleared", **scroll_motion("box"))]),
+        ("wide", [{**glide, "width": 3200}]),
+        ("refused", [entry_of(ident, **scroll_motion("slide")) for ident, _ in refused]),
+        ("calm", [{**calm, "id": "calm", "reduced_motion": True}, {**calm, "id": "lively"}]),
+        ("odd", [entry_of("calm", reduced_motion="yes")]),
+    )]
+    # Side by side: a canvas cleared for good is waited for at each of its positions, twice.
+    with ThreadPoolExecutor(max_workers=len(specs)) as pool:
+        runs = list(pool.map(lambda run: run_capture(run[0], run[1], browser), specs))
+    for at, (spec, _) in zip((0, 2, 4), (specs[0], specs[2], specs[4])):
+        code, envelope = runs[at]
+        require(code == 0 and envelope.get("status") == "complete",
+                f"L: {spec.name}: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    captures = runs[0][1]["result"]["captures"]
+    motions = {(item["id"], item["motion"]): item for item in captures if item["kind"] == "motion"}
+    keys = {"id", "kind", "file", "motion", "frames_px", "scroll_range", "easing"}
+    require(len(motions) == 7 and all(set(item) == keys for item in motions.values()), f"L: the motions are {motions}")
+    for name, positions, written in (
+        (("glide", "glide"), [800, 838, 877, 915, 954, 992], "entry 0% cover 40%"),
+        (("reach", "reach"), [0, 14, 28, 42, 56, 70], "cover 0% cover 100%"),
+        (("timelines", "bar"), [0, 200, 400, 600, 800, 1000], "0% 100%"),
+        (("timelines", "inner"), [0, 48, 96, 144, 192, 240], "cover 0% cover 100%"),
+        (("several", "several"), [200, 296, 392, 488, 584, 680], "cover 0% cover 100%"),
+        (("reveal", "bar"), [0, 200, 400, 600, 800, 1000], "0% 100%"),
+        (("redrawn", "box"), [600, 696, 792, 888, 984, 1080], "cover 0% cover 100%"),
+    ):
+        item = motions[name]
+        require((item["frames_px"], item["scroll_range"], item["easing"]) == (positions, written, "linear"),
+                f"L: {name} reports {item}")
+    out = specs[0][1]
+    _, _, channels, rows = decode_png((out / "glide--glide.png").read_bytes())
+    for index, position in enumerate(motions[("glide", "glide")]["frames_px"]):
+        left, top = in_frame(index, 0, 0)
+        reds = [y for y in range(top, top + 400) if span_has([rows[y]], channels, left, left + 640, is_red)]
+        if 1200 - position >= 400:
+            require(not reds, f"L: the glide frame at {position} px shows the box, which is below the viewport")
+            continue
+        require(bool(reds), f"L: the glide frame at {position} px lacks the box")
+        first = next(x for x in range(left, left + 640) if is_red(*pixel(rows, channels, x, reds[0])))
+        travelled = 200 * (position - 800) / 192
+        require(abs(reds[0] - top - (1200 - position)) <= 2 and abs(first - left - travelled) <= 2,
+                f"L: at {position} px the box stands at ({first - left}, {reds[0] - top}), not ({travelled:.1f}, {1200 - position})")
+    _, _, channels, rows = decode_png((out / "timelines--bar.png").read_bytes())
+    empty, full = pixel(rows, channels, *in_frame(0, 5, 5)), pixel(rows, channels, *in_frame(5, 600, 5))
+    require(not is_red(*empty) and is_red(*full), f"L: the bar is {empty} at first and {full} at last")
+    _, _, channels, rows = decode_png((out / "timelines--inner.png").read_bytes())
+    for index in range(1, 5):
+        left, top = in_frame(index, 0, 100)
+        require(span_has(rows[top:top + 200], channels, left, left + 300, is_blue), f"L: nested frame {index} lacks its box")
+    _, _, channels, rows = decode_png((out / "faded.png").read_bytes())
+    require(any(has_dark(rows[y], channels, 40, 340) for y in range(1000, 1048)), "L: the look lacks the fading words")
+    require(is_red(*pixel(rows, channels, 240, 80)) and not is_red(*pixel(rows, channels, 40, 80)),
+            "L: the look's timed box is not at its end")
+    _, _, channels, rows = decode_png((out / "reveal--bar.png").read_bytes())
+    shy = pixel(rows, channels, *in_frame(2, 80, 340))
+    require(is_blue(*shy), f"L: the revealed box is {shy} at 400 px, not opaque blue")
+    _, _, channels, rows = decode_png((out / "redrawn--box.png").read_bytes())
+    for index, position in enumerate((696, 792, 888, 984), start=1):
+        left, top = in_frame(index, 300, 1020 - position)
+        require(holds_halves(rows, channels, left, top, 120, 40) == (True, True), f"L: the canvas is not painted at {position} px")
+    (code, envelope), (_, out) = runs[1], specs[1]
+    lines = problem_lines(envelope)
+    wanted = "cleared in motion box: canvas #c shows nothing, shows one flat colour, or is covered, 10 s after"
+    require(code == 3 and len(lines) == 1 and lines[0].startswith(wanted), f"L: cleared: exit {code}, lines {lines}")
+    require(not out.exists(), f"L: {out} exists")
+    wide = next(item for item in runs[2][1]["result"]["captures"] if item["kind"] == "motion")
+    width, height = struct.unpack(">II", Path(wide["file"]).read_bytes()[16:24])
+    require(len(wide["frames_px"]) == 6 and width == 5 * 3200 + 6 * 16 and width <= 16384 and height > 2 * 400,
+            f"L: the wide strip is {width}x{height} for {wide['frames_px']}")
+    (code, envelope), (_, out) = runs[3], specs[3]
+    lines = problem_lines(envelope)
+    wanted_lines = [f"{ident}: motion slide {said}" for ident, said in refused]
+    require(code == 3 and len(lines) == len(wanted_lines) and all(line.startswith(want) for line, want in zip(lines, wanted_lines)),
+            f"L: refusals: exit {code}, lines {lines}")
+    require(not out.exists(), f"L: {out} exists")
+    (code, envelope), (_, out) = runs[4], specs[4]
+    captures = envelope["result"]["captures"]
+    require([item["id"] for item in captures] == ["calm"] * 4 + ["lively"] * 4
+            and all(item.get("reduced_motion") is True if item["id"] == "calm" else "reduced_motion" not in item for item in captures),
+            f"L: the captures are {captures}")
+    for ident, colour, box in (("calm", is_blue, [0, 0, 240, 150]), ("lively", is_red, [0, 0, 480, 300])):
+        for suffix in (".png", "--fold.png", "--s.png"):
+            _, _, channels, rows = decode_png((out / f"{ident}{suffix}").read_bytes())
+            found = pixel(rows, channels, 50, 50), pixel(rows, channels, 250, 50)
+            require(all(colour(*one) for one in found), f"L: {ident}{suffix} holds {found}")
+        boxes = re.findall(rb"/MediaBox\s*\[([^\]]*)\]", (out / f"{ident}.pdf").read_bytes())
+        require(bool(boxes) and numbers_of(boxes[0].decode("ascii")) == box, f"L: {ident}.pdf's first MediaBox is {boxes[:1]}")
+    (code, envelope), (_, out) = runs[5], specs[5]
+    lines = problem_lines(envelope)
+    require(code == 3 and len(lines) == 1 and "(calm).reduced_motion must be true or false" in lines[0],
+            f"L: a reduced_motion that is a string: exit {code}, lines {lines}")
+    require(not out.exists(), "L: out exists after a refused spec")
+
+
 SCENARIOS = {"a": scenario_a, "b": scenario_b, "c": scenario_c, "d": scenario_d, "e": scenario_e, "f": scenario_f,
-             "g": scenario_g, "h": scenario_h, "i": scenario_i, "j": scenario_j, "k": scenario_k}
+             "g": scenario_g, "h": scenario_h, "i": scenario_i, "j": scenario_j, "k": scenario_k, "l": scenario_l}
 
 
 def exercise(browser: str | None, font: str | None, letters: list[str]) -> None:

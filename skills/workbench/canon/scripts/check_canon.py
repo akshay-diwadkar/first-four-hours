@@ -44,12 +44,20 @@ CHANGED_DIGEST_MESSAGE = (
 )
 RULE_MESSAGE = '{path}: entry {n} must state a rule, then "Rejected: alternative", then "Reason: why"'
 MOTION_MESSAGE = (
-    "System > Motion: entry {n} may state Duration:, Delay:, and Easing: only once each, "
-    "each followed by its value in backticks, Duration and Delay as <number>ms"
+    "System > Motion: entry {n} may state Duration:, Delay:, Easing:, and Scroll range: only once each, "
+    "each followed by its value in backticks, Duration and Delay as <number>ms, and Scroll range, "
+    "never beside Duration or Delay, as two ends such as entry 0% cover 40%, or 0% 100%"
 )
-TIMING_LABEL_RE = re.compile(r"(Duration|Delay|Easing):")
+TIMING_LABEL_RE = re.compile(r"(Duration|Delay|Easing|Scroll range):")
 TIMING_VALUE_RE = re.compile(r" *`([^`]*)`")
 TIMING_MS_RE = re.compile(r"\d+(?:\.\d+)?ms")
+DECIMAL = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
+# One end of a scroll range: an optional name, then "calc(<percentage> +|- <px>)" or a single percentage or px.
+RANGE_END = (
+    r"(?:(cover|contain|entry-crossing|exit-crossing|entry|exit|scroll) )?"
+    rf"(?:calc\( ?({DECIMAL})% ([+-]) ({DECIMAL})px ?\)|({DECIMAL})(%|px))"
+)
+SCROLL_RANGE_RE = re.compile(f"{RANGE_END} {RANGE_END}")
 
 Line = tuple[str | None, str | None, str]
 
@@ -102,8 +110,24 @@ def entries(lines: list[str]) -> list[str]:
     return found
 
 
+def scroll_range(text: str) -> list[tuple[str, float, float]] | None:
+    """Return a scroll range's two ends, each a name (empty when bare), a percentage, and px, or None when malformed."""
+    match = SCROLL_RANGE_RE.fullmatch(" ".join(text.lower().split()))
+    if match is None:
+        return None
+    ends: list[tuple[str, float, float]] = []
+    for first in (1, 7):
+        name, percent, sign, px, alone, unit = (match.group(first + at) for at in range(6))
+        if unit is None:
+            ends.append((name or "", float(percent), float(px) if sign == "+" else -float(px)))
+        else:
+            ends.append((name or "", float(alone) if unit == "%" else 0.0, float(alone) if unit == "px" else 0.0))
+    return ends if bool(ends[0][0]) == bool(ends[1][0]) else None
+
+
 def motion_timing(rule_text: str) -> dict[str, str] | None:
-    """Return the Duration, Delay, and Easing a Motion rule states before its first Rejected:, or None when malformed."""
+    """Return the Duration, Delay, Easing, and Scroll range a Motion rule states before its first Rejected:, or None when
+    malformed."""
     text = rule_text.partition("Rejected:")[0]
     found: dict[str, str] = {}
     position = 0
@@ -113,10 +137,18 @@ def motion_timing(rule_text: str) -> dict[str, str] | None:
         if value is None or name in found:
             return None
         stated = value.group(1)
-        if (name == "Easing" and not stated.strip()) or (name != "Easing" and not TIMING_MS_RE.fullmatch(stated)):
+        if name == "Easing":
+            valid = bool(stated.strip())
+        elif name == "Scroll range":
+            valid = scroll_range(stated) is not None
+        else:
+            valid = TIMING_MS_RE.fullmatch(stated) is not None
+        if not valid:
             return None
         found[name] = stated
         position = value.end()
+    if "Scroll range" in found and ("Duration" in found or "Delay" in found):
+        return None
     return found
 
 

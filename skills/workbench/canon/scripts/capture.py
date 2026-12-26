@@ -2,7 +2,7 @@
 """Capture judge-ready images from HTML pages with a local headless Chrome or Edge.
 
 A spec JSON names each page and its viewing context. Per page the command writes a full-page
-screenshot, a screenshot per named state, a timed frame strip per named motion, and an optional PDF,
+screenshot, a screenshot per named state, a frame strip per named motion, and an optional PDF,
 all into a new folder outside the target repository. A page whose spec entry sets `fold` also gets its
 first screen, the viewport before any scroll; `fold` is never a state or motion name.
 
@@ -13,8 +13,26 @@ the state's name on the `<html>` element, so a page styles a state with a rule s
 `html[data-capture-state=open] .panel { ... }`.
 
 Motions are read from the page's running CSS animations and transitions through
-`document.getAnimations()`, captured on a frozen animation timeline; the animation's computed timing,
-never a guess, gives each frame's time.
+`document.getAnimations()`, captured on a frozen animation timeline. A timed motion's strip seeks its
+animation; the computed timing, never a guess, gives each frame's time.
+
+A motion driven by scrolling, one whose animations are on a scroll timeline (`scroll()`, `view()`, a
+named timeline, `ScrollTimeline`, `ViewTimeline`), is captured by really scrolling: its strip holds the
+viewport at six evenly spaced scroll positions in px across the part of its scroll range the page can
+reach, each read from the scroller's start edge. Of several matches, the first whose whole range can be
+reached is captured, else the one with the longest reachable part. It is refused when its matches are
+only partly on a scroll timeline or differ in range or easing, when it has a delay or end delay, a range
+offset that is not a sum of a percentage and px, a paused animation, nothing to scroll, a range of no
+length, or too few px for six positions, when the page moves its own scroll or relays itself out, and
+when no frame shows any part of a matched element. In every other image a view-driven animation shows
+the moment its element is centred, as far as the page can scroll, and any other scroll-driven one shows
+where its scroller stands. Motion that a page's own script drives from scroll events or its own scroll
+library is never captured as scroll-driven, so it can meet no rule that states a scroll range: a script
+that sets styles matches no running animation and is refused, and one that seeks an ordinary animation
+reads as timed.
+
+An entry with `reduced_motion` true is rendered, in every image, as someone who prefers reduced motion
+sees it; any other entry is rendered with no preference, whatever the host is set to.
 Any text glyph rendered in a face not loaded from a font file fails the capture; fonts are also checked
 in states and under print media at the PDF's page size, and every face a requested PDF names, page-margin text included, must be one the page loads from a font file.
 An image past 16384 px, a negative delay, or a motion too short to sample fails the capture.
@@ -164,12 +182,91 @@ PAGE_HELPERS = r"""
   const held = { all: [], matched: [] };
   const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
   const finite = (a) => !!a.effect && Number.isFinite(a.effect.getComputedTiming().endTime);
+  const scrolled = (a) => typeof ScrollTimeline === 'function' && a.timeline instanceof ScrollTimeline;
+  const percent = (value) => typeof value === 'number' ? value : value.to('percent').value;
+  const viewport = (el) => el === document.scrollingElement;
+  // The physical axis a scroll timeline runs along in its scroller.
+  const axisOf = (timeline) => {
+    if (timeline.axis === 'x' || timeline.axis === 'y') { return timeline.axis; }
+    const el = viewport(timeline.source) ? document.documentElement : timeline.source;
+    const flat = getComputedStyle(el).writingMode === 'horizontal-tb';
+    return (timeline.axis === 'inline') === flat ? 'x' : 'y';
+  };
+  const maximum = (timeline) => {
+    const el = timeline.source;
+    if (!el) { return 0; }
+    return axisOf(timeline) === 'x' ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+  };
+  // The scroll offsets in px at a timeline's 0% and 100%.
+  const offsets = (timeline) => {
+    if (!(timeline instanceof ViewTimeline)) { return [0, maximum(timeline)]; }
+    const { startOffset: low, endOffset: high } = timeline;
+    return low && high ? [low.to('px').value, high.to('px').value] : null;
+  };
+  // At rest a view timeline is held with its element centred, as far as the scroller reaches; any other scroll timeline
+  // runs on. One already paused, or with nowhere to go, is left as it is.
+  const rest = (a) => {
+    const timeline = a.timeline;
+    if (!(timeline instanceof ViewTimeline)) { return; }
+    const span = offsets(timeline);
+    if (a.startTime === null || span === null || timeline.currentTime === null || span[0] === span[1]) { return; }
+    const at = (offset) => (offset - span[0]) / (span[1] - span[0]) * 100;
+    const low = at(0);
+    const high = at(maximum(timeline));
+    if (!(high > low)) { return; }
+    const from = percent(a.startTime);
+    a.pause();
+    a.currentTime = CSS.percent(Math.min(high, Math.max(low, 50)) - from);
+  };
+  const centre = (el) => {
+    if (el && !viewport(el)) { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }
+  };
+  // One end of an animation's range as its name, percentage and px; null when the offset is no sum of the two.
+  const rangeEnd = (value, normal) => {
+    if (value === 'normal') { return ['cover', normal, 0]; }
+    const parts = { percent: 0, px: 0 };
+    try {
+      for (const term of value.offset.toSum('percent', 'px').values) { parts[term.unit] += term.value; }
+    } catch (error) {
+      return null;
+    }
+    return [!value.rangeName || value.rangeName === 'none' ? 'cover' : value.rangeName, parts.percent, parts.px];
+  };
+  // Holds the timed animations not held yet, leaving every scroll-driven one running.
+  const holdTimed = () => {
+    const fresh = document.getAnimations().filter((a) => !scrolled(a) && !held.timed.has(a));
+    for (const a of fresh) { held.timed.add(a); a.pause(); }
+    for (const a of fresh) {
+      if (!a.effect) { continue; }
+      if (finite(a)) { a.finish(); } else { a.currentTime = 0; }
+    }
+  };
+  // Whether any matched element shows in the viewport, past every box that clips it.
+  const shows = () => held.matched.some((a) => {
+    const target = a.effect && a.effect.target;
+    if (!target) { return false; }
+    const r = target.getBoundingClientRect();
+    let left = Math.max(r.left, 0);
+    let top = Math.max(r.top, 0);
+    let right = Math.min(r.right, window.innerWidth);
+    let bottom = Math.min(r.bottom, window.innerHeight);
+    for (let el = target.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') { continue; }
+      const box = el.getBoundingClientRect();
+      left = Math.max(left, box.left);
+      top = Math.max(top, box.top);
+      right = Math.min(right, box.right);
+      bottom = Math.min(bottom, box.bottom);
+    }
+    return right > left && bottom > top;
+  });
   window.__ffhCapture = {
     frames,
     settle() {
       for (const a of document.getAnimations()) {
         if (!a.effect) { continue; }
-        if (finite(a)) { a.finish(); } else { a.pause(); a.currentTime = 0; }
+        if (scrolled(a)) { rest(a); } else if (finite(a)) { a.finish(); } else { a.pause(); a.currentTime = 0; }
       }
       return true;
     },
@@ -193,14 +290,15 @@ PAGE_HELPERS = r"""
           duration: timing && typeof timing.duration === 'number' && Number.isFinite(timing.duration) ? timing.duration : null,
           easing,
           onDocument: a.timeline === document.timeline,
+          scrolled: scrolled(a),
         };
       });
     },
     prepare() {
-      for (const a of held.all) { a.pause(); }
+      for (const a of held.all) { if (!scrolled(a)) { a.pause(); } }
       for (const a of held.all) {
         if (held.matched.includes(a) || !a.effect) { continue; }
-        if (finite(a)) { a.finish(); } else { a.currentTime = 0; }
+        if (scrolled(a)) { rest(a); } else if (finite(a)) { a.finish(); } else { a.currentTime = 0; }
       }
       return true;
     },
@@ -215,6 +313,55 @@ PAGE_HELPERS = r"""
         box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : b;
       }
       return box;
+    },
+    // What a scroll-driven motion's matches say of their ranges, each with its scroller on screen.
+    measure() {
+      return held.matched.map((a) => {
+        const timeline = a.timeline;
+        centre(timeline.source);
+        const timing = a.effect ? a.effect.getTiming() : null;
+        // An infinite count leaves no length, whatever end time the browser gives it.
+        const endless = !timing || timing.iterations === Infinity;
+        return {
+          delayed: !!timing && (timing.delay !== 0 || timing.endDelay !== 0),
+          range: [rangeEnd(a.rangeStart, 0), rangeEnd(a.rangeEnd, 100)],
+          view: timeline instanceof ViewTimeline,
+          offsets: offsets(timeline),
+          max: maximum(timeline),
+          time: timeline.currentTime === null ? null : percent(timeline.currentTime),
+          start: a.startTime === null ? null : percent(a.startTime),
+          length: endless ? 0 : percent(a.effect.getComputedTiming().endTime),
+        };
+      });
+    },
+    // Makes ready to scroll the chosen match's scroller: on screen, free of snapping, the timed animations held.
+    take(index) {
+      held.chosen = held.matched[index];
+      const timeline = held.chosen.timeline;
+      const source = timeline.source;
+      centre(source);
+      (viewport(source) ? document.documentElement : source).style.setProperty('scroll-snap-type', 'none', 'important');
+      held.side = axisOf(timeline) === 'x' ? 'left' : 'top';
+      // A scroller that counts back from its start edge takes a negative offset; any other stays at 0.
+      source.scrollTo({ [held.side]: -1e7, behavior: 'instant' });
+      held.sign = (held.side === 'left' ? source.scrollLeft : source.scrollTop) < 0 ? -1 : 1;
+      held.timed = new Set();
+      holdTimed();
+      return true;
+    },
+    // Scrolls to a distance from the start edge, then says where the timeline and the page stand.
+    async go(position) {
+      const timeline = held.chosen.timeline;
+      timeline.source.scrollTo({ [held.side]: held.sign * position, behavior: 'instant' });
+      await frames();
+      holdTimed();
+      await frames();
+      return {
+        time: timeline.currentTime === null ? null : percent(timeline.currentTime),
+        x: window.scrollX,
+        y: window.scrollY,
+        shows: shows(),
+      };
     },
   };
   return true;
@@ -1195,6 +1342,7 @@ class Entry:
     pdf: bool = False
     fold: bool = False
     blank: list[str] = field(default_factory=list)
+    reduced_motion: bool = False
 
 
 def number(value: float) -> int | float:
@@ -1204,6 +1352,21 @@ def number(value: float) -> int | float:
 
 def is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def canonical_range(ends: list[list[Any]], view: bool) -> str:
+    """A scroll range as a Motion rule writes it: two ends, each named on a view timeline and bare on any other."""
+    written: list[str] = []
+    for name, percent, px in ends:
+        percent, px = number(percent), number(px)
+        if percent and px:
+            offset = f"calc({percent}% {'-' if px < 0 else '+'} {abs(px)}px)"
+        elif px:
+            offset = f"{px}px"
+        else:
+            offset = f"{percent}%"
+        written.append(f"{name} {offset}" if view else offset)
+    return " ".join(written)
 
 
 def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
@@ -1229,7 +1392,8 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
         if not isinstance(raw, dict):
             problems.append(f"{where} must be an object")
             continue
-        for key in sorted(set(raw) - {"id", "page", "width", "height", "states", "motions", "pdf", "fold", "blank"}):
+        for key in sorted(set(raw) - {"id", "page", "width", "height", "states", "motions", "pdf", "fold", "blank",
+                                      "reduced_motion"}):
             problems.append(f"{where} has unknown key {key!r}")
         for key in ("id", "page", "width", "height"):
             if key not in raw:
@@ -1328,8 +1492,13 @@ def parse_spec(spec: Path) -> tuple[list[Entry], list[str]]:
         if not isinstance(blank, list) or not all(isinstance(item, str) and item for item in blank):
             problems.append(f"{label}.blank must be a list of canvas names")
             blank = []
+        reduced_motion = raw.get("reduced_motion", False)
+        if not isinstance(reduced_motion, bool):
+            problems.append(f"{label}.reduced_motion must be true or false")
+            reduced_motion = False
         if isinstance(ident, str) and page is not None and len(sizes) == 2:
-            entries.append(Entry(ident, page, sizes["width"], sizes["height"], states, motions, pdf, fold, blank))
+            entries.append(Entry(ident, page, sizes["width"], sizes["height"], states, motions, pdf, fold, blank,
+                                 reduced_motion))
     return entries, problems
 
 
@@ -4428,6 +4597,7 @@ class Capturer:
         self.page.call("Emulation.setDeviceMetricsOverride",
                        {"width": entry.width, "height": entry.height, "deviceScaleFactor": 1, "mobile": False})
         self.window = (entry.width, entry.height)
+        self.emulate(entry, "")  # before the page loads, since a page may read it only once
         self.page.helpers = PAGE_HELPERS
         try:
             self.page.navigate(entry.page.as_uri())
@@ -4437,6 +4607,16 @@ class Capturer:
             self.places = {backend: at for at, backend in enumerate(self.canvas_backends())}
         finally:
             self.page.helpers = None
+
+    def emulate(self, entry: Entry, media: str, undo: bool = False) -> None:
+        """Emulate the media, "" for the screen, together with the entry's motion preference, since each such call drops
+        what the last one set. With `undo`, a failure does not replace the error being reported."""
+        preference = "reduce" if entry.reduced_motion else "no-preference"
+        params = {"media": media, "features": [{"name": "prefers-reduced-motion", "value": preference}]}
+        if undo:
+            self.restore("Emulation.setEmulatedMedia", params)
+        else:
+            self.page.call("Emulation.setEmulatedMedia", params)
 
     def frames(self) -> None:
         self.page.evaluate("window.__ffhCapture.frames()")
@@ -4738,19 +4918,20 @@ class Capturer:
                             "capture it again")
 
     def keep(self, entry: Entry, file: str, where: str, piece: tuple[int, int, int, int], area: Callable[[], Box],
-             forms: tuple[Callable[[], Any], ...] = (lambda: None,), back: Callable[[], Any] = lambda: None) -> bytes:
+             forms: tuple[Callable[[], Any], ...] = (lambda: None,), back: Callable[[], Any] = lambda: None,
+             beyond: bool = True) -> bytes:
         """The picture to keep of a page with a judged canvas. One that disturbed the page is thrown away: the canvases
         are made sure of again in each of the `forms`, `back` puts the page as it was, and it is taken again."""
         for taken in range(1, ART_PICTURES + 1):
             back()
             before = self.disturbed
-            data = self.art_shot(entry, file, *piece)
+            data = self.art_shot(entry, file, *piece, beyond)
             if self.disturbed == before:
                 return data
             if taken < ART_PICTURES:
                 for form in forms:
                     form()
-                    self.make_sure(entry, file, where, area, True)
+                    self.make_sure(entry, file, where, area, beyond)
         raise self.unsettled(entry, where)
 
     def check_fonts(self, label: str) -> None:
@@ -4821,7 +5002,7 @@ class Capturer:
         self.page.evaluate(LOAD_FACES)
         self.ready()
         try:
-            self.page.call("Emulation.setEmulatedMedia", {"media": "print"})
+            self.emulate(entry, "print")
             self.page.call("Emulation.setDeviceMetricsOverride",
                            {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
             self.ready()
@@ -4842,7 +5023,7 @@ class Capturer:
                                              end=ends[area])
             self.report(entry, " in print", faults)
         finally:
-            self.restore("Emulation.setEmulatedMedia", {"media": ""})
+            self.emulate(entry, "", undo=True)
 
     def image(self, where: str, make: Callable[[bool], None]) -> None:
         """Make one image; where a canvas of it is refused, make it once more, from a fresh load and with a quiet start.
@@ -4930,6 +5111,11 @@ class Capturer:
         found = self.page.evaluate(f"window.__ffhCapture.match({json.dumps(motion.animation)})")
         if not found:
             raise EntryProblem(f"{entry.ident}: motion {motion.name} matches no running animation named {motion.animation}")
+        if any(item["scrolled"] for item in found):
+            if not all(item["scrolled"] for item in found):
+                raise EntryProblem(f"{entry.ident}: motion {motion.name} matches both timed and scroll-driven animations")
+            self.capture_scroll(entry, motion, [item["easing"] for item in found], again)
+            return
         first = found[0]
         for item in found:
             if item["easing"] is None:
@@ -4996,32 +5182,115 @@ class Capturer:
                 frames.append(self.shot(entry, file, left, top, width, height))
         easing = str(first["easing"])
         header = f"{motion.name} · duration {number(duration)} ms · delay {number(delay)} ms · easing {easing}"
-        strip = self.strip(entry, file, header, frames, frames_ms, width, height)
+        strip = self.strip(entry, file, header, frames, [f"{moment} ms" for moment in frames_ms], width, height)
         name = self.write(file, strip)
         self.captures.append({"id": entry.ident, "kind": "motion", "file": name, "motion": motion.name,
                               "frames_ms": frames_ms, "duration_ms": number(duration), "delay_ms": number(delay),
                               "easing": easing})
 
-    def strip(self, entry: Entry, file: str, header: str, frames: list[bytes], frames_ms: list[int | float],
-              width: int, height: int) -> bytes:
+    def capture_scroll(self, entry: Entry, motion: Motion, easings: list[str | None], again: bool) -> None:
+        """The strip of a motion whose animations are all on scroll timelines, made by scrolling its scroller."""
+        label = f"{entry.ident}: motion {motion.name}"
+        if None in easings:
+            raise EntryProblem(f"{label} has differing keyframe easings in one animation")
+        ranges: list[str] = []
+        spans: list[tuple[float, float]] = []  # each match's range in px of scroll
+        measured = self.page.evaluate("window.__ffhCapture.measure()")
+        for item in measured:
+            if item["delayed"]:
+                raise EntryProblem(f"{label} has a delay or end delay, which a scroll range cannot carry; "
+                                   "state it in animation-range")
+            if None in item["range"]:
+                raise EntryProblem(f"{label} has a range offset that is not a sum of a percentage and px")
+            if item["time"] is None or item["offsets"] is None or item["max"] <= 0:
+                raise EntryProblem(f"{label} has a timeline with nothing to scroll")
+            if item["start"] is None:
+                raise EntryProblem(f"{label} is paused, so it does not follow the scroll")
+            low, high = item["offsets"]
+            start, end = (low + share / 100 * (high - low) for share in (item["start"], item["start"] + item["length"]))
+            if not number(end) > number(start):
+                raise EntryProblem(f"{label} has a scroll range of no length")
+            ranges.append(canonical_range(item["range"], item["view"]))
+            spans.append((start, end))
+        if len(set(zip(ranges, easings))) > 1:
+            raise EntryProblem(f"{label} matches animations that differ in scroll range or easing")
+
+        def reachable(index: int) -> float:
+            start, end = spans[index]
+            return max(0.0, min(end, measured[index]["max"]) - max(start, 0.0))
+
+        whole = (index for index, (start, end) in enumerate(spans)
+                 if number(start) >= 0 and number(end) <= measured[index]["max"])
+        chosen = next(whole, None)
+        if chosen is None:
+            chosen = max(range(len(spans)), key=reachable)
+        start, end = spans[chosen]
+        first, last = (min(max(edge, 0.0), float(measured[chosen]["max"])) for edge in (start, end))
+        positions = [round(first + (last - first) * index / FRAME_COUNT) for index in range(FRAME_COUNT + 1)]
+        if any(later <= earlier for earlier, later in zip(positions, positions[1:])):
+            raise EntryProblem(f"{label} can scroll through too little of its range for six distinct positions")
+        low, high = measured[chosen]["offsets"]
+        self.page.evaluate(f"window.__ffhCapture.take({chosen})")
+        shown: dict[int, bool] = {}  # by position, whether a matched element shows there
+
+        def go(position: int) -> tuple[int, int]:
+            at = self.page.evaluate(f"window.__ffhCapture.go({position})")
+            stands = None if at["time"] is None else low + at["time"] / 100 * (high - low)
+            if stands is None or abs(stands - position) > 1:
+                raise EntryProblem(f"{label} asked for {position} px of scroll and its timeline does not stand there; "
+                                   "the page moves its own scroll or lays itself out anew")
+            shown[position] = at["shows"]
+            return round(at["x"]), round(at["y"])
+
+        def area() -> Box:
+            x, y = self.page.evaluate("[Math.round(window.scrollX), Math.round(window.scrollY)]")
+            return (x, y, x + entry.width, y + entry.height)
+
+        file = f"{entry.ident}--{motion.name}.png"
+        where = f" in motion {motion.name}"
+        # Every position is a form: a canvas may show only in the middle ones.
+        forms = tuple(partial(go, position) for position in positions)
+        judged = self.wait_for_art(entry, where, file, area, beyond=False, forms=forms, quiet=again)
+        frames: list[bytes] = []
+        for position in positions:
+            piece = (*go(position), entry.width, entry.height)
+            if judged:
+                frames.append(self.keep(entry, file, where, piece, area, forms, back=partial(go, position), beyond=False))
+            else:
+                frames.append(self.shot(entry, file, *piece, beyond=False))
+        if not any(shown.values()):
+            raise EntryProblem(f"{label} shows no part of a matched element in any frame")
+        easing, written = str(easings[0]), ranges[0]
+        header = f"{motion.name} · scroll range {written} · {number(start)} px to {number(end)} px · easing {easing}"
+        captions = [f"{position} px" for position in positions]
+        strip = self.strip(entry, file, header, frames, captions, entry.width, entry.height, wrap=True)
+        name = self.write(file, strip)
+        self.captures.append({"id": entry.ident, "kind": "motion", "file": name, "motion": motion.name,
+                              "frames_px": positions, "scroll_range": written, "easing": easing})
+
+    def strip(self, entry: Entry, file: str, header: str, frames: list[bytes], captions: list[str],
+              width: int, height: int, wrap: bool = False) -> bytes:
+        """The frames in order in one row; with `wrap`, in rows of as many as fit where one row would be too wide."""
         self.strips += 1
         folder = self.temp / f"strip-{self.strips}"
         folder.mkdir()
         figures = []
-        for index, (frame, moment) in enumerate(zip(frames, frames_ms)):
+        for index, (frame, caption) in enumerate(zip(frames, captions)):
             (folder / f"frame-{index}.png").write_bytes(frame)
-            figures.append(f'<figure><img src="frame-{index}.png" alt=""><figcaption>{moment} ms</figcaption></figure>')
-        row = len(frames) * width + (len(frames) - 1) * GAP
+            figures.append(f'<figure><img src="frame-{index}.png" alt=""><figcaption>{caption}</figcaption></figure>')
+        across = max(1, min(len(frames), (MAX_IMAGE - GAP) // (width + GAP))) if wrap else len(frames)
+        row = across * width + (across - 1) * GAP
+        rows = "".join(f'<div class="row">{"".join(figures[at:at + across])}</div>' for at in range(0, len(figures), across))
         page = (
             '<!doctype html><html><head><meta charset="utf-8"><style>'
             "html,body{margin:0;background:#fff;color:#000}"
             f'body{{box-sizing:content-box;width:max-content;min-width:{row}px;padding:{GAP}px;font:16px/24px "Segoe UI",Arial,sans-serif}}'
             f"h1{{font:inherit;font-weight:600;margin:0 0 {GAP}px;white-space:nowrap}}"
-            f".row{{display:flex;gap:{GAP}px}}"
+            f".row{{display:flex;gap:{GAP}px}}.row+.row{{margin-top:{GAP}px}}"
             f"figure{{margin:0;width:{width}px}}"
             f"img{{display:block;width:{width}px;height:{height}px}}"
             "figcaption{margin-top:8px;height:24px}"
-            f'</style></head><body><h1>{html.escape(header)}</h1><div class="row">{"".join(figures)}</div></body></html>'
+            f'</style></head><body><h1>{html.escape(header)}</h1>{rows}</body></html>'
         )
         path = folder / "strip.html"
         path.write_text(page, encoding="utf-8", newline="\n")
@@ -5078,12 +5347,12 @@ class Capturer:
             width, height = self.page_size(entry, data)
             self.page.call("Emulation.setDeviceMetricsOverride",
                            {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
-            self.page.call("Emulation.setEmulatedMedia", {"media": "print"})
+            self.emulate(entry, "print")
             self.ready()
             self.check_fonts(f"{entry.ident} in print")
             self.check_pdf_faces(entry, data)
         finally:
-            self.restore("Emulation.setEmulatedMedia", {"media": ""})
+            self.emulate(entry, "", undo=True)
             self.restore("Emulation.setDeviceMetricsOverride",
                          {"width": entry.width, "height": entry.height, "deviceScaleFactor": 1, "mobile": False})
         name = self.write(f"{entry.ident}.pdf", data)
@@ -5108,7 +5377,7 @@ class Capturer:
         """Print once to learn the page's size, then wait for art in print media at that size, and stay in that form."""
         width, height = self.page_size(entry, self.print_pdf())
         # The media first, so that a canvas only print shows has a width when the page hears of the new size.
-        self.page.call("Emulation.setEmulatedMedia", {"media": "print"})
+        self.emulate(entry, "print")
         self.page.call("Emulation.setDeviceMetricsOverride",
                        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
         self.window = (width, height)
@@ -5122,6 +5391,7 @@ class Capturer:
 
     def entry(self, entry: Entry) -> None:
         self.shown, self.hidden = set(), {}
+        earlier = len(self.captures)
         self.image("", partial(self.look, entry))
         if entry.fold:
             self.image(" in the first screen", partial(self.fold, entry))
@@ -5131,6 +5401,9 @@ class Capturer:
             self.motion(entry, motion)
         if entry.pdf:
             self.image(" in print", partial(self.pdf, entry))
+        if entry.reduced_motion:
+            for item in self.captures[earlier:]:
+                item["reduced_motion"] = True
         covered = dict.fromkeys(name for place, name in sorted(self.hidden.items()) if place not in self.shown)
         if covered:
             raise EntryProblem(f"{entry.ident}: canvas {', '.join(covered)} is covered in every image that should show it; "

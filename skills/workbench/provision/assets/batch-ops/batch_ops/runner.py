@@ -717,9 +717,10 @@ async def run_commands(
     semaphore = asyncio.Semaphore(max(1, min(int(parallel), 16)))
 
     async def guarded(req: RunRequest) -> _Executed:
-        if deadline - time.monotonic() <= 0:
-            return _blank(req, "skipped", "batch deadline reached before start")
         async with semaphore:
+            # Checked after the wait for a slot: a command queued behind a slow one must not start late.
+            if deadline - time.monotonic() <= 0:
+                return _blank(req, "skipped", "batch deadline reached before start")
             return await _run_one(req, root=root_p, deadline=deadline)
 
     if not fail_fast:

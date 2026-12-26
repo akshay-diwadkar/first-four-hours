@@ -718,6 +718,18 @@ def test_batch_ops_stdio_session(tmp_path, monkeypatch):
                                label="rb_slow", timeout=2)])
     assert slow.status == "timeout" and "partial" in alias_text("rb_slow")
 
+    # A command whose turn comes after the batch deadline is skipped, never started: its marker file stays absent.
+    started_late = tmp_path / "started_late.txt"
+    queued = [parse_run_spec(spec, index) for index, spec in enumerate([
+        py("import time; time.sleep(30)", timeout=1),
+        py(f"open({str(started_late)!r}, 'w').close()", timeout=1),
+    ], start=1)]
+    overran, queued_late = asyncio.run(run_commands(
+        queued, root=alias_root, tracker=BudgetTracker(Budget(time_s=1)), artifacts=alias_store, parallel=1))
+    assert overran.status == "timeout"
+    assert (queued_late.status, queued_late.message) == ("skipped", "batch deadline reached before start")
+    assert not started_late.exists()
+
     # g. an abandoned read binds nothing, then or later.
     read_labelled(rb_grep)
     assert "needle_token here" in alias_text("rb_grep")

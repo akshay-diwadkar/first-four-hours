@@ -313,11 +313,14 @@ PAGE_HELPERS = r"""
         if (style.display === 'contents') { continue; }
         if (style.display === 'inline' && !(up instanceof SVGElement)) {
           // Chrome lets a filter or backdrop filter, or a will-change naming one, make an inline box hold a fixed or
-          // absolute descendant, though it ignores the other signals of `holds` on one.
+          // absolute descendant, though it ignores the other signals of `holds` on one. A will-change naming position
+          // holds an absolute one, as a position other than static does.
           const filtered = (value) => value !== 'none' && value !== '';
+          const willChange = style.willChange.split(/[\s,]+/);
           const lifts = filtered(style.filter) || filtered(style.backdropFilter)
-            || style.willChange.split(/[\s,]+/).some((name) => name === 'filter' || name === 'backdrop-filter');
-          if (((escape === 'fixed' || escape === 'absolute') && lifts) || (escape !== 'fixed' && style.position !== 'static')) {
+            || willChange.some((name) => name === 'filter' || name === 'backdrop-filter');
+          const placed = style.position !== 'static' || willChange.includes('position');
+          if (((escape === 'fixed' || escape === 'absolute') && lifts) || (escape !== 'fixed' && placed)) {
             escape = style.position;
           }
           continue;

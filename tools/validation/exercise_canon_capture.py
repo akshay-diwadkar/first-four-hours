@@ -1232,6 +1232,8 @@ PAGE_SMOKED = scroll_page("smoked", f"#clip{{height:0;overflow:clip}}\n#hold{{ba
 PAGE_PRIMED = scroll_page("primed", f"#clip{{height:0;overflow:clip}}\n#hold{{will-change:filter}}\n"
                           f"#box{{position:fixed;top:0;{SCROLLED}}}", HELD)
 PAGE_MISTED = scroll_page("misted", f"#clip{{height:0;overflow:clip}}\n#hold{{will-change:backdrop-filter}}\n#box{{top:0;{SCROLLED}}}", HELD)
+# A will-change naming position makes a static span the containing block of an absolute box, as position: relative does.
+PAGE_POISED = scroll_page("poised", f"#clip{{height:0;overflow:clip}}\n#hold{{will-change:position}}\n#box{{top:0;{SCROLLED}}}", HELD)
 PAGE_TWISTED = scroll_page("twisted", f"#clip{{height:0;overflow:clip}}\n#hold{{transform:translateX(0)}}\n"
                            f"#box{{position:fixed;top:0;{SCROLLED}}}", HELD)
 # Red blocks, blue and on a page half the size for someone who prefers reduced motion: by the style sheet, and by a
@@ -1452,7 +1454,7 @@ def write_pages(temp: Path, font: Path) -> Path:
                         ("spilled", PAGE_SPILLED), ("rotated", PAGE_ROTATED), ("spanned", PAGE_SPANNED),
                         ("sealed", PAGE_SEALED), ("slipped", PAGE_SLIPPED), ("floated", PAGE_FLOATED),
                         ("blurred", PAGE_BLURRED), ("smoked", PAGE_SMOKED), ("primed", PAGE_PRIMED), ("misted", PAGE_MISTED),
-                        ("twisted", PAGE_TWISTED)):
+                        ("twisted", PAGE_TWISTED), ("poised", PAGE_POISED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -2104,7 +2106,7 @@ def scenario_l(temp: Path, browser: str | None) -> None:
                    entry_of("floated", **scroll_motion("slide")), entry_of("twisted", **scroll_motion("slide"))]),
         ("barred", [entry_of(ident, **scroll_motion("slide")) for ident in (
             "hidden", "trapped", "inset", "cushioned", "spilled", "rotated", "spanned", "sealed", "blurred", "smoked",
-            "primed", "misted")]),
+            "primed", "misted", "poised")]),
     )]
     # Side by side: a canvas cleared for good is waited for at each of its positions, twice.
     with ThreadPoolExecutor(max_workers=len(specs)) as pool:
@@ -2213,7 +2215,8 @@ def scenario_l(temp: Path, browser: str | None) -> None:
         ("hidden", shows_no_part), ("trapped", shows_no_part), ("inset", "has a view timeline inset of "),
         ("cushioned", "has a view timeline inset of "), ("spilled", shows_no_part), ("rotated", shows_no_part),
         ("spanned", shows_no_part), ("sealed", shows_no_part),
-        ("blurred", shows_no_part), ("smoked", shows_no_part), ("primed", shows_no_part), ("misted", shows_no_part))]
+        ("blurred", shows_no_part), ("smoked", shows_no_part), ("primed", shows_no_part), ("misted", shows_no_part),
+        ("poised", shows_no_part))]
     require(code == 3 and len(lines) == len(wanted_lines) and all(line.startswith(want) for line, want in zip(lines, wanted_lines)),
             f"L: barred: exit {code}, lines {lines}")
     require(not out.exists(), f"L: {out} exists")

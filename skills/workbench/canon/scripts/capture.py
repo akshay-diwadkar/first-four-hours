@@ -291,7 +291,7 @@ PAGE_HELPERS = r"""
   // Whether a static box is the containing block of a fixed or absolute descendant.
   const holds = (style) => {
     const none = (value) => value === 'none' || value === '';
-    return !none(style.transform) || !none(style.translate) || !none(style.scale) || !none(style.perspective)
+    return !none(style.transform) || !none(style.translate) || !none(style.rotate) || !none(style.scale) || !none(style.perspective)
       || !none(style.filter) || !none(style.backdropFilter) || style.transformStyle === 'preserve-3d'
       || !none(style.offsetPath) || /\b(paint|layout|strict|content)\b/.test(style.contain)
       || style.willChange.split(/[\s,]+/).some((name) => ['transform', 'translate', 'rotate', 'scale', 'perspective',
@@ -310,10 +310,14 @@ PAGE_HELPERS = r"""
       let escape = getComputedStyle(el).position;
       for (let up = el.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
         const style = getComputedStyle(up);
-        if (style.display === 'contents' || (style.display === 'inline' && !(up instanceof SVGElement))) { continue; }
+        if (style.display === 'contents') { continue; }
+        if (style.display === 'inline' && !(up instanceof SVGElement)) {
+          if (escape !== 'fixed' && style.position !== 'static') { escape = style.position; }
+          continue;
+        }
         if (escape === 'fixed' && !holds(style)) { continue; }
         if (escape === 'absolute' && style.position === 'static' && !holds(style)) { continue; }
-        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') {
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible' || /\b(paint|strict|content)\b/.test(style.contain)) {
           const box = up.getBoundingClientRect();
           left = Math.max(left, box.left);
           top = Math.max(top, box.top);

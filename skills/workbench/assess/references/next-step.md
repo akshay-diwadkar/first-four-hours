@@ -7,7 +7,7 @@ Read this when findings or follow-ups remain. A `blocked` review has not ended: 
 3. **Settled fix.** The required truth allows one outcome, and restoring it needs no user choice and changes no requirement, public interface, or stored format. Offer a direct repair, then a re-assessment.
 4. **Anything else.** Offer `blueprint` from the assessment, then `construct`.
 
-When `P0` to `P2` findings fit different cases, offer the earliest and name the others with their case, so one re-assessment follows every repair: a prompt then ends with the next finding's step instead of `assess`. When `blueprint` comes last, its prompt names only the findings left to plan and says to end the `construct` prompt with that re-assessment. A `P3` beside them joins a repair only when the same edit fixes it; the rest wait for case 1.
+When `P0` to `P2` findings fit different cases, offer the earliest. Each step's prompt lists the later findings and cases in order and ends with the next one's step, carrying the rest; only the last ends with `assess`. A `blueprint` prompt plans only its own findings and has `construct` end so; a repair returning to `blueprint` keeps the list; a later direct repair follows [Direct repair](#direct-repair). A `P3` beside them joins a repair only when the same edit fixes it; the rest wait for case 1.
 
 ## Direct repair
 

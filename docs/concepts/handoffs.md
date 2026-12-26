@@ -25,7 +25,7 @@ A skill that hands work to another seals it in its own folder under `.first-four
 
 `/charter`'s `charter.md` is not sealed: it is a living definition revised in place, and the project's authority until `/charter` publishes it as a GitHub issue. After a verified publication the issue owns the definition and the file points to it.
 
-Deliverables you asked for are not handoffs and stay committable: `/ticket`'s local work-item store and the Learning skills' files under `.learning/<subject>/`. `/construct` and `/reason` write no artifact, and `/pr` writes its draft outside the repository.
+The hub canon makes for you under .first-four-hours/canon/ is ignored in the same way but hands nothing on: it is a page for you to look at. Deliverables you asked for are not handoffs and stay committable: `/ticket`'s local work-item store and the Learning skills' files under `.learning/<subject>/`. `/construct` and `/reason` write no artifact, and `/pr` writes its draft outside the repository.
 
 ## Project definition
 

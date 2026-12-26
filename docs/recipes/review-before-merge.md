@@ -2,7 +2,7 @@
 
 The tests are green. The description says complete. The reviewer has twenty minutes before the weekend. Bad merges often happen that way: not through carelessness, but through trust in the wrong signals.
 
-Review churn comes from reviews that skim the diff, or from fixes made straight from review comments that quietly reopen decisions. `/assess` checks the exact change against what it was supposed to do and reports every material defect it finds. Fixes go through a new plan instead of a direct edit.
+Review churn comes from reviews that skim the diff, or from fixes made straight from review comments that quietly reopen decisions. `/assess` checks the exact change against what it was supposed to do and reports every material defect it finds. A fix that still needs a decision goes through a new plan; a settled one is repaired directly, starting from a failing test.
 
 "Done" is the agent's own account, so the check has to come from outside the context that wrote the code. A test that a sealed `/blueprint` plan declares as a new regression must fail on today's code and pass after the change, `/construct` reports each check it ran and whether its output met the expected result, and an incomplete check is never a pass. `/assess` reviews against the requirement and the base behavior, in a fresh context when the same agent wrote the change. "Show me the output", "run the tests yourself", and "review the diff, not the summary" are right, but they work only while someone remembers to say them.
 
@@ -24,7 +24,7 @@ Review churn comes from reviews that skim the diff, or from fixes made straight 
 
 1. Start `/assess` on the branch, naming the authority (issue, specification, or sealed `/blueprint` plan) and the base.
 2. Read the result: `clear`, `findings`, or `blocked`, and any follow-ups. None of them is approval to merge.
-3. For `findings`, plan the fixes with a new `/blueprint` from `assessment.md`, and carry them out with a fresh `/construct`. When every finding is P3, you may file them, with any follow-ups, using `/ticket` instead.
+3. For `findings`, take the next step the report offers. When every finding is P3, the review ends: file them, with any follow-ups, using `/ticket`, or have them repaired directly, and skip step 4. When a P0 to P2 finding is in something an earlier repair changed, decide whether to narrow it, replace its approach, or accept the limit. Otherwise a settled fix is repaired directly in a fresh session. Anything else gets a new `/blueprint` from `assessment.md` and a fresh `/construct`.
 4. Run `/assess` again on the reworked branch. When the re-review finds defects, it covers only the rework, and its report names the head the earlier assessment reviewed; before it returns clear, a fresh reviewer checks the whole change again. A re-review raises new problems in code the rework did not touch only at P2 or worse, and lists smaller ones as follow-ups.
 5. Open the pull request with `/pr`. It shows you the exact text and opens the pull request only after your yes. Merging stays yours.
 
@@ -74,7 +74,7 @@ It is Friday afternoon. Checkout engineer Mateo Rojas's branch adds shareable sh
 - Required truth: existing lists keep working and stay private.
 ```
 
-`/assess` kept going after the first finding. The second never shows up in tests, because the test database starts with no lists. A five-minute approval would have let any customer read anyone's list, and sent everyone with a saved list to an error page.
+`/assess` kept going after the first finding. The second never shows up in tests, because the test database starts with no lists. A five-minute approval would have let any customer read anyone's list, and sent everyone with a saved list to an error page. The second fix changes how lists are stored, so it needs a plan. The report offers a direct repair for the first and names the plan for the second; Yuki chooses one plan for both instead.
 
 ```text
 /blueprint : Plan fixes for the findings in .first-four-hours/assessments/shared-lists/assessment.md.
@@ -107,7 +107,7 @@ Customers can share a shopping list by link. Only the owner and people holding t
 
 ## You are done when
 
-`/assess` returns `clear` for the final revision of the branch, which means no material defect beyond any follow-ups was found after sufficient examination across the whole change, and you have decided to merge.
+`/assess` returns `clear` for the final revision of the branch, which means no material defect beyond any follow-ups was found after sufficient examination across the whole change, and you have decided to merge. A review that ends with only P3 findings is done too, once you have filed or fixed them.
 
 ## If it goes wrong
 

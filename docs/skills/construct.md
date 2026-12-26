@@ -50,7 +50,7 @@ Your worktree with the change applied, and a report of the instructions, proof r
 
 ## Related skills
 
-Fix review findings the same way: plan the fix with a new `/blueprint` and apply it with a fresh `/construct`, so the planner keeps every decision. See [How skills hand work to each other](../concepts/handoffs.md).
+Fix review findings that still need a decision the same way: plan the fix with a new `/blueprint` and apply it with a fresh `/construct`, so the planner keeps every decision. See [How skills hand work to each other](../concepts/handoffs.md).
 
 ## Source
 

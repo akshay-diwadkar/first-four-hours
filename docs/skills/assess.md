@@ -9,7 +9,7 @@
 
 ## When to use something else
 
-- To fix what `/assess` finds, plan the fix with [`/blueprint`](blueprint.md) and apply it with [`/construct`](construct.md). `/assess` never edits code.
+- To fix what `/assess` finds, follow the next step its report offers; when the fix still needs a decision, plan it with [`/blueprint`](blueprint.md) and apply it with [`/construct`](construct.md). `/assess` never edits code.
 - To investigate a broader defect or risk whose cause is unknown, use [`/diagnose`](diagnose.md).
 - To write the pull request description, use [`/pr`](pr.md).
 
@@ -35,9 +35,20 @@ A sealed `assessment.md` in its own ignored folder `.first-four-hours/assessment
 - `findings`: evidenced material defects, each with its location, the steps that show it going wrong, its consequence, and severity;
 - `blocked`: missing or contradictory authority or evidence prevents a trustworthy result.
 
-A follow-up is a real but smaller defect that `/assess` defers instead of reporting as a finding, each with its consequence: a working rule nobody asked to test whose silent breakage would be below P2, or a P3 a re-review finds in code the rework left untouched. Follow-ups never change the result. The report shows their count, as in `clear` (2 follow-ups). When every finding is P3, or only follow-ups remain, the next step files them with `/ticket`.
+A follow-up is a real but smaller defect that `/assess` defers instead of reporting as a finding, each with its consequence: a working rule nobody asked to test whose silent breakage would be below P2, or a P3 a re-review finds in code the rework left untouched. Follow-ups never change the result. The report shows their count, as in `clear` (2 follow-ups). Unless the result is `blocked`, when every finding is P3, or only follow-ups remain, the review ends there and the next step files them together with `/ticket`.
 
-No result is approval, certification, or permission to merge.
+A `blocked` review has not ended: the report offers what resolves the blocker, then a re-review. Otherwise, when findings or follow-ups remain, it offers the first of these that fits:
+
+1. Only P3 findings or follow-ups: the review ends, and you can file them together with `/ticket`. If you want them fixed now, you get a direct repair with no re-review.
+2. A P0 to P2 finding in something an earlier repair already changed: no further patch. You choose to narrow what it promises, replace its approach, or accept the limit.
+3. A settled fix, with one right outcome, no choice left for you, and no change to a requirement, public interface, or stored format: a direct repair, then a re-review.
+4. Anything else: a new `/blueprint`, then `/construct`.
+
+When serious findings need different routes, one re-review follows the last repair, even when that repair was planned.
+
+A direct repair is a prompt you run in a fresh session. It starts from a failing test, makes the smallest change, runs the required checks, and goes back to `/blueprint` if the fix turns out not to be settled. You can always choose another route; `/assess` tells you once when it costs a plan or review this order would skip.
+
+No result is an approval, a certification, or permission to merge.
 
 When the result is `findings` and the change is a pull request, `/assess` offers to post them there as one comment, so its author can see each defect, the steps that show it, and the truth to restore. It first shows you the exact comment, and posts it only after you say yes; declining posts nothing, and the assessment stays the same either way. The comment names the head commit it reviewed and says it is not an approval or a merge decision. If the pull request has moved to a newer head, `/assess` refuses to post until that head is assessed.
 
@@ -53,13 +64,13 @@ When an evidence-backed risk beyond the change could alter the merge decision, `
 
 **The failure it prevents.** Green checks and a confident description are the most persuasive things in a pull request, and the least informative. Reviews that skim the diff, or trust green checks and the pull request's own description, let through changes that do not do what was asked or that quietly break a caller. `/assess` judges the change against what it was supposed to do (the request, the requirements, the repository's rules, and the behavior on the base branch) with a senior engineer's judgment, and it keeps going after the first defect.
 
-**What it refuses, and why.** It never fixes what it finds, approves, or merges, and it changes nothing on GitHub except a findings comment you confirmed. A reviewer that repairs code is no longer reviewing it, and a fix made straight from a review comment reopens decisions the planner owned. Pull request prose, earlier reviews, and passing tests can raise a concern but never clear one. When the same agent wrote the change, `/assess` hands the review to a fresh-context subagent, or says plainly that only a self-review examined it.
+**What it refuses, and why.** It never fixes what it finds, approves, or merges, and it changes nothing on GitHub except a findings comment you confirmed. A reviewer that repairs code is no longer reviewing it, so it only writes the prompt for a direct repair. It offers one when the fix is settled or you want small findings fixed now, because any other fix made straight from a review comment reopens decisions the planner owned. Pull request prose, earlier reviews, and passing tests can raise a concern but never clear one. When the same agent wrote the change, `/assess` hands the review to a fresh-context subagent, or says plainly that only a self-review examined it.
 
 **Floor and ceiling.** A weaker agent must work out what the change has to do before it reads anyone's claims about it, check every candidate finding against evidence, and disclose what it did not examine. A stronger agent decides how deep to go, judges severity from consequence, and looks at security only where the change touches it. `clear` after a sufficient look is a valid result. The scripts check identity, freshness, and evidence; they never grade the review.
 
 ## Related skills
 
-Findings usually lead to a new `/blueprint` and a fresh `/construct` run. Findings that are all P3, and follow-ups, can go to [`/ticket`](ticket.md) instead. See [How skills hand work to each other](../concepts/handoffs.md).
+A finding with a settled fix leads to a direct repair in a fresh session, and one that still needs a decision to a new `/blueprint` and a fresh `/construct` run. Findings that are all P3, and follow-ups, can go to [`/ticket`](ticket.md) instead. See [How skills hand work to each other](../concepts/handoffs.md).
 
 ## Source
 

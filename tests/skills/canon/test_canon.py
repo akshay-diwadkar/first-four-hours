@@ -298,6 +298,9 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         with_line("Quality-bar: met"),
         with_line("**Quality bar**: met"),
         with_line("Quality bar: yes"),
+        with_line("Quality bar: met, as [home](samples/home.png) shows"),
+        with_line("Quality bar: met\nQuality bar: not required for [home](samples/home.png)"),
+        with_line("[Quality bar: met](samples/home.png)"),
         complete.replace(notes, f"{notes}\n**Quality bar**: Met\n"),
         complete.replace(notes, f"{notes}\n- Quality-bar not required.\n"),
     ):

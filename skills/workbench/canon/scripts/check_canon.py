@@ -104,22 +104,26 @@ def visible_lines(text: str) -> list[Line]:
 def quality_bar_lines(text: str) -> list[str | None]:
     """Return each quality bar line outside the change log, trimmed when well formed and None otherwise.
 
-    Under Samples that is any line or heading opening as one, apart from a sample's link; elsewhere, only a heading, line,
-    or whole bullet that states one of the two values.
+    Under Samples that is any line or heading opening as one, apart from the words inside a sample bullet's link; elsewhere,
+    only a heading, line, or whole bullet that states one of the two values.
     """
     found: list[str | None] = []
     elsewhere: list[str] = []
-    in_bullet = False
+    in_bullet = in_sample = False
     for first, second, third in visible_lines(text):
         heading = first in ("#2", "#3")
         section = first if not heading else third if first == "#3" else None
         read = (second or "") if heading else third
+        wraps = not heading and bool(read.strip()) and read[:1] in (" ", "\t")
         if section in ("Samples", "Change log"):
             in_bullet = False
-            if section == "Samples" and QUALITY_BAR_RE.match(read) and not LINK_RE.search(read):
+            in_sample = not heading and (read.startswith("- ") or (in_sample and wraps))
+            # The letter stands for the link, so text after a link never counts as opening the line.
+            opening = LINK_RE.sub("x", read) if in_sample else read
+            if section == "Samples" and QUALITY_BAR_RE.match(opening):
                 stated = read.strip()
                 found.append(stated if not heading and stated in QUALITY_BAR_LINES else None)
-        elif in_bullet and not heading and read.strip() and read[:1] in (" ", "\t"):
+        elif in_bullet and wraps:
             elsewhere[-1] += " " + read.strip()
         else:
             elsewhere.append(read)

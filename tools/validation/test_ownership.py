@@ -707,8 +707,18 @@ SHARD_ENVIRONMENT = frozenset({
 
 
 def _shard_environment() -> dict[str, str]:
-    """Return the caller's variables that SHARD_ENVIRONMENT keeps, spelled as the caller spelled them."""
-    return {key: value for key, value in os.environ.items() if key.upper() in SHARD_ENVIRONMENT}
+    """Return the caller's variables that SHARD_ENVIRONMENT keeps, spelled as the caller spelled them.
+
+    Git for Windows puts a wrapper on PATH that starts the real git.exe as a second process, half as slow
+    again for each of the suite's launches, so the real one's folder goes first when the wrapper is found.
+    """
+    kept = {key: value for key, value in os.environ.items() if key.upper() in SHARD_ENVIRONMENT}
+    found = Path(shutil.which("git") or "")
+    real = found.parent.parent / "mingw64" / "bin"
+    if os.name == "nt" and found.parent.name.lower() == "cmd" and (real / "git.exe").is_file():
+        path = next(key for key in kept if key.upper() == "PATH")
+        kept[path] = os.pathsep.join([str(real), kept[path]])
+    return kept
 
 
 def run_pytest(root: Path, targets: list[str], cap: int) -> dict[str, Any]:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,6 +13,9 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 import validate_repository as validator  # noqa: E402
 from context_tokenizer import count_tokens  # noqa: E402
 from instruction_rules import INVENTORY, inventory_errors  # noqa: E402
+
+from tools.validation import git_answers  # noqa: E402
+from tools.validation.git_test_support import seed_git  # noqa: E402
 
 SKILL = "skills/workbench/blueprint"
 
@@ -27,6 +31,68 @@ def _draft(*blocks: tuple[str, str, tuple[str, ...]]) -> str:
         else:
             lines += [f"**Edit:** `{path}`", f"- `{texts[0]}` → `{texts[1]}`"]
     return "\n".join(lines) + "\n"
+
+
+def _check_reused_git_answers(tmp_path: Path) -> None:
+    # Within a test, a git answer is reused only while a fresh call would say the same, and a call that
+    # sends its output to a file always writes it.
+    repo, other, tree = tmp_path / "answers", tmp_path / "other", tmp_path / "tree"
+    first = seed_git(repo, {"a.txt": "one\n"})
+    seed_git(other, {"b.txt": "two\n"})
+
+    def fresh(at: Path, *words: str) -> tuple[int, bytes]:
+        done = git_answers._native_run(["git", *words], cwd=at, capture_output=True)
+        return done.returncode, done.stdout
+
+    def asked(at: Path, *words: str) -> tuple[int, bytes]:
+        done = subprocess.run(["git", *words], cwd=at, capture_output=True)
+        return done.returncode, done.stdout
+
+    def git(*words: str, at: Path = repo) -> str:
+        code, output = fresh(at, *words)
+        assert code == 0, words
+        return output.decode().strip()
+
+    def repoint() -> None:
+        with (tree / ".git").open("r+", encoding="utf-8") as entry:  # in place, so it stays the same file
+            entry.truncate(0)
+            entry.write(f"gitdir: {(other / '.git').as_posix()}\n")
+
+    def recreate() -> None:
+        (repo / ".git").rename(tmp_path / "old-git")
+        git("init", "-q")
+
+    (repo / "a.txt").write_text("changed\n", encoding="utf-8")
+    git("commit", "-qam", "second")
+    second = git("rev-parse", "HEAD")
+    git("worktree", "add", "-q", "--detach", str(tree))
+    blob = ["git", "show", f"{first}:a.txt"]
+    kept = subprocess.run(blob, cwd=repo, capture_output=True)
+    assert subprocess.run(blob, cwd=repo, capture_output=True) is kept  # otherwise nothing is saved
+    for turn in ("first", "second"):
+        with (tmp_path / "saved.txt").open("wb") as sink:
+            subprocess.run(blob, cwd=repo, stdout=sink, check=True)
+        assert (tmp_path / "saved.txt").read_bytes() == kept.stdout, turn
+    attributes = repo / ".gitattributes"
+    wrong = []
+    for at, words, change in (
+        (tree, ("rev-parse", "--git-common-dir"), repoint),
+        (repo, ("show", "-s", "--format=%D", second), lambda: git("branch", "extra")),
+        (repo, ("show", "-s", second), lambda: git("notes", "add", "-m", "a note", second)),
+        (repo, ("diff", first, second), lambda: attributes.write_text("*.txt -diff\n", encoding="utf-8")),
+        (repo, ("cat-file", "blob", f"{first}:a.txt"), lambda: git("replace", first, second)),
+        (repo, ("rev-parse", "--show-toplevel"), lambda: git("config", "core.worktree", str(other))),
+        (other, ("rev-parse", "--is-inside-work-tree"), lambda: git("config", "core.bare", "true", at=other)),
+        (repo, ("cat-file", "-t", second), recreate),
+        (repo, ("rev-parse", "--git-path", "info/exclude"), (repo / ".git" / "HEAD").unlink),
+    ):
+        before = asked(at, *words)
+        change()
+        now = fresh(at, *words)
+        assert before != now, words  # the change does alter this answer
+        if asked(at, *words) != now:
+            wrong.append(words)
+    assert not wrong
 
 
 def test_live_repository_metadata(tmp_path: Path) -> None:
@@ -50,6 +116,7 @@ def test_live_repository_metadata(tmp_path: Path) -> None:
         "mapping.py: retired compatibility mapping remains: audit-codebase -> diagnose",
     ]
     assert inventory_errors(json.loads(INVENTORY.read_text(encoding="utf-8"))) == []
+    _check_reused_git_answers(tmp_path)
     # Examiner's paper runtime is refused when it reaches outside its own file.
     runtime = tmp_path / "paper-runtime.html"
     runtime.write_text('<script>fetch("https://example.org/answers")</script>\n', encoding="utf-8")

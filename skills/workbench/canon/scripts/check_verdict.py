@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from canon_workspace import WorkspaceError, prepare_workspace
-from check_canon import REQUIRED, check, entries, kind_of, motion_timing, scroll_range, visible_lines
+from check_canon import REQUIRED, check, entries, kind_of, motion_timing, quality_bar_met, scroll_range, visible_lines
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 CONTEXTS = "Viewing contexts"
@@ -352,6 +352,7 @@ def finding_problems(
     known: list[str],
     target: list[str],
     apart: list[Any],
+    barred: bool,
 ) -> list[str]:
     if not isinstance(finding, dict):
         return [f"{label} must be an object"]
@@ -359,8 +360,10 @@ def finding_problems(
     problems = [f"{label}: unknown field: {key}" for key in finding if key not in fields]
     problems.extend(f"{label}: missing field: {key}" for key in fields if key not in finding)
     kind = finding.get("kind")
-    if "kind" in finding and (kind not in ("canon", "slop", "craft") if surface else kind not in ("slop", "same", "copy", "bar")):
-        problems.append(f"{label}: kind must be canon, slop or craft" if surface else f"{label}: kind must be slop, same, copy or bar")
+    if "kind" in finding and kind not in (("canon", "slop", "craft", "bar") if surface else ("slop", "same", "copy", "bar")):
+        problems.append(f"{label}: kind must be canon, slop, craft or bar" if surface else f"{label}: kind must be slop, same, copy or bar")
+    if surface and kind == "bar" and not barred:
+        problems.append(f'{label}: the canon does not say "Quality bar: met", so its surfaces are not held to the bar')
     if "rule" in finding:
         rule = finding["rule"]
         if blank(rule):
@@ -384,7 +387,7 @@ def finding_problems(
         elif kind == "copy" and not surface:
             if not existing_file(rule) or any(same_file(rule, path) for path in apart):
                 problems.append(f"{label}: rule must name an existing file apart from every subject, sibling, and capture")
-        elif kind == "bar" and not surface and rule not in BAR_PARTS:
+        elif kind == "bar" and rule not in BAR_PARTS:
             problems.append(f"{label}: rule must name a part of the quality bar: {', '.join(BAR_PARTS[:-1])}, or {BAR_PARTS[-1]}")
     if "where" in finding and not existing_file(finding["where"]):
         problems.append(f"{label}: where must be an absolute path to an existing file")
@@ -431,6 +434,7 @@ def result_problems(
     subjects: list[Any],
     timings: list[dict[str, str]],
     captures: list[tuple[int, int, Any]],
+    barred: bool,
 ) -> list[str]:
     label = f"result {n}"
     earlier = subjects[: n - 1]
@@ -467,7 +471,7 @@ def result_problems(
         for m, finding in enumerate(findings, start=1):
             problems.extend(
                 finding_problems(
-                    f"{label} finding {m}", finding, surface, counts, slop, result.get("subject"), known, target, apart
+                    f"{label} finding {m}", finding, surface, counts, slop, result.get("subject"), known, target, apart, barred
                 )
             )
         if valid and verdict == "pass" and findings:
@@ -525,7 +529,13 @@ def unrendered_problems(unrendered: Any, results: list[Any], counts: dict[str, i
 
 
 def shape_problems(
-    data: Any, has_canon: bool, counts: dict[str, int], kept: set[str], slop: set[str], timings: list[dict[str, str]]
+    data: Any,
+    has_canon: bool,
+    counts: dict[str, int],
+    kept: set[str],
+    slop: set[str],
+    timings: list[dict[str, str]],
+    barred: bool,
 ) -> list[str]:
     if not isinstance(data, dict):
         return ["verdict must be a JSON object"]
@@ -584,6 +594,7 @@ def shape_problems(
                 subjects,
                 timings,
                 captures,
+                barred,
             )
         )
     unrendered = data.get("unrendered")
@@ -643,6 +654,7 @@ def main() -> int:
     counts: dict[str, int] = {}
     kept: set[str] = set()
     timings: list[dict[str, str]] = []
+    barred = False
     if args.canon is not None:
         if not args.canon.is_file():
             return fail(f"canon must be an existing UTF-8 text file: {args.canon}")
@@ -656,6 +668,7 @@ def main() -> int:
         counts = rule_counts(canon_text)
         kept = kept_conventions(canon_text)
         timings = motion_timings(canon_text)
+        barred = quality_bar_met(canon_text)
     if args.slug is not None and args.canon is None:
         return fail("--slug seals a surface verdict and needs --canon")
     if args.slug is not None and isinstance(data, dict) and data.get("mode") == "fork":
@@ -664,7 +677,7 @@ def main() -> int:
         slop = slop_names(repo_root)
     except (OSError, ValueError):
         return fail("slop catalogue must be UTF-8 text: the shipped catalogue and .canon/slop-additions.md")
-    problems = shape_problems(data, args.canon is not None, counts, kept, slop, timings)
+    problems = shape_problems(data, args.canon is not None, counts, kept, slop, timings, barred)
     if problems:
         print("\n".join(problems))
         return 1

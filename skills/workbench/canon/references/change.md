@@ -9,7 +9,7 @@ A canon changes only through an amendment, an override, or a redirection the use
 
 ## Override
 
-For each drift finding the user overrides, amend the rule it named, or use a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case differs or it named slop or a craft defect. If that standing rule is a Motion rule whose stated timing this case breaks, add a last Motion rule naming this case instead. Take each through both Amendment steps, so it does not recur.
+For each drift finding the user overrides, amend the rule it named, or use a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case differs or it named slop, a craft defect, or a part of the quality bar. If that standing rule is a Motion rule whose stated timing this case breaks, add a last Motion rule naming this case instead. Take each through both Amendment steps, so it does not recur.
 
 ## Canon finding
 

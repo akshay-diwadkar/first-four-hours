@@ -4,20 +4,20 @@ A canon changes only through an amendment, an override, or a redirection the use
 
 ## Amendment
 
-1. Show the user the rule as it would read, its reason, which must pass the anchoring test, and renders of an affected sample or surface before and after, any state or motion it governs captured as [Judge](judge.md) defines. Anything a surface shows that no rule or approved sample covers joins the canon only this way.
-2. Once the user approves, edit `canon.md`, append a change-log entry `- YYYY-MM-DD: Amendment: what changed Reason: the user's reason`, and check the canon. When check names the canon's digest, end that new entry with `Canon: <digest>`. Never change a digest an entry already ends with.
+1. Before asking for approval, show each change in the [Hub](direction.md#hub) as a round of its own: how the rule reads now in `canon.md`, if it is there, and how it would read, or that it goes; its reason, which must pass the anchoring test; and an affected sample or surface before and after, side by side, with each state or motion the rule governs, captured as [Judge](judge.md) defines. Make both renders anew in the same way, in a temporary folder outside the project and never by changing the project's files, so that they differ only by the change, in the canon's typefaces, asking the user for their font files when a capture reports a fallback face. When a sample's pages are gone, rebuild them from its committed picture and label both renders a rebuild. The before shows every change already approved, even on a sample or surface that predates it. When nothing visible changes, show the before on both sides and say so. Anything a surface shows that no rule or approved sample covers joins the canon only this way.
+2. Once the user approves in chat, edit `canon.md` to read as shown, append a change-log entry `- YYYY-MM-DD: Amendment: what changed Reason: the user's reason`, and check the canon. When check names the canon's digest, end that new entry with `Canon: <digest>`. Never change a digest an entry already ends with. When they want it otherwise, revise the round and ask again; when they turn it down, leave the canon as it is. Mark the round approved or turned down.
 
 ## Override
 
-For each drift finding the user overrides, amend the rule it named, or use a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case differs or it named slop, a craft defect, or a part of the quality bar. If that standing rule is a Motion rule whose stated timing this case breaks, add a last Motion rule naming this case instead. Take each through both Amendment steps, so it does not recur.
+For each drift finding the user overrides, amend the rule it named, or use a named exception under `## Exceptions`, as [Canon file](canon-file.md) defines, when that rule stands and only this case differs or it named slop, a craft defect, or a part of the quality bar. If that standing rule is a Motion rule whose stated timing this case breaks, add a last Motion rule naming this case instead. Take each through both Amendment steps, so it does not recur. Its before is that surface as the canon asks now with this finding fixed as its fix says, so labelled, or, when its fix says no canon rule or sample settles it, as built, saying the canon settles no fix for it. Its after is that before with this case as built and, for an amendment, all else as the amended canon would have it, labelled as what the change allows.
 
 ## Canon finding
 
-Show the user each raised rule and why its reason fails the anchoring test. They amend it through both Amendment steps, or keep it as a named convention, its reason rewritten as [Canon file](canon-file.md) defines, through Amendment step 2.
+Show the user each raised rule and why its reason fails the anchoring test. They amend it, or keep it as a named convention, its reason rewritten as [Canon file](canon-file.md) defines and free of that test, either one through both Amendment steps.
 
 ## Redirection
 
-A new personality reruns [Direction](direction.md) from intake. On approval, replace `canon.md` and its samples in place, deleting each render the new canon no longer links with its captures, and carry the change log over, its approval entry reading `Redirection:` and what changed, logged as in Amendment step 2. Earlier versions survive only in version control.
+A new personality reruns [Direction](direction.md) from intake. On approval, replace `canon.md` and its samples in place, deleting each render the new canon no longer links with its captures, and carry the change log over, its approval entry reading `Redirection:` and what changed, logged as in Amendment step 2. Earlier versions survive only in version control. Mark the redirection's round approved or turned down.
 
 ## Out of date
 

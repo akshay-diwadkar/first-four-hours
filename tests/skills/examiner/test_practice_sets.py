@@ -5,11 +5,12 @@ import json
 import os
 import re
 import socket
-import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Any
+
+from tools.validation.python_test_support import run_python
 
 SKILL = Path(__file__).resolve().parents[3] / "skills" / "learning" / "examiner"
 CLI = SKILL / "scripts" / "cli.py"
@@ -22,7 +23,7 @@ def cli(folder: Path, command: str, *inputs: tuple[str, str]) -> tuple[int, Any]
     for name, value in inputs:
         argv += ["--input", f"{name}={value}"]
     env = {**os.environ, "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
-    result = subprocess.run([*argv, "--format", "json", command], capture_output=True, text=True, check=False, env=env)
+    result = run_python([*argv, "--format", "json", command], capture_output=True, text=True, check=False, env=env)
     return result.returncode, json.loads(result.stdout)
 
 

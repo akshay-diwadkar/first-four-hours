@@ -2,7 +2,7 @@
 import os
 import pytest
 
-pytest_plugins = ["tools.validation.size_cap"]
+pytest_plugins = ["tools.validation.git_answers", "tools.validation.size_cap"]
 
 
 def pytest_sessionstart(session):

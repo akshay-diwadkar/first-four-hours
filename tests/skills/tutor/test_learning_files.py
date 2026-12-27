@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tools.validation.python_test_support import run_python
+
 CLI = Path(__file__).resolve().parents[3] / "skills" / "learning" / "tutor" / "scripts" / "cli.py"
 
 
@@ -14,7 +16,7 @@ def cli(folder: Path, command: str, **inputs: str) -> tuple[int, Any]:
     argv = [sys.executable, str(CLI), "--repo-root", str(folder)]
     for name, value in inputs.items():
         argv += ["--input", f"{name}={value}"]
-    result = subprocess.run(
+    result = run_python(
         [*argv, "--format", "json", command], capture_output=True, text=True, check=False, env={**os.environ}
     )
     return result.returncode, json.loads(result.stdout)

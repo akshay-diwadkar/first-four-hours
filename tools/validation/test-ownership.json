@@ -146,7 +146,9 @@
     "provision-runtime-contract": {
       "test_targets": [
         "tests/repository/test_routine_validation.py::test_live_repository_metadata",
-        "tests/skills/provision/test_batch_ops.py"
+        "tests/skills/provision/test_batch_ops.py",
+        "tests/skills/provision/test_batch_ops_cites.py",
+        "tests/skills/provision/test_batch_ops_guard.py"
       ]
     },
     "router-runtime-contract": {

@@ -294,8 +294,28 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         with_line("Quality bar: met\nQuality bar: not required"),
         complete.replace(notes, f"{notes}\nQuality bar: met\n"),
         with_line("### Quality bar: met"),
+        with_line("Quality bar met"),
+        with_line("Quality-bar: met"),
+        with_line("**Quality bar**: met"),
+        with_line("Quality bar: yes"),
+        complete.replace(notes, f"{notes}\n**Quality bar**: Met\n"),
+        complete.replace(notes, f"{notes}\n- Quality-bar not required.\n"),
     ):
         _assert_blocked(_check(tmp_path, canon, text), [unreadable])
+    own_words = with_line("Quality bar notes follow the samples.\n\nQuality bar: met")
+    for old, new in (
+        (notes, f"{notes}\nQuality bar: every page meets WCAG AA.\n\nQuality bar not met by a page is fixed first.\n"),
+        (
+            LEGAL_FOOTER,
+            f"{LEGAL_FOOTER}- **Quality bar**: settings stays plain. Rejected: a scene. Reason: people come to change one thing.\n"
+            "- **Quality bar: billing page**: stays plain. Rejected: a scene. Reason: people come to pay.\n"
+            "- **Quality bar**: not required\n  on the legal page. Rejected: a scene. Reason: the text is filed.\n",
+        ),
+        ("![home]", "![Quality bar: home]"),
+    ):
+        assert own_words.count(old) == 1, old
+        own_words = own_words.replace(old, new)
+    _assert_complete(_check(tmp_path, canon, _logged(tmp_path, canon, own_words)))
 
 
 def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -> None:

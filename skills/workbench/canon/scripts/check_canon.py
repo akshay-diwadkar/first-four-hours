@@ -59,6 +59,8 @@ RANGE_END = (
 )
 SCROLL_RANGE_RE = re.compile(f"{RANGE_END} {RANGE_END}")
 QUALITY_BAR_RE = re.compile(r"[\W\d_]*quality[ -]bar[\s*_]*(?::|(?:met|not)(?![^\W\d_]))", re.IGNORECASE)
+# Outside Samples, only a whole line that states one of the two values; any other text may open with the words.
+STATED_BAR_RE = re.compile(r"[\W\d_]*quality[ -]bar[\W_]*(?:met|not[\W_]+required)[\W_]*", re.IGNORECASE)
 QUALITY_BAR_LINES = ("Quality bar: met", "Quality bar: not required")
 QUALITY_BAR_MESSAGE = (
     'Samples: the quality bar line must read "Quality bar: met" or "Quality bar: not required", once, under Samples'
@@ -100,18 +102,29 @@ def visible_lines(text: str) -> list[Line]:
 
 
 def quality_bar_lines(text: str) -> list[str | None]:
-    """Return each quality bar line or heading outside the change log, trimmed when well formed and None otherwise."""
+    """Return each quality bar line outside the change log, trimmed when well formed and None otherwise.
+
+    Under Samples that is any line or heading opening as one, apart from a sample's link; elsewhere, only a heading, line,
+    or whole bullet that states one of the two values.
+    """
     found: list[str | None] = []
+    elsewhere: list[str] = []
+    in_bullet = False
     for first, second, third in visible_lines(text):
-        if first == "#2":
-            section, read = None, second or ""
-        elif first == "#3":
-            section, read = third, second or ""
+        heading = first in ("#2", "#3")
+        section = first if not heading else third if first == "#3" else None
+        read = (second or "") if heading else third
+        if section in ("Samples", "Change log"):
+            in_bullet = False
+            if section == "Samples" and QUALITY_BAR_RE.match(read) and not LINK_RE.search(read):
+                stated = read.strip()
+                found.append(stated if not heading and stated in QUALITY_BAR_LINES else None)
+        elif in_bullet and not heading and read.strip() and read[:1] in (" ", "\t"):
+            elsewhere[-1] += " " + read.strip()
         else:
-            section, read = first, third
-        if section != "Change log" and QUALITY_BAR_RE.match(read):
-            stated = read.strip()
-            found.append(stated if first == "Samples" and stated in QUALITY_BAR_LINES else None)
+            elsewhere.append(read)
+            in_bullet = not heading and read.startswith("- ")
+    found.extend(None for item in elsewhere if STATED_BAR_RE.fullmatch(item))
     return found
 
 

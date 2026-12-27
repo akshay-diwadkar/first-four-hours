@@ -278,6 +278,47 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         _check(tmp_path, canon, b"\xff\xfe# Shop canon\n"),
         [f"canon must be a UTF-8 text file: {canon.resolve()}"],
     )
+    sample = LEAF_BODIES["Samples"]
+    notes = "## Notes\n\nFree text.\n"
+    assert complete.count(sample) == 1 and complete.count(notes) == 1
+
+    def with_line(line: str) -> str:
+        return complete.replace(sample, f"{sample}\n{line}\n")
+
+    for line in ("Quality bar: met", "Quality bar: not required"):
+        _assert_complete(_check(tmp_path, canon, _logged(tmp_path, canon, with_line(line))))
+    unreadable = 'Samples: the quality bar line must read "Quality bar: met" or "Quality bar: not required", once, under Samples'
+    for text in (
+        with_line("Quality bar: Met"),
+        with_line("**Quality bar:** met"),
+        with_line("Quality bar: met\nQuality bar: not required"),
+        complete.replace(notes, f"{notes}\nQuality bar: met\n"),
+        with_line("### Quality bar: met"),
+        with_line("Quality bar met"),
+        with_line("Quality-bar: met"),
+        with_line("**Quality bar**: met"),
+        with_line("Quality bar: yes"),
+        with_line("Quality bar: met, as [home](samples/home.png) shows"),
+        with_line("Quality bar: met\nQuality bar: not required for [home](samples/home.png)"),
+        with_line("[Quality bar: met](samples/home.png)"),
+        complete.replace(notes, f"{notes}\n**Quality bar**: Met\n"),
+        complete.replace(notes, f"{notes}\n- Quality-bar not required.\n"),
+    ):
+        _assert_blocked(_check(tmp_path, canon, text), [unreadable])
+    own_words = with_line("Quality bar notes follow the samples.\n\nQuality bar: met")
+    for old, new in (
+        (notes, f"{notes}\nQuality bar: every page meets WCAG AA.\n\nQuality bar not met by a page is fixed first.\n"),
+        (
+            LEGAL_FOOTER,
+            f"{LEGAL_FOOTER}- **Quality bar**: settings stays plain. Rejected: a scene. Reason: people come to change one thing.\n"
+            "- **Quality bar: billing page**: stays plain. Rejected: a scene. Reason: people come to pay.\n"
+            "- **Quality bar**: not required\n  on the legal page. Rejected: a scene. Reason: the text is filed.\n",
+        ),
+        ("![home]", "![Quality bar: home]"),
+    ):
+        assert own_words.count(old) == 1, old
+        own_words = own_words.replace(old, new)
+    _assert_complete(_check(tmp_path, canon, _logged(tmp_path, canon, own_words)))
 
 
 def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -> None:
@@ -708,6 +749,39 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         ],
     )
 
+    held = tmp_path / "barred"
+    (held / "samples").mkdir(parents=True)
+    (held / "samples" / "home.png").write_bytes(b"png")
+    barred = held / "canon.md"
+    sample = LEAF_BODIES["Samples"]
+    assert canon_text.count(sample) == 1
+    met = _logged(held, barred, canon_text.replace(sample, f"{sample}\nQuality bar: met\n"))
+    short_of = [finding("bar", "Ordinary"), finding("bar", "Not carried through")]
+    flat = _verdict(tmp_path / "flat.json", {"mode": "surface", "siblings": [], "results": [result("drift", short_of)]})
+    code, envelope = _run(held, "seal", verdict=flat, canon=barred, slug="barred")
+    assert code == 0 and envelope["status"] == "complete", envelope["diagnostics"][0]["message"]
+    assert json.loads(Path(envelope["result"]["path"]).read_text(encoding="utf-8"))["results"][0]["findings"] == short_of
+    boring = _verdict(
+        tmp_path / "boring.json",
+        {"mode": "surface", "siblings": [], "results": [result("drift", [finding("bar", "Boring")])]},
+    )
+    _assert_blocked(
+        _run(project, "verdict", verdict=boring, canon=barred),
+        [
+            "result 1 finding 1: rule must name a part of the quality bar: "
+            "No idea, Not carried through, Unfinished, Ordinary, or Unearned boldness"
+        ],
+    )
+    unbarred = 'the canon does not say "Quality bar: met", so its surfaces are not held to the bar'
+    _logged(held, barred, canon_text.replace(sample, f"{sample}\nQuality bar: not required\n"))
+    relogged = barred.read_text(encoding="utf-8")
+    assert met != relogged and relogged.count("first canon Reason:") == 1
+    _assert_complete(_check(held, barred, relogged.replace("first canon Reason:", "Quality bar: met Reason:")))
+    _assert_blocked(
+        _run(project, "verdict", verdict=flat, canon=barred),
+        [f"result 1 finding {m}: {unbarred}" for m in (1, 2)],
+    )
+
     bad = _verdict(
         tmp_path / "bad.json",
         {
@@ -748,9 +822,9 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
             "result 2 finding 1: rule names nothing",
             'result 2 finding 2: rule must name an entry of the canon, as "System > Colour #2"',
             'result 2 finding 3: rule must name a slop catalogue entry or "Anchoring test"',
-            "result 2 finding 4: kind must be canon, slop or craft",
-            "result 2 finding 5: kind must be canon, slop or craft",
-            "result 2 finding 6: kind must be canon, slop or craft",
+            "result 2 finding 4: kind must be canon, slop, craft or bar",
+            "result 2 finding 5: kind must be canon, slop, craft or bar",
+            f"result 2 finding 6: {unbarred}",
             "result 1: canon_findings must be a list",
             "result 2 canon finding 2: rule names a kept convention; never raise it again",
             'result 2 canon finding 3: rule must name an entry of the canon, as "System > Colour #2"',

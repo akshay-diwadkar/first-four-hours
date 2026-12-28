@@ -25,7 +25,7 @@ Review churn comes from reviews that skim the diff, or from fixes made straight 
 1. Start `/assess` on the branch, naming the authority (issue, specification, or sealed `/blueprint` plan) and the base.
 2. Read the result: `clear`, `findings`, or `blocked`, and any follow-ups. None of them is approval to merge.
 3. For `findings`, take the next step the report offers. When every finding is P3, the review ends: file them, with any follow-ups, using `/ticket`, or have them repaired directly, and skip step 4. When a P0 to P2 finding is in something an earlier repair changed, decide whether to narrow it, replace its approach, or accept the limit. Otherwise a settled fix is repaired directly in a fresh session. Anything else gets a new `/blueprint` from `assessment.md` and a fresh `/construct`.
-4. Run `/assess` again on the reworked branch. When the re-review finds defects, it covers only the rework, and its report names the head the earlier assessment reviewed; before it returns clear, a fresh reviewer checks the whole change again. A re-review raises new problems in code the rework did not touch only at P2 or worse, and lists smaller ones as follow-ups.
+4. Run `/assess` again on the reworked branch. The re-review covers only the rework and what it affects, and its report names the head the earlier assessment reviewed; it checks the whole change again when the rework rewrites most of it or no earlier assessment had a reviewer the change needed. A re-review raises new problems in code the rework did not touch only at P2 or worse, and lists smaller ones as follow-ups.
 5. Open the pull request with `/pr`. It shows you the exact text and opens the pull request only after your yes. Merging stays yours.
 
 ## A worked scenario
@@ -80,7 +80,7 @@ It is Friday afternoon. Checkout engineer Mateo Rojas's branch adds shareable sh
 /blueprint : Plan fixes for the findings in .first-four-hours/assessments/shared-lists/assessment.md.
 ```
 
-A new `/blueprint` and a fresh `/construct` fix both findings, and a second `/assess` returns `clear` for the whole change: before returning it, a fresh reviewer that never saw the first assessment checked the whole change again and found no material defect after a sufficient look. That is still not permission to merge.
+A new `/blueprint` and a fresh `/construct` fix both findings, and a second `/assess` returns `clear` for the whole change: a fresh reviewer that never saw the first assessment checked the rework and what it affects, on top of the first assessment's review of the whole change, and found no material defect after a sufficient look. That is still not permission to merge.
 
 ```text
 /pr : Open a pull request for this branch against main; it implements issue #40.

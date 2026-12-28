@@ -1,6 +1,6 @@
 # Bounded Delegation Protocol
 
-When another orchestrated handoff invokes Assess, it owns the independent assessment stage and assessment.md; the upstream owner retains merge and implementation authority. Beyond the slice Assess guidance requires, delegation must pay for itself: keep tiny or direct assessment local. The Assess owner synthesizes the read-only result; delegation never changes the sealed `assessment.md` contract or its binding.
+When another orchestrated handoff invokes Assess, it owns the independent assessment stage and assessment.md; the upstream owner retains merge and implementation authority. Beyond the slices Assess guidance requires, delegation must pay for itself: keep tiny or direct assessment local. The Assess owner synthesizes the read-only result; delegation never changes the sealed `assessment.md` contract or its binding.
 
 ## Earned delegation
 
@@ -22,12 +22,11 @@ Two delegated subagents per Assess invocation is a ceiling, not a default; canon
   - A Diagnose need or blocker: relay it with the trace and every open disposition.
   - No return, or a path that fails `check` or does not match: stop and report that, with a fresh-session `/assess` prompt as the next step; never seal or repair in its place from this context.
   - No subagent can launch: assess in this context and record the whole change as a self-review limitation.
-- **Bounded falsification:** beyond that slice, a read-only slice is earned when it improves cost, context, coverage, independent judgment, or parallelism more than briefing and verifying it costs.
-- **Clear challenge:** when completed consequential coverage would be `clear` and false-negative cost is meaningful, at most one fresh bounded challenge asks for the strongest missed material defect in that exact scope, or on a delta re-review in the whole change.
+- **Clear challenge:** when completed consequential coverage would be `clear` and false-negative cost is meaningful, unless delegated slices covered both lenses there, at most one fresh bounded challenge asks for every missed material defect in it.
 
-The slices are **Behavior/Proof** (behavioral correctness, preservation, proof adequacy, integration readiness) and, when a second earns its cost, **Contract/Surface** (intent fidelity, propagation, ownership and minimality). Attach security, concurrency, recovery, or another earned risk lens to one of these slices or keep it owner-local; a lens never becomes an extra delegate, artifact field, or matrix.
+The slices are **Behavior/Proof** (behavioral correctness, preservation, proof adequacy, integration readiness) and **Contract/Surface** (intent fidelity, propagation, ownership and minimality). Attach security, concurrency, recovery, or another earned risk lens to one of these slices or keep it owner-local; a lens never becomes an extra delegate, artifact field, or matrix.
 
-Once both slots are used, follow-up and residual coverage stay owner-local, and an earned clear challenge the ceiling leaves unrun is recorded as a limitation. The ceiling never excuses missed material work: examine remaining material scope, or disclose it as a limitation (`blocked` when that gap prevents a trustworthy result). Diagnose is separately earned investigation, never a third reviewer delegate.
+Once both slots are used, follow-up and residual coverage stay owner-local. The ceiling never excuses missed material work: examine remaining material scope, or disclose it as a limitation (`blocked` when that gap prevents a trustworthy result). Diagnose is separately earned investigation, never a third reviewer delegate.
 
 Axes are lenses, not work units: never one subagent per axis, panels, voting, recursive Assess, or repeated challenge rounds.
 
@@ -35,18 +34,18 @@ Axes are lenses, not work units: never one subagent per axis, panels, voting, re
 
 Each subagent but canon's judge, whose brief and return [canon judge](canon-judge.md) sets, receives only a curated packet:
 - the exact target, base, and head, or the bounded source;
-- snapshots of, or pointers to, the original request, the authoritative requirements, and any available Blueprint, which is authority evidence, never proof, so the delegate checks the diff against the original request as well as the plan;
+- snapshots of, or pointers to, the original request, the authoritative requirements, and any available Blueprint, which is authority evidence, never proof, so the delegate checks the diff against the original request as well as the plan, and reports as a candidate each frozen request clause narrower than its issue or architecture;
 - the base-to-head diff, or on a delta re-review the diff and authority [delta review](delta-review.md) scopes for that subagent, with that assessment's `Base revision`;
 - its slice or falsification question, with its exclusions; and
 - the objective stop and the compact return contract.
 
-Never give a subagent the owner's transcript or exploration notes, the implementer's narrative or self-assessment, PR prose, or any earlier assessment's findings, limitations, or examined locators. It reviews adversarially inside that slice, continues after the strongest defect until independently material defects in scope are exhausted, returns material ambiguity or contradiction instead of broadening authority, and does not delegate.
+Never give a subagent the owner's transcript or exploration notes, the implementer's narrative or self-assessment, PR prose, or any earlier assessment's findings, limitations, or examined locators. It reviews adversarially inside that slice, continues after the strongest defect until independently material defects in scope are exhausted, reporting each, returns material ambiguity or contradiction instead of broadening authority, and does not delegate.
 
-It always returns its examined scope and any material ambiguity, plus either candidate findings or a compact bounded-clear statement, and nothing else. A candidate finding contains concrete defect, the short steps from trigger to wrong outcome, material consequence, exact authority locator, and exact implementation/proof locator, plus whether it was observed by execution or reasoned; no essays, transcripts, plans, matrices, scores, or confidence.
+It always returns its examined scope and any material ambiguity, plus either candidate findings or a compact bounded-clear statement, and nothing else; each slice with the Contract/Surface lens lists its searches and, as bare locators, every reader and writer they found of each new or changed state or rule, unchanged ones included, and the unchanged steps that feed or use each, every one checked against the change. A candidate finding contains concrete defect, the short steps from trigger to wrong outcome, material consequence, exact authority locator, and exact implementation/proof locator, plus whether it was observed by execution or reasoned; no essays, transcripts, plans, matrices, scores, or confidence.
 
 ## Owner verification
 
-Assess accepts or rejects each candidate by the cheapest sufficient authoritative lookup: open the cited locators, try to falsify the candidate, and inspect narrowly only when ambiguity, contradiction, or a new material surface earns it. The owner never repeats a whole delegated slice absent a concrete coverage gap, and covers every material scope no delegate examined. Conflicts resolve against current authority and evidence, never vote, confidence, count, or arrival order. Name each candidate you reject in limitations, with its reason. After accepting a defect, follow its propagation only far enough to find independent merge-relevant consequences.
+Assess accepts or rejects each candidate by the cheapest sufficient authoritative lookup: open the cited locators, try to falsify the candidate, and inspect narrowly only when ambiguity, contradiction, or a new material surface earns it. The owner never repeats a whole delegated slice absent a concrete coverage gap, and covers every material scope no delegate examined. Spot-check the Contract/Surface list: open one unchanged reader and one feeding step it names and seek one by another route; cover any it omits. Conflicts resolve against current authority and evidence, never vote, confidence, count, or arrival order. Name each candidate you reject in limitations, with its reason. After accepting a defect, follow its propagation only far enough to find independent merge-relevant consequences.
 
 <!-- delegation-projection:begin -->
 ### Delegation: preserve authority, bound labor

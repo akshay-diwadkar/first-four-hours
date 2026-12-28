@@ -34,6 +34,18 @@ SAMPLES_MESSAGE = "Samples: entry {n} must be one relative link to a file inside
 GOVERNS_MESSAGE = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGE_MESSAGE = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
 EXCEPTION_MESSAGE = 'Exceptions: entry {n} must start with its name in bold, as "**Name**: "'
+ART_MESSAGE = (
+    'Art: entry {n} must open "Drawn scene: ", "Code art: ", or "Photo: ", '
+    "then hold one relative link to a file inside the canon's art folder"
+)
+LICENCE_MESSAGE = (
+    'Art: entry {n} is a photo, so after its link it must state "Licence: the user\'s own", '
+    'or "Licence: " with its licence, "Maker: " with its maker, and "Source: " with its http or https URL'
+)
+ART_LABELS = ("Drawn scene: ", "Code art: ", "Photo: ")
+OWN_PHOTO_RE = re.compile(r"Licence: *the user's own")
+PHOTO_LABEL_RE = re.compile(r"(Licence|Maker|Source):")
+PHOTO_URL_RE = re.compile(r"https?://\S")
 MISSING_DIGEST_MESSAGE = (
     'Change log: the latest entry must end with "Canon: {digest}", the canon\'s digest; '
     "log any change made since that entry as a new entry first"
@@ -293,7 +305,7 @@ def digest_text(text: str) -> str:
 
 
 def canon_digest(text: str, targets: list[str], samples: list[bytes]) -> str:
-    """Return the 12-character digest of the canon outside its change log and each linked sample's bytes."""
+    """Return the 12-character digest of the canon outside its change log and each linked sample's and art file's bytes."""
     digest = hashlib.sha256()
     parts = [digest_text(text).encode("utf-8")]
     for target, data in zip(targets, samples):
@@ -340,6 +352,7 @@ def check(text: str, canon_dir: Path) -> list[str]:
                 lines = [line for owner, sub, line in content if owner == section and sub == child]
                 problems.extend(check_content(path, kind_of(section, child), lines, canon_dir))
     problems.extend(check_exceptions(section_counts.get("Exceptions", 0), content))
+    problems.extend(check_art(section_counts.get("Art", 0), content, canon_dir))
     bar_lines = quality_bar_lines(text)
     if len(bar_lines) > 1 or None in bar_lines:
         problems.append(QUALITY_BAR_MESSAGE)
@@ -353,7 +366,15 @@ def check(text: str, canon_dir: Path) -> list[str]:
             samples.append((canon_dir / target).read_bytes())
         except OSError:
             return [SAMPLES_MESSAGE.format(n=number)]
-    digest = canon_digest(text, targets, samples)
+    art_lines = [line for owner, _sub, line in content if owner == "Art"]
+    art_targets = [LINK_RE.findall(item)[0] for item in entries(art_lines)]
+    art_files: list[bytes] = []
+    for number, target in enumerate(art_targets, start=1):
+        try:
+            art_files.append((canon_dir / target).read_bytes())
+        except OSError:
+            return [ART_MESSAGE.format(n=number)]
+    digest = canon_digest(text, targets + art_targets, samples + art_files)
     log_lines = [line for owner, _sub, line in content if owner == "Change log"]
     logged = DIGEST_RE.search(entries(log_lines)[-1])
     if logged is None:
@@ -361,6 +382,64 @@ def check(text: str, canon_dir: Path) -> list[str]:
     if logged.group(1) != digest:
         return [CHANGED_DIGEST_MESSAGE.format(digest=digest)]
     return []
+
+
+def art_link(text: str, canon_dir: Path) -> re.Match[str] | None:
+    """Return the entry's only link when it targets an existing file inside both the canon folder and its art folder."""
+    links = list(LINK_RE.finditer(text))
+    if len(links) != 1 or not _safe_relative(links[0].group(1)):
+        return None
+    try:
+        root = canon_dir.resolve()
+        resolved = (canon_dir / links[0].group(1)).resolve()
+        inside = resolved.is_file() and resolved.is_relative_to(root) and resolved.is_relative_to((canon_dir / "art").resolve())
+    except (OSError, ValueError):
+        return None
+    return links[0] if inside else None
+
+
+def photo_label_valued(label: str, value: str) -> bool:
+    """Return whether one photo label's own value, the text after it up to the next label, is a valid licence, maker, or source."""
+    value = value.lstrip(" ")
+    if not value or value[0].isspace():
+        return False
+    if label == "Source":
+        return PHOTO_URL_RE.match(value) is not None
+    if label == "Maker" and PHOTO_URL_RE.match(value) is not None:
+        return False
+    return any(char.isalnum() for char in value)
+
+
+def photo_sourced(after_link: str) -> bool:
+    """Return whether a photo entry's text after its link says the photo is the user's own or gives every label its own value."""
+    if OWN_PHOTO_RE.search(after_link) is not None:
+        return True
+    labels = list(PHOTO_LABEL_RE.finditer(after_link))
+    found: set[str] = set()
+    for index, label in enumerate(labels):
+        end = labels[index + 1].start() if index + 1 < len(labels) else len(after_link)
+        if not photo_label_valued(label.group(1), after_link[label.end() : end]):
+            return False
+        found.add(label.group(1))
+    return found == {"Licence", "Maker", "Source"}
+
+
+def check_art(count: int, content: list[Line], canon_dir: Path) -> list[str]:
+    if count == 0:
+        return []
+    if count > 1:
+        return ["duplicate section: Art"]
+    items = entries([line for owner, _sub, line in content if owner == "Art"])
+    if not items:
+        return ["Art: has no entries"]
+    problems: list[str] = []
+    for number, text in enumerate(items, start=1):
+        link = art_link(text, canon_dir)
+        if link is None or not text.startswith(ART_LABELS):
+            problems.append(ART_MESSAGE.format(n=number))
+        elif text.startswith("Photo: ") and not photo_sourced(text[link.end() :]):
+            problems.append(LICENCE_MESSAGE.format(n=number))
+    return problems
 
 
 def check_exceptions(count: int, content: list[Line]) -> list[str]:

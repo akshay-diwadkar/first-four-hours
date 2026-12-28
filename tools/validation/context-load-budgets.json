@@ -2,9 +2,9 @@
   "schema_version": "1.0.0",
   "limits": {
     "architect": {"top_level": 616, "references": 6107},
-    "assess": {"top_level": 1043, "references": 8310},
-    "blueprint": {"top_level": 1516, "references": 9842},
-    "canon": {"top_level": 908, "references": 16660},
+    "assess": {"top_level": 1043, "references": 8325},
+    "blueprint": {"top_level": 1516, "references": 9900},
+    "canon": {"top_level": 924, "references": 17260},
     "charter": {"top_level": 875, "references": 2182},
     "construct": {"top_level": 924, "references": 6549},
     "diagnose": {"top_level": 754, "references": 5381},

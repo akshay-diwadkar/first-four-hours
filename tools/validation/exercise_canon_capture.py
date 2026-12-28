@@ -931,6 +931,25 @@ PAGE_LEAVES = art_page("leaves", "#c{animation:out 400ms linear both}\n@keyframe
                        canvas("c"))
 PAGE_ARRIVES = art_page("arrives", "#c{animation:in 400ms linear both}\n@keyframes in{from{opacity:0}to{opacity:1}}",
                         canvas("c"), "first('arrives', () => halves(at('c')));")
+# Canvases in sections the browser skips under `content-visibility: auto`: `near` renders at the top and is skipped in the
+# scroll frames that put it off screen, `drawn` and `undrawn` are 3000 px down, and an iframe holds one more that is never
+# drawn and never checked.
+SKIPPED_DOC = ('<style>body{margin:0}section{content-visibility:auto;contain-intrinsic-size:auto 200px;margin-top:3000px}'
+               '</style><section><canvas width=120 height=40></canvas></section>')
+PAGE_SKIPPED = art_page(
+    "skipped", ".far{content-visibility:auto;contain-intrinsic-size:auto 200px;margin-top:3000px}\n"
+    "#close{content-visibility:auto;contain-intrinsic-size:auto 200px}\n"
+    "#box{position:absolute;left:0;top:1200px;width:120px;height:40px;background:#00aa00;animation:slide linear both;"
+    "animation-timeline:view()}\n@keyframes slide{from{transform:translateX(0)}to{transform:translateX(200px)}}",
+    f'<section id="close">{canvas("near")}</section>\n'
+    f'<iframe width="120" height="40" style="display:block;border:0" srcdoc="{SKIPPED_DOC}"></iframe>\n'
+    f'<section class="far">{canvas("drawn")}</section>\n<section class="far">{canvas("undrawn")}</section>\n'
+    '<div id="box"></div>', "halves(at('near'));\nhalves(at('drawn'));")
+# A state puts 3000 px above a section, which skips its canvas.
+PAGE_PUSHED = art_page(
+    "pushed", "#gap{height:0}\nhtml[data-capture-state=open] #gap{height:3000px}\n"
+    "#s{content-visibility:auto;contain-intrinsic-size:auto 200px}",
+    f'<div id="gap"></div>\n<section id="s">{canvas("c")}</section>', "halves(at('c'));")
 PAGE_SLOW = art_page("slow", "#c{margin:40px}", canvas("c", 80), """const g = at('c').getContext('2d');
 setTimeout(() => { g.fillStyle = '#ff0000'; g.fillRect(0, 0, 40, 40); }, 1500);
 setTimeout(() => { g.fillStyle = '#0000ff'; g.fillRect(40, 0, 40, 40); }, 1800);""")
@@ -1454,7 +1473,8 @@ def write_pages(temp: Path, font: Path) -> Path:
                         ("spilled", PAGE_SPILLED), ("rotated", PAGE_ROTATED), ("spanned", PAGE_SPANNED),
                         ("sealed", PAGE_SEALED), ("slipped", PAGE_SLIPPED), ("floated", PAGE_FLOATED),
                         ("blurred", PAGE_BLURRED), ("smoked", PAGE_SMOKED), ("primed", PAGE_PRIMED), ("misted", PAGE_MISTED),
-                        ("twisted", PAGE_TWISTED), ("poised", PAGE_POISED)):
+                        ("twisted", PAGE_TWISTED), ("poised", PAGE_POISED),
+                         ("skipped", PAGE_SKIPPED), ("pushed", PAGE_PUSHED)):
         (pages / f"{name}.html").write_text(text, encoding="utf-8", newline="\n")
     (pages / "art.js").write_text(MODULE_ART, encoding="utf-8", newline="\n")
     return pages
@@ -1933,12 +1953,16 @@ def scenario_j(temp: Path, browser: str | None) -> None:
         (entry_of("once", fold=True), " in the first screen", "#c"),
         (entry_of("leaves", motions=[{"name": "out", "animation": "out"}]), " in motion out", "#c"),
         (entry_of("arrives", motions=[{"name": "in", "animation": "in"}]), " in motion in", "#c"),
+        (entry_of("skipped"), "", "#drawn, #undrawn"),
+        (entry_of("pushed", states=["open"]), " in state open", "#c"),
     )
     dimmed = [{"name": "dim", "animation": "filter", "state": "open"}]
     same = {"page": "pages/same.html", "width": 640, "height": 400, "states": ["open"], "motions": dimmed, "fold": True,
             "pdf": True}
     captured = [entry_of("slow", fold=True), entry_of("moving"), entry_of("signature", blank=["#signature"]),
-                {"id": "judged", **same}, {"id": "named", **same, "blank": ["#two", "#gl"]}]
+                {"id": "judged", **same}, {"id": "named", **same, "blank": ["#two", "#gl"]},
+                {**entry_of("skipped", blank=["#drawn", "#undrawn"], motions=[{"name": "slide", "animation": "slide"}]),
+                 "id": "spared"}]
     edged = [entry_of("edges", fold=True, states=["veiled"], motions=[{"name": "slide", "animation": "move"}]),
              entry_of("lifted", states=["open"]), entry_of("framed"), entry_of("follows", pdf=True),
              {**entry_of("follows", pdf=True, blank=["#g", "#p"]), "id": "unjudged"}, entry_of("long", pdf=True),
@@ -1951,7 +1975,9 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     for (entry, where, names), (code, envelope), (_, out) in zip(refused, runs, specs):
         lines = problem_lines(envelope)
         require(code == 3 and envelope.get("status") == "blocked", f"J: {entry['id']}: exit {code}, lines {lines}")
-        wanted = f"{entry['id']}{where}: canvas {names} shows nothing, shows one flat colour, or is covered, 10 s after"
+        skips = "is in a content-visibility: auto section that the browser skips off screen"
+        wanted = f"{entry['id']}{where}: canvas {names} " + (skips if entry["id"] in ("skipped", "pushed")
+                                                           else "shows nothing, shows one flat colour, or is covered, 10 s after")
         require(len(lines) == 1 and lines[0].startswith(wanted), f"J: {entry['id']}'s lines are {lines}")
         require(not out.exists(), f"J: {out} exists")
     (code, envelope), (_, out) = runs[-1], specs[-1]
@@ -1976,6 +2002,8 @@ def scenario_j(temp: Path, browser: str | None) -> None:
         require(bool(found) and found[-1] - found[0] > 60, f"J: judged.png lacks {colour} in one of its canvases: rows {found}")
     for name in ("judged", "named"):
         check_pdf_canvas(out / f"{name}.pdf", 100, 40)
+    _, _, channels, rows = decode_png((out / "spared.png").read_bytes())
+    require(holds_halves(rows, channels, 0, 0, 120, 40) == (True, True), "J: spared.png lacks red or blue in its top canvas")
 
     (code, envelope), (_, out) = runs[-3], specs[-3]
     require(code == 0 and envelope.get("status") == "complete", f"J: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")

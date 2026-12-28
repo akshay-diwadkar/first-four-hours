@@ -47,6 +47,14 @@ LEGAL_FOOTER = (
 SAMPLES = "Samples: entry {n} must be one relative link to a file inside the canon folder"
 GOVERNS = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGES = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
+ART = 'Art: entry {n} must open "Drawn scene: ", "Code art: ", or "Photo: ", then hold one relative link to a file inside the canon\'s art folder'
+LICENCE = 'Art: entry {n} is a photo, so it must state "Licence: " and the user\'s own or its licence'
+ART_SECTION = (
+    "\n## Art\n\n"
+    "- Drawn scene: [orchard](art/scene.svg) for the home hero.\n"
+    "- Code art: [rain](art/draw.js) for the upload empty state.\n"
+    "- Photo: [orchard](art/orchard.jpg) for the about page. Licence: the user's own.\n"
+)
 
 
 def _paths() -> list[str]:
@@ -320,6 +328,27 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         own_words = own_words.replace(old, new)
     _assert_complete(_check(tmp_path, canon, _logged(tmp_path, canon, own_words)))
 
+    (folder / "art").mkdir()
+    for name in ("scene.svg", "draw.js", "orchard.jpg"):
+        (folder / "art" / name).write_bytes(b"art")
+    _assert_complete(_check(tmp_path, canon, _logged(tmp_path, canon, complete + ART_SECTION)))
+    art_entries = (
+        "- [scene](art/scene.svg) for the hero.\n"
+        "- Drawn scene: [home](samples/home.png) for the hero.\n"
+        "- Code art: [rain](art/missing.js) for the upload empty state.\n"
+        "- Photo: [orchard](art/orchard.jpg) and [scene](art/scene.svg) for the about page. Licence: the user's own.\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page.\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. Licence:\n"
+        "- Drawn scene: [home](art/../samples/home.png) for the hero.\n"
+        "- Photo: [Licence: n/a](art/orchard.jpg) for the hero.\n"
+    )
+    _assert_blocked(
+        _check(tmp_path, canon, complete + "\n## Art\n\n" + art_entries),
+        [ART.format(n=n) for n in (1, 2, 3, 4, 7)] + [LICENCE.format(n=n) for n in (5, 6, 8)],
+    )
+    _assert_blocked(_check(tmp_path, canon, complete + ART_SECTION + ART_SECTION), ["duplicate section: Art"])
+    _assert_blocked(_check(tmp_path, canon, complete + "\n## Art\n\nNo files yet.\n"), ["Art: has no entries"])
+
 
 def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -> None:
     folder = tmp_path / ".canon" / "shop"
@@ -330,6 +359,7 @@ def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -
     base = _canon()
 
     d1 = _blocked_digest(_check(tmp_path, canon, base), MISSING)
+    assert d1 == "e45c641b1995"
     first = LEAF_BODIES["Change log"]
     assert base.count(first) == 1
     first_logged = first.rstrip("\n") + f" Canon: {d1}\n"
@@ -388,6 +418,23 @@ def test_check_refuses_a_canon_changed_without_a_logged_digest(tmp_path: Path) -
     d4 = _blocked_digest(_check(tmp_path, canon, excepted), CHANGED)
     exception = f"- 2026-12-02: Amendment: exception Reason: the user approved it Canon: {d4}\n"
     _assert_complete(_check(tmp_path, canon, excepted.replace(amendment, amendment + exception)))
+
+    art = folder / "art"
+    art.mkdir()
+    for name, data in (("scene.svg", b"<svg/>"), ("draw.js", b"draw()"), ("orchard.jpg", b"jpg")):
+        (art / name).write_bytes(data)
+    with_art = excepted.replace(amendment, amendment + exception) + ART_SECTION
+    d5 = _blocked_digest(_check(tmp_path, canon, with_art), CHANGED)
+    entry = f"- 2026-12-03: Amendment: art Reason: the user approved it Canon: {d5}\n"
+    assert with_art.count(exception) == 1
+    arted = with_art.replace(exception, exception + entry)
+    _assert_complete(_check(tmp_path, canon, arted))
+    (art / "orchard.jpg").write_bytes(b"jpg2")
+    assert _blocked_digest(_check(tmp_path, canon, arted), CHANGED) != d5
+    (art / "orchard.jpg").write_bytes(b"jpg")
+    _assert_complete(_check(tmp_path, canon, arted))
+    (art / "draw.js").unlink()
+    _assert_blocked(_check(tmp_path, canon, arted), [ART.format(n=2)])
 
 
 def _verdict(path: Path, payload: dict[str, Any]) -> Path:

@@ -875,8 +875,9 @@ SHUT = ("at('shutter').attachShadow({ mode: 'closed' }).innerHTML = '<svg width=
         "const red = at('tinted').getContext('2d');\nred.fillStyle = '#ff0000'; red.fillRect(0, 0, 120, 40);")
 
 
-# Never drawn: `inset` in a `foreignObject` that holds the clip it uses, `apart` using that clip from outside it, and
-# `borrowed` using a clip whose `use` draws a circle held there.
+# Never drawn: `inset` in a `foreignObject` that holds the clip it uses, `apart` using that clip from outside it,
+# `borrowed` using a clip whose `use` draws a circle held there, and `lender`, a closed root holding a canvas clipped by
+# a shape its `use` borrows from that root.
 ENCLOSED_EMPTY = ('<svg width="120" height="40"><foreignObject width="120" height="40">'
                   '<svg width="0" height="0" style="position:absolute">'
                   '<clipPath id="held"><circle cx="60" cy="20" r="18"></circle></clipPath>'
@@ -884,6 +885,9 @@ ENCLOSED_EMPTY = ('<svg width="120" height="40"><foreignObject width="120" heigh
                   + clipped_by("inset", "held") + '</foreignObject></svg>' + clipped_by("apart", "held")
                   + '<svg width="0" height="0" style="position:absolute"><clipPath id="loan"><use href="#round"></use>'
                     '</clipPath></svg>' + clipped_by("borrowed", "loan"))
+LENDER = """at('lender').attachShadow({ mode: 'closed' }).innerHTML = `<svg width="0" height="0" style="position:absolute">
+  <defs><circle id="coin" cx="60" cy="20" r="18"></circle></defs><clipPath id="loaned"><use href="#coin"></use></clipPath></svg>
+  <canvas width="120" height="40" style="display:block;clip-path:url(#loaned)"></canvas>`;"""
 
 
 PAGE_EMPTY = art_page(
@@ -897,7 +901,7 @@ PAGE_EMPTY = art_page(
     + f'<div id="under">{canvas("covered")}<div id="box"></div></div><div id="closed"></div>'
     + framed("background:linear-gradient(90deg,#ff0000 50%,#0000ff 50%)")
     + CLIPS + CLIPPED_EMPTY + f'<div id="split"></div><div id="mist"><div>{canvas("faint")}</div></div>'
-    + ENCLOSED_EMPTY + '<script type="module" src="art.js"></script>',
+    + ENCLOSED_EMPTY + '<div id="lender"></div><script type="module" src="art.js"></script>',
     """halves(at('painted'));
 const gl = at('flat').getContext('webgl');
 gl.clearColor(0, 0.5, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -918,7 +922,7 @@ host.attachShadow({ mode: 'open' }).append(inner);
 at('split').attachShadow({ mode: 'open' }).innerHTML = '<canvas id="pane" width="120" height="40"></canvas>';
 halves(at('faint'));
 at('mist').attachShadow({ mode: 'closed' }).innerHTML = '<div style="filter:opacity(0)"><slot></slot></div>';
-""" + SLOT_AWAY + "\n" + SHUT)
+""" + SLOT_AWAY + "\n" + SHUT + "\n" + LENDER)
 MODULE_ART = """const g = document.getElementById('module').getContext('2d');
 g.fillRect(0, 0, 20, 20);
 """
@@ -1947,7 +1951,7 @@ def scenario_j(temp: Path, browser: str | None) -> None:
     refused = (
         (entry_of("empty"), "", "#never, #flat, #module, #resize, #covered, #closed, #framed, #sunk, "
                                 "#cut, #lettered, #nested, #wrapped, #shut, #tinted, #split >>> #pane, #faint, "
-                                "#inset, #apart, #borrowed"),
+                                "#inset, #apart, #borrowed, #lender"),
         (entry_of("opened", states=["open"]), " in state open", "#c"),
         (entry_of("printed", pdf=True), " in print", "#c"),
         (entry_of("once", fold=True), " in the first screen", "#c"),

@@ -38,9 +38,17 @@ ART_MESSAGE = (
     'Art: entry {n} must open "Drawn scene: ", "Code art: ", or "Photo: ", '
     "then hold one relative link to a file inside the canon's art folder"
 )
-LICENCE_MESSAGE = 'Art: entry {n} is a photo, so it must state "Licence: " and the user\'s own or its licence'
+LICENCE_MESSAGE = (
+    'Art: entry {n} is a photo, so after its link it must state "Licence: the user\'s own", '
+    'or "Licence: " with its licence, "Maker: " with its maker, and "Source: " with its http or https URL'
+)
 ART_LABELS = ("Drawn scene: ", "Code art: ", "Photo: ")
-LICENCE_RE = re.compile(r"Licence: *\S")
+OWN_PHOTO_RE = re.compile(r"Licence: *the user's own")
+PHOTO_SOURCE_RES = (
+    re.compile(r"Licence: *\S"),
+    re.compile(r"Maker: *(?!https?://)\S"),
+    re.compile(r"Source: *https?://\S"),
+)
 MISSING_DIGEST_MESSAGE = (
     'Change log: the latest entry must end with "Canon: {digest}", the canon\'s digest; '
     "log any change made since that entry as a new entry first"
@@ -393,6 +401,11 @@ def art_link(text: str, canon_dir: Path) -> re.Match[str] | None:
     return links[0] if inside else None
 
 
+def photo_sourced(after_link: str) -> bool:
+    """Return whether a photo entry's text after its link says the photo is the user's own or names licence, maker, and source."""
+    return OWN_PHOTO_RE.search(after_link) is not None or all(pattern.search(after_link) for pattern in PHOTO_SOURCE_RES)
+
+
 def check_art(count: int, content: list[Line], canon_dir: Path) -> list[str]:
     if count == 0:
         return []
@@ -406,7 +419,7 @@ def check_art(count: int, content: list[Line], canon_dir: Path) -> list[str]:
         link = art_link(text, canon_dir)
         if link is None or not text.startswith(ART_LABELS):
             problems.append(ART_MESSAGE.format(n=number))
-        elif text.startswith("Photo: ") and LICENCE_RE.search(text[link.end() :]) is None:
+        elif text.startswith("Photo: ") and not photo_sourced(text[link.end() :]):
             problems.append(LICENCE_MESSAGE.format(n=number))
     return problems
 

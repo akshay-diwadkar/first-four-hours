@@ -48,12 +48,17 @@ SAMPLES = "Samples: entry {n} must be one relative link to a file inside the can
 GOVERNS = "Governs: entry {n} must be one relative path or glob in backticks"
 CHANGES = 'Change log: entry {n} must read "YYYY-MM-DD: what changed Reason: why"'
 ART = 'Art: entry {n} must open "Drawn scene: ", "Code art: ", or "Photo: ", then hold one relative link to a file inside the canon\'s art folder'
-LICENCE = 'Art: entry {n} is a photo, so it must state "Licence: " and the user\'s own or its licence'
+LICENCE = (
+    'Art: entry {n} is a photo, so after its link it must state "Licence: the user\'s own", '
+    'or "Licence: " with its licence, "Maker: " with its maker, and "Source: " with its http or https URL'
+)
 ART_SECTION = (
     "\n## Art\n\n"
     "- Drawn scene: [orchard](art/scene.svg) for the home hero.\n"
     "- Code art: [rain](art/draw.js) for the upload empty state.\n"
     "- Photo: [orchard](art/orchard.jpg) for the about page. Licence: the user's own.\n"
+    "- Photo: [orchard](art/orchard.jpg) for the team page. Maker: Ana Ruiz. Source: https://example.org/orchard. "
+    "Licence: CC BY 4.0.\n"
 )
 
 
@@ -341,10 +346,25 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         "- Photo: [orchard](art/orchard.jpg) for the about page. Licence:\n"
         "- Drawn scene: [home](art/../samples/home.png) for the hero.\n"
         "- Photo: [Licence: n/a](art/orchard.jpg) for the hero.\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. Licence: CC BY 4.0\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. Licence: CC BY 4.0 Maker: Ana Ruiz\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. Licence: CC BY 4.0 Source: https://example.org/orchard\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Maker: https://example.org/orchard Source: https://example.org/orchard\n"
+        "- Photo: [Maker: Ana Ruiz](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Source: https://example.org/orchard\n"
+        "- Photo: [Source: https://example.org/orchard](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Maker: Ana Ruiz\n"
+        "- Photo: [Licence: the user's own](art/orchard.jpg) for the about page. Licence: CC BY 4.0\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: https://creativecommons.org/licenses/by/4.0/ Maker: Ana Ruiz\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Maker: Ana Ruiz Source: the photographer's site\n"
+        "- Photo: [orchard](art/../art/orchard.jpg) for the about page. Licence: the user's own.\n"
     )
     _assert_blocked(
         _check(tmp_path, canon, complete + "\n## Art\n\n" + art_entries),
-        [ART.format(n=n) for n in (1, 2, 3, 4, 7)] + [LICENCE.format(n=n) for n in (5, 6, 8)],
+        [ART.format(n=n) for n in (1, 2, 3, 4, 7, 18)] + [LICENCE.format(n=n) for n in (5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)],
     )
     _assert_blocked(_check(tmp_path, canon, complete + ART_SECTION + ART_SECTION), ["duplicate section: Art"])
     _assert_blocked(_check(tmp_path, canon, complete + "\n## Art\n\nNo files yet.\n"), ["Art: has no entries"])

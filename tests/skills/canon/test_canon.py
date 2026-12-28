@@ -361,10 +361,23 @@ def test_check_accepts_a_complete_canon_and_names_each_missing_or_malformed_part
         "- Photo: [orchard](art/orchard.jpg) for the about page. "
         "Licence: CC BY 4.0 Maker: Ana Ruiz Source: the photographer's site\n"
         "- Photo: [orchard](art/../art/orchard.jpg) for the about page. Licence: the user's own.\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: Maker: Ana Ruiz Source: https://example.org/orchard\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Maker: Source: https://example.org/orchard\n"
+        "- Photo: [orchard](art/orchard.jpg) for the team page. "
+        "Maker: . Source: https://example.org/orchard. Licence: CC BY 4.0.\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: Source: https://example.org/orchard Maker: Ana Ruiz\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Maker: Licence: CC BY 4.0 Source: https://example.org/orchard\n"
+        "- Photo: [orchard](art/orchard.jpg) for the about page. "
+        "Licence: CC BY 4.0 Maker: Ana Ruiz Source: https://example.org/orchard Licence:\n"
     )
     _assert_blocked(
         _check(tmp_path, canon, complete + "\n## Art\n\n" + art_entries),
-        [ART.format(n=n) for n in (1, 2, 3, 4, 7, 18)] + [LICENCE.format(n=n) for n in (5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)],
+        [ART.format(n=n) for n in (1, 2, 3, 4, 7, 18)]
+        + [LICENCE.format(n=n) for n in (5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24)],
     )
     _assert_blocked(_check(tmp_path, canon, complete + ART_SECTION + ART_SECTION), ["duplicate section: Art"])
     _assert_blocked(_check(tmp_path, canon, complete + "\n## Art\n\nNo files yet.\n"), ["Art: has no entries"])

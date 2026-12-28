@@ -44,11 +44,8 @@ LICENCE_MESSAGE = (
 )
 ART_LABELS = ("Drawn scene: ", "Code art: ", "Photo: ")
 OWN_PHOTO_RE = re.compile(r"Licence: *the user's own")
-PHOTO_SOURCE_RES = (
-    re.compile(r"Licence: *\S"),
-    re.compile(r"Maker: *(?!https?://)\S"),
-    re.compile(r"Source: *https?://\S"),
-)
+PHOTO_LABEL_RE = re.compile(r"(Licence|Maker|Source):")
+PHOTO_URL_RE = re.compile(r"https?://\S")
 MISSING_DIGEST_MESSAGE = (
     'Change log: the latest entry must end with "Canon: {digest}", the canon\'s digest; '
     "log any change made since that entry as a new entry first"
@@ -401,9 +398,30 @@ def art_link(text: str, canon_dir: Path) -> re.Match[str] | None:
     return links[0] if inside else None
 
 
+def photo_label_valued(label: str, value: str) -> bool:
+    """Return whether one photo label's own value, the text after it up to the next label, is a valid licence, maker, or source."""
+    value = value.lstrip(" ")
+    if not value or value[0].isspace():
+        return False
+    if label == "Source":
+        return PHOTO_URL_RE.match(value) is not None
+    if label == "Maker" and PHOTO_URL_RE.match(value) is not None:
+        return False
+    return any(char.isalnum() for char in value)
+
+
 def photo_sourced(after_link: str) -> bool:
-    """Return whether a photo entry's text after its link says the photo is the user's own or names licence, maker, and source."""
-    return OWN_PHOTO_RE.search(after_link) is not None or all(pattern.search(after_link) for pattern in PHOTO_SOURCE_RES)
+    """Return whether a photo entry's text after its link says the photo is the user's own or gives every label its own value."""
+    if OWN_PHOTO_RE.search(after_link) is not None:
+        return True
+    labels = list(PHOTO_LABEL_RE.finditer(after_link))
+    found: set[str] = set()
+    for index, label in enumerate(labels):
+        end = labels[index + 1].start() if index + 1 < len(labels) else len(after_link)
+        if not photo_label_valued(label.group(1), after_link[label.end() : end]):
+            return False
+        found.add(label.group(1))
+    return found == {"Licence", "Maker", "Source"}
 
 
 def check_art(count: int, content: list[Line], canon_dir: Path) -> list[str]:

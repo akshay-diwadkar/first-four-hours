@@ -43,8 +43,8 @@ art. One of which all the page shows is then empty or one flat colour, or which 
 capture, and so does one that an image should show and that is covered in every such image, though one an image shows
 may be covered in another. The entry's `blank`, a list for canvases meant to show nothing or to stay hidden, names a
 canvas as the failure does and spares it. A canvas inside a closed shadow root is named by the element that hosts the
-root. A canvas inside an iframe, or one that a page adds or first shows after loading, is not checked. Nor is one in a
-`content-visibility: auto` section that is off screen, whose area an image can show empty. A picture can
+root. A canvas inside an iframe, or one that a page adds or first shows after loading, is not checked. One in a section
+the browser skips under `content-visibility: auto` fails an image whose area holds it, drawn or not, unless `blank` names it. A picture can
 lay the page out at 1x1 for a moment, so on rare occasions art drawn late, only once, and sized from the window is
 captured too small. A page with a canvas to check is
 printed to its PDF in the very form it is judged in: print media at the PDF's page size.
@@ -1400,6 +1400,14 @@ class EntryProblem(Exception):
 
 class ArtRefused(EntryProblem):
     """A canvas an image is refused for; the image is made once more, from a fresh load, before the entry fails."""
+
+
+SKIPPED_BOX = """function () {
+    const sure = { opacityProperty: true, visibilityProperty: true };
+    if (!this.checkVisibility(sure) || this.checkVisibility({ ...sure, contentVisibilityAuto: true })) return null;
+    const box = this.getBoundingClientRect();
+    return [box.left + scrollX, box.top + scrollY, box.right + scrollX, box.bottom + scrollY];
+}"""
 
 
 def canvas_names(found: list[tuple[int, str]] | set[tuple[int, str]]) -> str:
@@ -4748,6 +4756,31 @@ class Capturer:
                    and layout.path(layout.closed.get(node, node)) not in entry.blank
                    for node in [*layout.nodes, *layout.closed])
 
+    def skipped_canvases(self, entry: Entry, layout: CanvasLayout, area: Box) -> list[tuple[int, str]]:
+        """Each canvas of the page's own document or shadow roots, but for those `blank` names, that the browser skips under
+        `content-visibility: auto` and whose page box meets `area` by at least 2 px each way: its place and its name."""
+        found: list[tuple[int, str]] = []
+        for node in [*layout.nodes, *layout.closed]:
+            if node.tag != "canvas" or node.svg or node.pseudo:
+                continue
+            host = layout.closed.get(node, node)
+            name = layout.path(host)
+            if name in entry.blank:
+                continue
+            try:
+                handle = self.page.resolve(node.backend)
+                reply = self.page.call("Runtime.callFunctionOn", {"objectId": handle, "functionDeclaration": SKIPPED_BOX,
+                                                                  "returnByValue": True})
+            except ProtocolReply:
+                continue
+            values = reply.get("result", {}).get("value")
+            if not values:
+                continue
+            held = meet((values[0], values[1], values[2], values[3]), area)
+            if held and held[2] - held[0] >= 2 and held[3] - held[1] >= 2:
+                found.append((host.order, name))
+        return found
+
     def wait_for_art(self, entry: Entry, where: str, file: str, area: Callable[[], Box], beyond: bool = True,
                      forms: tuple[Callable[[], Any], ...] = (lambda: None,), look: bool = False, quiet: bool = False) -> bool:
         """Before an image of `area`, give each canvas it shows time to show art and then to hold still, in each form of
@@ -4764,6 +4797,12 @@ class Capturer:
             form()
             if quiet:
                 time.sleep(ART_WAIT)
+            skipped = self.skipped_canvases(entry, CanvasLayout(self.page, entry.width, entry.height), area())
+            if skipped:
+                raise EntryProblem(f"{entry.ident}{where}: canvas {canvas_names(skipped)} is in a content-visibility: auto "
+                                   "section that the browser skips off screen, so an image would show its area empty; give "
+                                   "that section content-visibility: visible, or, only if it is meant to be empty, name it in "
+                                   'the entry\'s "blank"')
             start = time.monotonic()
             while True:
                 judged = time.monotonic()

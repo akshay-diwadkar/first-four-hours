@@ -609,6 +609,13 @@
     "text": "In either mode, and even to locate a cause, it never opens the project's `.first-four-hours/canon/` folder, which holds what the user was shown."
   },
   {
+    "id": "canon.judge-reactions-isolation",
+    "skill": "canon",
+    "source": "references/judge.md",
+    "surface": "doctor",
+    "text": "Nor does it open the reactions folder of any canon, which holds what the user said of designs they were shown."
+  },
+  {
     "id": "canon.hub-ignored-first",
     "skill": "canon",
     "source": "references/direction.md",

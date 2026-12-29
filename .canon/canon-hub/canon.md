@@ -4,7 +4,7 @@
 
 ### Thesis
 
-A quiet, dark workbench that keeps one thing in focus at a time and the whole run in view at the side. A rail of the run's five stages, each with its progress, sits on the left. The stage open in the middle shows one reference, rough, or design large, with its reactions beside it. Everything the user says collects in a tray at the foot of the rail, as the text they will paste into chat. Type alone and the run's own content carry it: no illustration and no decoration. The look is fixed. Every user, on every run, gets the same pages, layout, styles, and controls, and only the content changes.
+A quiet, dark workbench that keeps one thing in focus at a time and the whole run in view at the side. A rail of the open round's stages, each with its progress, sits on the left. The stage open in the middle shows one reference, rough, or design large, with its reactions beside it. Everything the user says collects in a tray at the foot of the rail, as the text they will paste into chat. Type alone and the run's own content carry it: no illustration and no decoration. The look is fixed. Every user, on every run, gets the same pages, layout, styles, and controls, and only the content changes.
 
 ### Personality
 
@@ -55,7 +55,7 @@ A quiet, dark workbench that keeps one thing in focus at a time and the whole ru
 
 ### Spacing
 
-- A 244px rail, a 60px top bar, and a main area padded 26px by 34px. Gaps of 16 to 22px separate panels, and the side panel is 360px wide beside the viewer. Rejected: a full-width page with no rail. Reason: the run's stages and the tray must stay on screen while the main area shows one item large.
+- A 244px rail, a 60px top bar, and a main area padded 26px by 34px. Gaps of 16 to 22px separate panels, and the side panel is 360px wide beside the viewer, 480px on the Draft canon stage, where it holds the canon's text. Rejected: a full-width page with no rail. Reason: the run's stages and the tray must stay on screen while the main area shows one item large.
 - Corners are 10 to 16px on panels and cards, 9 to 11px on buttons, and fully round on chips and the theme switch. Rejected: square corners. Reason: Convention: the user approved this look in the mockup.
 
 ### Components
@@ -64,6 +64,7 @@ A quiet, dark workbench that keeps one thing in focus at a time and the whole ru
 - A reaction is four equal buttons, Love, Like, Mixed, and Dislike, each with a line icon above its label. Below them are "What is it about?" chips (Idea, Layout, Type, Colour, Imagery, Motion, Tone) and a free-text note. Rejected: a star rating or thumbs. Reason: canon records likes and dislikes with what they were about, in the user's words.
 - The copy tray is a panel docked at the foot of the rail. It shows a dot per recent reaction colour, "N reactions ready", and an accent "Copy for chat" button with its C key cap, and it appears with the first reaction. Rejected: a floating button over the content. Reason: it must stay on screen without ever sitting over the work.
 - Primary buttons are filled with the text colour, secondary buttons are outlined, segmented switches sit in a recessed track, and key caps show the shortcut on each control that has one. Rejected: accent-filled buttons everywhere. Reason: the accent is kept for the tray's Copy, picks, and the current state, so they stand out.
+- The rail opens with the round on view, "Round N · kind", and its status below it as a coloured dot and a word: Open in the accent, Approved in the like colour, Turned down in the dislike colour. Earlier rounds sit under the stages as numbered rows with their kind, date, and status. Opening one shows its stages read only: a "Back to round N" row at the top of the rail, a Read only tag in the crumb, a dashed note above the view, and its controls disabled. Rejected: a round menu in the top bar. Reason: a menu would open over the work, and the rail already holds the run's order.
 
 ### Motion
 
@@ -84,10 +85,12 @@ A quiet, dark workbench that keeps one thing in focus at a time and the whole ru
 - A top bar holds the brand, the run and stage crumb, the keyboard help, and the theme switch. Below it, the stage rail sits on the left with the tray at its foot, and the main area sits on the right. Each stage view opens with a kicker, a heading put as a question or instruction, a lede, and its count on the right. Rejected: content first with navigation on top. Reason: the rail's order is the run's order, and the user reads where they are before what is in front of them.
 - References: a filmstrip of every reference in one row above one focused viewer, with the side panel to its right holding the maker, medium, link, and reactions. Left and right arrows step between references, up and down arrows step through each one's screenshots, and Full size opens a lightbox. Rejected: one long scrolling page of references. Reason: the user called the scrolling page mediocre, and stepping keeps one reference in focus.
 - Brief: cards in two columns, a wide card spanning both, each taking Correct and Add notes. Roughs: a wall of four columns, and opening one shows it large beside the rail with its reactions. Designs: device, state, motion, and version switches above a framed design, with marks and reactions to its right. Rejected: one layout for every stage. Reason: each stage's job differs, and the rail and tray stay the same across all of them.
+- Draft canon: the chosen design in the viewer with its device and state switches, and a This draft / Canon it replaces switch when the draft would replace an approved canon. Beside it, the whole draft as readable text in the widened side panel, with a chip per section to jump to it, a Note on each section, and Approve this canon at its foot. The text scrolls inside its panel, never the page. Rejected: the canon's text below the design. Reason: the user reads each rule against the design it came from, and the stage must not become a long scroll.
+- A change round: its kind in the kicker, "Approve this change?" as the heading, and the reason as the lede. Then three cards in a row: Now reads, Would read in an accent border, and Your decision with Approve, Turn down, and a note. Below them, the before and after renders side by side and labelled, under one device and state switch. Its one stage is Proposed change. Rejected: before and after one at a time behind a switch. Reason: canon shows each change side by side, and the user must see both at once.
 
 ### Density
 
-- One item is in focus per view, with its details and reactions beside it and never more than one row of thumbnails above. Rejected: grids of every item with inline forms. Reason: the user judges one design at a time over a long run.
+- One item is in focus per view (a reference, a rough, a design, the draft canon, or one change with its before and after), with its details and reactions beside it and never more than one row of thumbnails above. Rejected: grids of every item with inline forms. Reason: the user judges one design at a time over a long run.
 - High-utility detail lives behind a trigger beside what calls for it: Full size beside the viewer opens the lightbox, the tray's count opens the preview of the text for chat, the ? button opens the keyboard sheet, and Mark a part sits beside the design's switches. Rejected: showing all of it at once. Reason: it is needed now and then, and the focused item keeps the room.
 
 ### Surface separation
@@ -155,6 +158,10 @@ A quiet, dark workbench that keeps one thing in focus at a time and the whole ru
 - [Roughs, short laptop](s3-app-laptop.png)
 - [Design, desktop](s4-app-desktop.png)
 - [Design, short laptop](s4-app-laptop.png)
+- [Draft canon, desktop](s5-app-desktop.png)
+- [Draft canon, short laptop](s5-app-laptop.png)
+- [Change round, desktop](s6-app-desktop.png)
+- [Change round, short laptop](s6-app-laptop.png)
 
 Quality bar: not required
 
@@ -165,3 +172,4 @@ Quality bar: not required
 ## Change log
 - 2026-12-29: Adoption: the hub design of the mockup the user approved, with Inter and JetBrains Mono shipped as font files in place of the system face, two symbols drawn as line icons, quiet text and the light accent raised to 4.5:1 contrast, desktop and short-laptop contexts, and the Tray preview kept as a named exception. Reason: the user approved the mockup ("I love this new hub") and approved this canon as drafted. Canon: ff033ecacfc7
 - 2026-12-29: Amendment: Governs moves from `skills/workbench/canon/hub/**` to `skills/workbench/canon/assets/hub/**`. Reason: the repository's validator allows a skill's shipped files only under assets/ and its other listed folders, so the hub can live only there; the user approved the change. Canon: b507ffa12ca3
+- 2026-12-29: Amendment: adds the Draft canon stage, change rounds, and earlier rounds in the rail: the round and its status head the rail, the side panel widens to 480px on the Draft canon stage, three rules are added and three edited, and the Draft canon and Change round samples join the samples. Reason: canon's guidance makes the hub show the draft canon, each proposed change, and earlier rounds, the approved mockup left them unshown, and the hub must be the same for every run; the user approved the change round. Canon: b9916ea78c79

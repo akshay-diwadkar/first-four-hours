@@ -19,6 +19,18 @@ HUB_PARTS = (ARTIFACT_ROOT, "canon")
 HUB_DIR = "/".join(HUB_PARTS)
 HUB_RULE = f"/{HUB_DIR}/"
 HUB_FILENAME = "index.html"
+ROUNDS_FILENAME = "rounds.json"
+ASSET_DIR = Path(__file__).resolve().parent.parent / "assets" / "hub"
+HUB_ASSETS = (
+    "index.html",
+    "hub.css",
+    "hub.js",
+    "fonts/Inter.ttf",
+    "fonts/JetBrainsMono-Regular.woff2",
+    "fonts/JetBrainsMono-Bold.woff2",
+    "fonts/Inter-OFL.txt",
+    "fonts/JetBrainsMono-OFL.txt",
+)
 GIT_TIMEOUT_SECONDS = 30
 
 
@@ -176,8 +188,21 @@ def prepare_workspace(repo_root: Path, slug: str) -> tuple[Path, bool]:
     return destination, exclude is not None
 
 
+def _write_assets(folder: Path) -> None:
+    """Write the shipped hub files over the hub folder, each only when it differs, and nothing else."""
+    for name in HUB_ASSETS:
+        target = folder / name
+        if _is_link(target) or target.exists() and not target.is_file() or _is_link(target.parent):
+            raise WorkspaceError(f"{target} is not a regular file; remove it before using the hub folder")
+        data = (ASSET_DIR / name).read_bytes()
+        if not target.is_file() or target.read_bytes() != data:
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(data)
+
+
 def prepare_hub(repo_root: Path, slug: str) -> tuple[Path, bool, bool]:
-    """Create .first-four-hours/canon/<slug>/, prove git ignores that folder, and return (page path, git_ignored, page exists)."""
+    """Create .first-four-hours/canon/<slug>/, prove git ignores it, write the shipped hub files into it, and return
+    (page path, git_ignored, whether the folder already held rounds.json)."""
     root = _existing_root(repo_root)
     normalized = normalize_slug(slug, f"the slug of the {HUB_DIR}/<slug>/ folder")
     relative = f"{HUB_DIR}/{normalized}"
@@ -186,6 +211,12 @@ def prepare_hub(repo_root: Path, slug: str) -> tuple[Path, bool, bool]:
     destination = root / relative / HUB_FILENAME
     if _is_link(destination) or destination.exists() and not destination.is_file():
         raise WorkspaceError(f"{destination} is not a regular file; remove it before using the {relative}/ folder")
+    existing = (root / relative / ROUNDS_FILENAME).is_file()
+    if destination.is_file() and not existing and destination.read_bytes() != (ASSET_DIR / HUB_FILENAME).read_bytes():
+        raise WorkspaceError(
+            f"{root / relative} holds a hub made before this version, whose earlier rounds would be overwritten; "
+            f"use a new slug, or delete {root / relative}"
+        )
     made: list[Path] = []
     try:
         for folder in folders:
@@ -200,4 +231,5 @@ def prepare_hub(repo_root: Path, slug: str) -> tuple[Path, bool, bool]:
             with contextlib.suppress(OSError):
                 folder.rmdir()
         raise
-    return destination, exclude is not None, destination.is_file()
+    _write_assets(root / relative)
+    return destination, exclude is not None, existing

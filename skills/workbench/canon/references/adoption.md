@@ -5,7 +5,7 @@ Take a user from the direction their code already holds to an approved canon. [D
 ## Entry
 
 1. When the code holds a design system, or a look its built surfaces share, offer it for adoption instead of a fresh choice: code may show an earlier run's defaults rather than intent. When the user takes it, go to step 3.
-2. When two or more built surfaces share no look and no system exists, first show the inconsistency: render each surface's main view in one viewing context, as [Judge](judge.md#surface-mode) captures a static look, into a new temporary folder outside the project, tile the renders side by side in one image, each labelled with its path, show that image in the hub, and name each difference. The user then chooses consolidate, going to step 3 with the strongest existing direction, which you name and say why, or redirect.
+2. When two or more built surfaces share no look and no system exists, first show the inconsistency: render each surface's main view in one viewing context, as [Judge](judge.md#surface-mode) captures a static look, into a new temporary folder outside the project, tile the renders side by side in one image, each labelled with its path, show that image in the hub as its surfaces, naming each difference. The user then chooses consolidate, going to step 3 with the strongest existing direction, which you name and say why, or redirect.
 
 When the user declines adoption or chooses redirect, continue Direction from step 4, then step 6 here.
 

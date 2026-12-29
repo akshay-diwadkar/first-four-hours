@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -1104,14 +1105,116 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert code == 0 and envelope["status"] == "complete", envelope
     made = envelope["result"]
     assert Path(made["path"]) == shop / "index.html" and made["git_ignored"] is True and made["existing"] is False, made
-    assert not (shop / "index.html").exists()
+    shipped = _files(REPO_ROOT / "skills" / "workbench" / "canon" / "assets" / "hub")
+    assert len(shipped) == 8 and _files(shop) == shipped
     (shop / "reference.png").write_bytes(b"shot")
     assert subprocess.run(["git", "check-ignore", "-q", str(shop / "reference.png")], cwd=hubbed, check=False).returncode == 0
-    (shop / "index.html").write_bytes(b"<h1>hub</h1>")
-    hub_files = _files(shop)
+    (shop / "reference.png").unlink()
+
+    originals = tmp_path / "originals"
+    (originals / "rough").mkdir(parents=True)
+    shot, other_shot = originals / "my screen.png", originals / "other.png"
+    shot.write_bytes(b"png")
+    other_shot.write_bytes(b"other")
+    (originals / "rough" / "index.html").write_bytes(b"<p>rough</p>")
+    (originals / "rough" / "more.css").write_bytes(b"p{}")
+
+    def content(n: int, status: str = "open", screen: Path = shot, product: str = "Shop", page: Path | None = None, **round_: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "n": n, "kind": "Direction", "date": "2026-12-29", "status": status,
+            "references": [{"name": "One", "maker": "Maker", "medium": "Website", "url": "https://example.com", "screens": [str(screen)]}],
+            "roughs": [{"name": "Rough", "character": "Calm.", "thesis": "A page.", "page": str(page or originals / "rough" / "index.html")}],
+        }
+        return {"product": product, "round": {**base, **round_}}
+
+    def install(name: str, data: Any, slug: str = "shop", where: Path = tmp_path) -> tuple[int, dict[str, Any]]:
+        (where / name).write_text(json.dumps(data), encoding="utf-8")
+        return _run(hubbed, "hub", slug=slug, content=where / name)
+
+    def blocked(result: tuple[int, dict[str, Any]], *words: str) -> None:
+        assert result[0] == 3 and result[1]["status"] == "blocked", result
+        message = result[1]["diagnostics"][0]["message"]
+        assert all(word in message for word in words), message
+
+    code, envelope = install("r1.json", content(1))
+    assert code == 0 and envelope["status"] == "complete" and envelope["result"]["existing"] is False, envelope
+    script = (shop / "content.js").read_text(encoding="utf-8")
+    assert script.startswith("window.CANON_HUB = ") and script.endswith(";")
+    hub_data = json.loads(script.removeprefix("window.CANON_HUB = ").removesuffix(";"))
+    assert hub_data["slug"] == "shop" and hub_data["product"] == "Shop"
+    entry = hub_data["rounds"][0]
+    assert entry["references"][0]["screens"] == ["round-1/1-my-screen.png"] and entry["roughs"][0]["page"] == "round-1/2/index.html"
+    assert all((shop / path).is_file() for path in (entry["references"][0]["screens"][0], entry["roughs"][0]["page"], "round-1/2/more.css"))
+    assert json.loads((shop / "rounds.json").read_text(encoding="utf-8"))["rounds"] == [entry]
+    code, envelope = install("r1b.json", content(1, screen=other_shot))
+    assert code == 0 and envelope["result"]["existing"] is True, envelope
+    assert not (shop / "round-1" / "1-my-screen.png").exists() and (shop / "round-1" / "1-other.png").is_file()
+
+    second = hubbed.resolve() / ".first-four-hours" / "canon" / "second"
+    code, envelope = install("s1.json", content(1, product="Second"), slug="second")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert {name: data for name, data in _files(second).items() if name in shipped} == shipped
+    assert (second / "content.js").read_bytes() != (shop / "content.js").read_bytes()
+
+    (shop / "keep.txt").write_bytes(b"mine")
+    (shop / "hub.css").write_bytes(b"tampered")
+    hub_kept = {name: data for name, data in _files(shop).items() if name != "hub.css"}
     code, envelope = _run(hubbed, "hub", slug="shop")
-    assert code == 0 and envelope["status"] == "complete" and envelope["result"]["existing"] is True, envelope
-    assert _files(shop) == hub_files
+    assert code == 0 and envelope["result"]["existing"] is True, envelope
+    assert _files(shop) == {**hub_kept, "hub.css": shipped["hub.css"]}
+
+    code, envelope = install("r1c.json", content(1, "approved", screen=other_shot))
+    assert code == 0, envelope
+    closed = _files(shop)
+    closed_entry = json.loads((shop / "rounds.json").read_text(encoding="utf-8"))["rounds"][0]
+    assert closed_entry["status"] == "approved"
+    code, envelope = install("r1d.json", content(1, "approved", screen=other_shot))
+    assert code == 0 and _files(shop) == closed, envelope
+    changed = content(1, "approved", screen=other_shot)
+    changed["round"]["roughs"][0]["thesis"] = "Another page."
+    blocked(install("r1e.json", changed), "round 1 is closed")
+    assert _files(shop) == closed
+
+    shot_two, page_two = originals / "next_round.png", originals / "rough-next_round"
+    page_two.mkdir()
+    shot_two.write_bytes(b"next_round")
+    (page_two / "index.html").write_bytes(b"<p>next_round</p>")
+    next_round = content(2, screen=shot_two, page=page_two / "index.html")
+    other_shot.unlink()
+    shot.unlink()
+    shutil.rmtree(originals / "rough")
+    code, envelope = install("r2.json", next_round)
+    assert code == 0 and envelope["status"] == "complete", envelope
+    assert all(data == closed[name] for name, data in _files(shop).items() if name.startswith("round-1/"))
+    assert {name for name in closed if name.startswith("round-1/")} == {name for name in _files(shop) if name.startswith("round-1/")}
+    rounds = json.loads((shop / "rounds.json").read_text(encoding="utf-8"))["rounds"]
+    assert rounds[0] == closed_entry and rounds[1]["n"] == 2
+    twice = _files(shop)
+    blocked(install("r3.json", content(3, screen=shot_two, page=page_two / "index.html")), "install round 2 again marked approved or declined")
+    blocked(install("r4.json", content(4, screen=shot_two, page=page_two / "index.html")), "round.n")
+    assert _files(shop) == twice
+
+    old = hubbed.resolve() / ".first-four-hours" / "canon" / "old"
+    old.mkdir()
+    (old / "index.html").write_bytes(b"<h1>hub</h1>")
+    blocked(_run(hubbed, "hub", slug="old"), "use a new slug, or delete")
+    blocked(install("old.json", content(1, screen=shot_two, page=page_two / "index.html"), slug="old"), "use a new slug, or delete")
+    assert _files(old) == {"index.html": b"<h1>hub</h1>"}
+
+    fresh = hubbed.resolve() / ".first-four-hours" / "canon" / "fresh"
+    duplicate = content(1, screen=shot_two, page=page_two / "index.html")
+    duplicate["round"]["roughs"] *= 2
+    scheme = content(1, screen=shot_two, page=page_two / "index.html")
+    scheme["round"]["references"][0]["url"] = "javascript:alert(1)"
+    unknown = content(1, screen=shot_two, page=page_two / "index.html", bogus=1)
+    blocked(install("dup.json", duplicate, slug="fresh"), "roughs[1]", "Rough")
+    blocked(install("scheme.json", scheme, slug="fresh"), "references[0].url")
+    blocked(install("unknown.json", unknown, slug="fresh"), "$.round.bogus")
+    blocked(install("missing.json", content(1, screen=originals / "gone.png", page=page_two / "index.html"), slug="fresh"), "does not exist")
+    blocked(install("inside.json", content(1, screen=shop / "round-2" / "1-next_round.png", page=page_two / "index.html"), slug="fresh"), "inside .first-four-hours/canon/")
+    blocked(install("index-beside.json", content(1, screen=shot_two, page=page_two / "index.html"), slug="fresh", where=page_two), "holds .first-four-hours/canon/ or the content file")
+    assert not fresh.exists()
+    hub_files = _files(shop)
     (hubbed / ".gitignore").write_text("*\n!*/\n!*.png\n", encoding="utf-8")
     code, envelope = _run(hubbed, "hub", slug="other")
     assert code == 3 and envelope["status"] == "blocked", envelope

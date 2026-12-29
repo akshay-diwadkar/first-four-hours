@@ -1,0 +1,59 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 1,
+    "kind": "Canon",
+    "date": "2026-12-20",
+    "status": "approved",
+    "draft": {
+      "from": "Console, version 2",
+      "text": "# Canon: Sample product\n\n## Character\n\n### Thesis\n\nA calm page that keeps **one thing** in focus. Type alone carries it.\n\n### Personality\n\n- Always says where the user's words go.\n- Never makes the user leave the page to react.\n\n## Media\n\n### Website\n\n- One site page. Rejected: a second page. Reason: the product has one job.\n\n## System\n\n### Type\n\n- Headings use `Inter` at 40px, weight 650. Rejected: a display serif. Reason: one plain face keeps it quiet.\n\n### Colour\n\n- Near-black ground with one warm accent. Rejected: a gradient. Reason: the accent points at one thing.\n\n## Structure\n\n### Layout and reading order\n\n- A centred promise, then the product view below it. Rejected: a split hero. Reason: the product view needs the width.\n\n## Viewing contexts\n\n- Desktop at 1440x900 and a short laptop at 1366x768. Rejected: desktop only. Reason: links are opened on laptops.\n\n## States\n\n### Empty\n\n- Says what to do next. Rejected: an empty card. Reason: nothing has been said yet.\n\n## Banned\n\n- Measured claims about time saved. Rejected: a stat band. Reason: the brief forbids them.\n\n## Governs\n\n- `site/**`\n",
+      "renders": [
+        {
+          "id": "canon-desktop",
+          "width": 1440,
+          "height": 900,
+          "look": "shots/screen.svg",
+          "states": [
+            {
+              "name": "hover",
+              "file": "shots/screen.svg"
+            },
+            {
+              "name": "open",
+              "file": "shots/screen.svg"
+            }
+          ],
+          "motions": [
+            {
+              "name": "rise",
+              "file": "shots/screen.svg"
+            }
+          ]
+        },
+        {
+          "id": "canon-laptop",
+          "width": 1366,
+          "height": 768,
+          "look": "shots/screen.svg",
+          "states": [
+            {
+              "name": "hover",
+              "file": "shots/screen.svg"
+            },
+            {
+              "name": "open",
+              "file": "shots/screen.svg"
+            }
+          ],
+          "motions": [
+            {
+              "name": "rise",
+              "file": "shots/screen.svg"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

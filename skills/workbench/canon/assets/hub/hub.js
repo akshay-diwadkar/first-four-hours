@@ -109,7 +109,7 @@ function rail() {
   if (others.length) h += `<div class="rail-h" style="margin-top:22px">${r_o ? 'Other rounds' : 'Earlier rounds'}</div>` + others.map(r =>
     `<button class="round" data-round="${r.n}"><span class="round-n">${r.n}</span><span class="stage-t">${esc(r.kind)}<span class="stage-s">${esc(day(r.date))} \u00b7 ${STAT[r.status]}</span></span></button>`).join('');
   h += `<div class="rail-foot"><b>Nothing here is sent anywhere.</b> Your reactions stay in this browser until you copy them into chat.</div>`;
-  $('#rail').innerHTML = h;
+  const keep = ($('#rail .rail-in') || {}).scrollTop || 0; $('#rail').innerHTML = '<div class="rail-in">' + h + '</div>'; $('#rail .rail-in').scrollTop = keep;
   $('#crumb').innerHTML = `Round ${rd.n} \u00b7 ${esc(rd.kind)} <span>\u203a</span> <b>${STAGE[S.view][0]}</b>${r_o ? '<span class="ro-tag">Read only</span>' : ''}`;
 }
 $('#rail').onclick = e => {
@@ -380,7 +380,7 @@ function afterCanon(rd) {
   $$('[data-cst]').forEach(b => b.onclick = () => { U.cstate = b.dataset.cst; render(); });
   $$('[data-cmp]').forEach(b => b.onclick = () => { U.cmp = b.dataset.cmp; render(); });
   const doc = $('#doc'), jump = i => { const s = $(`[data-s="${i}"]`, doc); if (s) doc.scrollTop = s.offsetTop - doc.offsetTop; };
-  $$('[data-sec]').forEach(b => b.onclick = () => { U.sec = parts.secs[+b.dataset.sec].h; render(); jump(+b.dataset.sec); });
+  $$('[data-sec]').forEach(b => b.onclick = () => { U.sec = parts.secs[+b.dataset.sec].h; render(); jump(+b.dataset.sec); }); if (U.sec) jump(parts.secs.findIndex(s => s.h === U.sec));
   $$('[data-cn]').forEach(b => b.onclick = () => { const i = +b.dataset.cn, h = parts.secs[i].h; if (S.cnotes[h] === undefined) S.cnotes[h] = ''; U.sec = h; save(); render(); jump(i); $(`[data-ct="${i}"]`).focus(); });
   $$('[data-ct]').forEach(t => t.oninput = () => { S.cnotes[parts.secs[+t.dataset.ct].h] = t.value; save(); tray(); rail(); $('[data-noted]').textContent = notes(S.cnotes); });
   const ap = $('[data-approve]'); if (ap) ap.onclick = () => { S.approve = !S.approve; save(); render(); };

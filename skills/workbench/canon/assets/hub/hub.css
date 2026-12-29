@@ -121,7 +121,7 @@ h1{font-size:26px;line-height:1.2;margin:4px 0 6px;letter-spacing:-.015em;font-w
 textarea.note{width:100%;min-height:92px;resize:vertical;border-radius:10px;border:1px solid var(--line);background:var(--bg2);color:var(--text);padding:10px 12px;font:inherit;font-size:13.5px;line-height:1.5;transition:border-color .2s,box-shadow .2s}
 textarea.note:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
 textarea.note::placeholder{color:var(--faint)}
-.side-foot{display:flex;gap:8px;margin-top:2px}
+.side-foot{display:flex;gap:8px;margin-top:2px}.view-side{display:flex;flex-direction:column;align-items:flex-end;gap:10px;flex-shrink:0}.step-nav{display:flex;gap:8px}.step-nav .btn{flex:none}@media (max-height:800px){.view.refs{padding-top:18px}.refs .view-h{margin-bottom:12px}.refs .strip{padding-bottom:10px;margin-bottom:0}.refs .stage-view{padding:14px}.refs .viewer-foot{margin-top:10px}.refs .side{padding:14px;gap:10px}.refs textarea.note{min-height:60px}}
 .btn{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);font-size:13px;font-weight:600;color:var(--muted)}
 .btn:hover{background:var(--hover);color:var(--text)}
 .btn.primary{background:var(--text);color:var(--bg);border-color:var(--text)}

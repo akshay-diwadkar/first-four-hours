@@ -54,6 +54,7 @@
       "fold": true,
       "states": [
         "references",
+        "reacted",
         "brief",
         "roughs",
         "focus",

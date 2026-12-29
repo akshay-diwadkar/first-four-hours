@@ -175,10 +175,10 @@ function vReferences(rd) {
   const refs = rd.references, x = X(); U.ref = Math.min(U.ref, refs.length - 1);
   const ref = refs[U.ref], r = x.refs[ref.name] || {}; U.shot = Math.min(U.shot, ref.screens.length - 1);
   const done = refs.filter(q => has(x.refs[q.name])).length;
-  return `<section class="view">
+  return `<section class="view refs">
   <div class="view-h"><div><div class="kicker">References \u00b7 real work, viewed</div><h1>What draws you, and what puts you off?</h1>
   <p class="lede">Step through each with \u2190 \u2192. React with a tap, say what it's about, and add a few words if you like. Nothing is required.</p></div>
-  <div class="counter"><b>${done}</b> of ${refs.length} reacted</div></div>
+  <div class="view-side"><div class="counter"><b>${done}</b> of ${refs.length} reacted</div><div class="step-nav"><button class="btn" data-step="-1">\u2190 Previous</button><button class="btn primary" data-step="1">Next <kbd>\u2192</kbd></button></div></div></div>
   <div class="strip" role="tablist" style="grid-template-columns:repeat(${Math.max(9, refs.length)},minmax(0,1fr))">${refs.map((q, i) => { const rr = x.refs[q.name] || {};
     const dot = rr.r ? rr.r : (has(rr) ? 'note' : '');
     return `<button class="thumb ${i === U.ref ? 'on' : ''}" data-ref="${i}" role="tab" aria-selected="${i === U.ref}"><img src="${url(q.screens[0])}" alt=""><span class="thumb-t"><span class="thumb-n">${String(i + 1).padStart(2, '0')}</span><span>${esc(q.name)}</span><i class="rdot ${dot}"></i></span></button>`; }).join('')}</div>
@@ -194,7 +194,6 @@ function vReferences(rd) {
       <div><div class="kicker">Reference ${String(U.ref + 1).padStart(2, '0')}</div><h2>${esc(ref.name)}</h2></div>
       <dl class="meta"><dt>Maker</dt><dd>${esc(ref.maker)}</dd><dt>Medium</dt><dd>${esc(ref.medium)}</dd><dt>Link</dt><dd><a href="${esc(ref.url)}" target="_blank" rel="noopener">${esc(ref.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))} \u2197</a></dd></dl>
       ${reactBlock(r, 'What about it draws you in, or puts you off?')}
-      <div class="side-foot"><button class="btn" data-step="-1">\u2190 Previous</button><button class="btn primary" data-step="1">Next <kbd>\u2192</kbd></button></div>
     </aside>
   </div></section>`;
 }

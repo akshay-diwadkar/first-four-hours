@@ -160,7 +160,8 @@ Quality bar: not required
 
 ## Governs
 
-- `skills/workbench/canon/hub/**`
+- `skills/workbench/canon/assets/hub/**`
 
 ## Change log
 - 2026-12-29: Adoption: the hub design of the mockup the user approved, with Inter and JetBrains Mono shipped as font files in place of the system face, two symbols drawn as line icons, quiet text and the light accent raised to 4.5:1 contrast, desktop and short-laptop contexts, and the Tray preview kept as a named exception. Reason: the user approved the mockup ("I love this new hub") and approved this canon as drafted. Canon: ff033ecacfc7
+- 2026-12-29: Amendment: Governs moves from `skills/workbench/canon/hub/**` to `skills/workbench/canon/assets/hub/**`. Reason: the repository's validator allows a skill's shipped files only under assets/ and its other listed folders, so the hub can live only there; the user approved the change. Canon: b507ffa12ca3

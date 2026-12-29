@@ -31,7 +31,7 @@
     ],
     "references": [
       {
-        "name": "First reference",
+        "name": "First",
         "maker": "Maker one",
         "medium": "Website",
         "url": "https://example.com/one",
@@ -41,7 +41,7 @@
         ]
       },
       {
-        "name": "Second reference",
+        "name": "Second",
         "maker": "Maker two",
         "medium": "Website",
         "url": "https://example.com/two",
@@ -50,7 +50,7 @@
         ]
       },
       {
-        "name": "Third reference",
+        "name": "Third",
         "maker": "Maker three",
         "medium": "Documentation",
         "url": "https://example.com/three",

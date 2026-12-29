@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 400" width="1440" height="400">
+<rect width="1440" height="400" rx="24" fill="#121216"/>
+<g font-family="ui-monospace, Consolas, 'Courier New', monospace" font-size="30" fill="#c9c9cf">
+<text x="30" y="72">site/index.html</text>
+<text x="500" y="72">app/dashboard</text>
+<text x="970" y="72">docs/guide.html</text>
+</g>
+<rect x="30" y="95" width="440" height="275" rx="10" fill="#f4eee1" stroke="#2a2a30" stroke-width="2"/>
+<text x="70" y="165" font-family="Georgia, 'Times New Roman', serif" font-size="28" fill="#2b2620">Your agent said done.</text>
+<rect x="70" y="190" width="300" height="12" rx="6" fill="#cfc6b4"/>
+<rect x="70" y="206" width="260" height="12" rx="6" fill="#cfc6b4"/>
+<rect x="70" y="238" width="280" height="12" rx="6" fill="#cfc6b4"/>
+<rect x="300" y="290" width="120" height="10" rx="5" fill="#b5473a"/>
+<rect x="500" y="95" width="440" height="275" rx="10" fill="#0d0e11" stroke="#2a2a30" stroke-width="2"/>
+<rect x="501" y="96" width="110" height="273" fill="#17191e"/>
+<text x="635" y="140" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#e6e6ea">Sharpen the axe</text>
+<rect x="635" y="164" width="135" height="88" rx="8" fill="#1c1f26"/>
+<rect x="786" y="164" width="135" height="88" rx="8" fill="#1c1f26"/>
+<rect x="635" y="268" width="135" height="88" rx="8" fill="#1c1f26"/>
+<rect x="786" y="268" width="135" height="88" rx="8" fill="#1c1f26"/>
+<rect x="970" y="95" width="440" height="275" rx="10" fill="#f2ecdf" stroke="#2a2a30" stroke-width="2"/>
+<text x="1020" y="145" font-family="'Courier New', Courier, monospace" font-size="26" fill="#2b2620">Record</text>
+<g stroke="#8fbf9a" stroke-width="2">
+<line x1="971" y1="180" x2="1409" y2="180"/>
+<line x1="971" y1="205" x2="1409" y2="205"/>
+<line x1="971" y1="255" x2="1409" y2="255"/>
+<line x1="971" y1="290" x2="1409" y2="290"/>
+</g>
+<line x1="1005" y1="96" x2="1005" y2="369" stroke="#c0392b" stroke-width="2"/>
+</svg>

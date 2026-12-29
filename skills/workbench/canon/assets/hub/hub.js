@@ -33,7 +33,7 @@ const KINDS = ['surfaces', 'brief', 'references', 'roughs', 'designs'];
 const stagesOf = rd => rd.change ? ['change'] : rd.kind === 'Canon' ? ['canon'] : [...KINDS.filter(k => rd[k]), 'canon'];
 const isLocked = (rd, id) => id === 'canon' && !rd.draft;
 const present = rd => stagesOf(rd).filter(id => !isLocked(rd, id));
-const STAGE = {surfaces:['Surfaces', 'Your built surfaces'], brief:['Brief', 'What I understood'], references:['References', 'Real work, viewed'], roughs:['Roughs', 'First screens'], designs:['Designs', 'Full builds of your picks'], canon:['Draft canon', 'Read it, then approve'], change:['Proposed change', 'Approve or turn down']};
+const STAGE = {surfaces:['Surfaces', 'As built'], brief:['Brief', 'What I understood'], references:['References', 'Real work, viewed'], roughs:['Roughs', 'First screens'], designs:['Designs', 'Your picks, built'], canon:['Draft canon', 'Read it, approve it'], change:['Change', 'Your decision']};
 
 /* ---------- state (kept in this browser only, survives reloads) ---------- */
 const fresh = () => ({view:null, round:CUR, refs:{}, brief:{}, roughs:{}, picks:[], dreact:{}, marks:[], chosen:null, nr:{}, surf:{}, cnotes:{}, approve:false, decision:null, cnote:'', dh:'', ch:''});
@@ -91,7 +91,7 @@ function badge(id, rd) {
   if (id === 'brief') { const n = notes(S.brief); return n ? n + ' note' + (n > 1 ? 's' : '') : ''; }
   if (id === 'references') return rd.references.filter(x => has(S.refs[x.name])).length + ' / ' + rd.references.length;
   if (id === 'roughs') return S.picks.length ? S.picks.length + ' picked' : rd.roughs.length + '';
-  if (id === 'designs') return S.marks.length ? S.marks.length + ' marks' : groups(rd).length + '';
+  if (id === 'designs') return S.marks.length ? S.marks.length + (S.marks.length === 1 ? ' mark' : ' marks') : groups(rd).length + '';
   if (id === 'canon') { const n = notes(S.cnotes); return S.approve ? 'approve' : (n ? n + ' noted' : ''); }
   if (id === 'change') return S.decision ? (S.decision === 'approve' ? 'approve' : 'turn down') : '';
   return '';
@@ -179,7 +179,7 @@ function vReferences(rd) {
   <div class="view-h"><div><div class="kicker">References \u00b7 real work, viewed</div><h1>What draws you, and what puts you off?</h1>
   <p class="lede">Step through each with \u2190 \u2192. React with a tap, say what it's about, and add a few words if you like. Nothing is required.</p></div>
   <div class="counter"><b>${done}</b> of ${refs.length} reacted</div></div>
-  <div class="strip" role="tablist" style="grid-template-columns:repeat(${refs.length},minmax(0,1fr))">${refs.map((q, i) => { const rr = x.refs[q.name] || {};
+  <div class="strip" role="tablist" style="grid-template-columns:repeat(${Math.max(9, refs.length)},minmax(0,1fr))">${refs.map((q, i) => { const rr = x.refs[q.name] || {};
     const dot = rr.r ? rr.r : (has(rr) ? 'note' : '');
     return `<button class="thumb ${i === U.ref ? 'on' : ''}" data-ref="${i}" role="tab" aria-selected="${i === U.ref}"><img src="${url(q.screens[0])}" alt=""><span class="thumb-t"><span class="thumb-n">${String(i + 1).padStart(2, '0')}</span><span>${esc(q.name)}</span><i class="rdot ${dot}"></i></span></button>`; }).join('')}</div>
   <div class="focus">
@@ -364,7 +364,7 @@ function vCanon(rd) {
   const noted = notes(x.cnotes), sec = U.sec || (parts.secs[0] || {}).h;
   return `<section class="view"><div class="view-h"><div><div class="kicker">Draft canon \u00b7 from ${esc(dr.from)}</div><h1>Is this the canon you want?</h1>
   <p class="lede">Read it beside the design it came from${rep ? ', and the canon it would replace' : ''}. Nothing becomes canon until you approve it in chat.</p></div>
-  <div class="counter"><b>${parts.secs.length}</b> parts \u00b7 <b>${noted}</b> noted</div></div>
+  <div class="counter"><b>${parts.secs.length}</b> parts \u00b7 <b data-noted>${noted}</b> noted</div></div>
   <div class="focus read"><div class="stage-view">
    <div class="toolbar">${devSeg(rs)}${stSeg(rs)}<span class="sp"></span>${rep ? seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) : ''}</div>
    <div class="frame fit" ${frame(r)}><img src="${url(shotOf(r, U.cstate))}" alt="${esc(showRep ? rep.name : dr.from)}, ${esc(r.id)}"></div>
@@ -383,7 +383,7 @@ function afterCanon(rd) {
   const doc = $('#doc'), jump = i => { const s = $(`[data-s="${i}"]`, doc); if (s) doc.scrollTop = s.offsetTop - doc.offsetTop; };
   $$('[data-sec]').forEach(b => b.onclick = () => { U.sec = parts.secs[+b.dataset.sec].h; render(); jump(+b.dataset.sec); });
   $$('[data-cn]').forEach(b => b.onclick = () => { const i = +b.dataset.cn, h = parts.secs[i].h; if (S.cnotes[h] === undefined) S.cnotes[h] = ''; U.sec = h; save(); render(); jump(i); $(`[data-ct="${i}"]`).focus(); });
-  $$('[data-ct]').forEach(t => t.oninput = () => { S.cnotes[parts.secs[+t.dataset.ct].h] = t.value; save(); tray(); rail(); });
+  $$('[data-ct]').forEach(t => t.oninput = () => { S.cnotes[parts.secs[+t.dataset.ct].h] = t.value; save(); tray(); rail(); $('[data-noted]').textContent = notes(S.cnotes); });
   const ap = $('[data-approve]'); if (ap) ap.onclick = () => { S.approve = !S.approve; save(); render(); };
   $('[data-zoom]').onclick = () => lightbox(`<img src="${url(shotOf(pairShot(rd, U.cmp === 'replaces' ? 'replaces' : 'draft'), U.cstate))}" alt="">`);
 }
@@ -452,19 +452,22 @@ function tray() {
   t.classList.toggle('show', n > 0);
   if (lastN !== null && n > lastN) { t.classList.remove('pulse'); void t.offsetWidth; t.classList.add('pulse'); }
   lastN = n;
-  if (!n) { $('#tray-preview').hidden = true; t.classList.remove('open'); }
+  if (!n) closePreview();
   $('#tray-n').textContent = n + (n === 1 ? ' reaction' : ' reactions') + ' ready';
   const cols = [...Object.values(S.refs), ...Object.values(S.roughs), ...Object.values(S.dreact)].filter(r => r && r.r).map(r => r.r).slice(0, 5);
   $('#tray-dots').innerHTML = cols.map(c => `<i style="background:var(--${c})"></i>`).join('');
   $('#tray-text').value = compile();
 }
-$('#tray-toggle').onclick = () => { const p = $('#tray-preview'); p.hidden = !p.hidden; $('#tray').classList.toggle('open', !p.hidden); $('#tray-toggle').setAttribute('aria-expanded', !p.hidden); };
+let reverting = 0;
+function copyLabel() { clearTimeout(reverting); $('#tray-copy-l').textContent = 'Copy for chat'; $('#tray-copy').classList.remove('ok'); }
+function openPreview() { $('#tray-preview').hidden = false; $('#tray').classList.add('open'); $('#tray-toggle').setAttribute('aria-expanded', 'true'); }
+function closePreview() { $('#tray-preview').hidden = true; $('#tray').classList.remove('open'); $('#tray-toggle').setAttribute('aria-expanded', 'false'); copyLabel(); }
+$('#tray-toggle').onclick = () => { if ($('#tray-preview').hidden) openPreview(); else closePreview(); };
 $('#tray-clear').onclick = () => { S = fresh(); S.view = home(NEW); S.dh = draftHash(); S.ch = changeHash(); U = freshU(); save(); render(); };
 async function copy() {
   const txt = compile(); if (!txt) return; const b = $('#tray-copy'), l = $('#tray-copy-l');
-  try { await navigator.clipboard.writeText(txt); l.textContent = 'Copied \u2014 paste it in chat'; b.classList.add('ok'); }
-  catch (e) { const p = $('#tray-preview'); p.hidden = false; $('#tray').classList.add('open'); const ta = $('#tray-text'); ta.focus(); ta.select(); l.textContent = 'Selected \u2014 press Ctrl+C'; }
-  setTimeout(() => { l.textContent = 'Copy for chat'; b.classList.remove('ok'); }, 2600);
+  try { await navigator.clipboard.writeText(txt); l.textContent = 'Copied \u2014 paste it in chat'; b.classList.add('ok'); clearTimeout(reverting); reverting = setTimeout(copyLabel, 2600); }
+  catch (e) { clearTimeout(reverting); openPreview(); const ta = $('#tray-text'); ta.focus(); ta.select(); l.textContent = 'Press Ctrl+C'; b.classList.remove('ok'); }
 }
 $('#tray-copy').onclick = copy;
 
@@ -474,7 +477,7 @@ $('#keys-btn').onclick = () => $('#keys').hidden = false;
 $('#keys').onclick = () => $('#keys').hidden = true;
 function closeOverlays() {
   $$('.lightbox').forEach(x => x.remove()); $('#keys').hidden = true;
-  const p = $('#tray-preview'); if (!p.hidden) { p.hidden = true; $('#tray').classList.remove('open'); $('#tray-toggle').setAttribute('aria-expanded', 'false'); }
+  if (!$('#tray-preview').hidden) closePreview();
   if (U.rough !== null) { U.rough = null; render(); }
 }
 document.addEventListener('keydown', e => {
@@ -517,6 +520,12 @@ const STATES = {
   references: () => stage('references'), brief: () => stage('brief'), roughs: () => stage('roughs'), designs: () => stage('designs'), canon: () => stage('canon'), change: () => stage('change'), surfaces: () => stage('surfaces'),
   reacted() { if (!stage('references')) return; click('[data-ref="0"]'); click('#side [data-r="dislike"]'); press('ArrowRight'); click('#side [data-r="like"]'); },
   'tray-open'() { if ($('#tray-preview').hidden) click('#tray-toggle'); },
+  refused() {
+    if (!count()) STATES.reacted();
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => Promise.reject(new Error('refused'))}, configurable: true});
+    copy();
+  },
+  fullsize() { if (stage('references')) click('[data-zoom]'); },
   noted() { if (!stage('brief')) return; click('[data-bn]'); type('[data-bt]', 'This is not quite right.'); },
   picked() { if (!stage('roughs')) return; const picked = $$('.pick'); picked.slice(0, 2).forEach(b => { if (!/Picked/.test(b.textContent)) b.click(); }); },
   focus() { if (!stage('roughs')) return; U.rough === null && click('[data-open="0"]'); },

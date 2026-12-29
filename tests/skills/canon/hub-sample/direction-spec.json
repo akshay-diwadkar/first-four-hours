@@ -11,6 +11,8 @@
         "reacted",
         "tray-open",
         "keys",
+        "refused",
+        "fullsize",
         "brief",
         "noted",
         "roughs",
@@ -51,6 +53,7 @@
       "height": 768,
       "fold": true,
       "states": [
+        "references",
         "brief",
         "roughs",
         "focus",
@@ -58,6 +61,16 @@
         "notready",
         "canon",
         "light"
+      ]
+    },
+    {
+      "id": "direction-reduced",
+      "page": "../../../../.first-four-hours/canon/hub-sample/index.html",
+      "width": 1440,
+      "height": 900,
+      "reduced_motion": true,
+      "states": [
+        "reacted"
       ]
     }
   ]

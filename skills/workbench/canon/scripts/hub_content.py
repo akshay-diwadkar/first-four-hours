@@ -122,11 +122,11 @@ def _walk(value: Any, schema: dict[str, Any], root: dict[str, Any], keys: Path_,
 
 
 def _duplicates(round_: dict[str, Any], problems: list[str]) -> None:
-    def twice(label: str, path: str, values: list[Any]) -> None:
+    def twice(label: str, path: str, values: list[Any], scope: str = "round") -> None:
         seen: set[Any] = set()
         for index, value in enumerate(values):
             if value in seen:
-                problems.append(f"round.{path}[{index}]: {label} {value!r} is used twice in this round; make each different")
+                problems.append(f"round.{path}[{index}]: {label} {value!r} is used twice in this {scope}; make each different")
             seen.add(value)
 
     twice("heading", "brief", [item["heading"] for item in round_.get("brief", []) if isinstance(item, dict) and "heading" in item])
@@ -134,20 +134,27 @@ def _duplicates(round_: dict[str, Any], problems: list[str]) -> None:
     twice("name", "roughs", [item["name"] for item in round_.get("roughs", []) if isinstance(item, dict) and "name" in item])
     designs = [item for item in round_.get("designs", []) if isinstance(item, dict) and "name" in item and "version" in item]
     twice("name and version", "designs", [(item["name"], item["version"]) for item in designs])
-    renders: list[Any] = []
-    for design in round_.get("designs", []):
-        renders += design.get("pages", []) if isinstance(design, dict) and isinstance(design.get("pages"), list) else []
+
+    def renders(path: str, values: Any) -> None:
+        if isinstance(values, list):
+            twice("render id", path, [item["id"] for item in values if isinstance(item, dict) and "id" in item], "list")
+
+    for design_index, design in enumerate(round_.get("designs", [])):
+        if isinstance(design, dict):
+            renders(f"designs[{design_index}].pages", design.get("pages"))
     draft = round_.get("draft")
     if isinstance(draft, dict):
-        renders += draft.get("renders", []) if isinstance(draft.get("renders"), list) else []
+        renders("draft.renders", draft.get("renders"))
         replaces = draft.get("replaces")
-        if isinstance(replaces, dict) and isinstance(replaces.get("renders"), list):
-            renders += replaces["renders"]
+        if isinstance(replaces, dict):
+            renders("draft.replaces.renders", replaces.get("renders"))
     change = round_.get("change")
     if isinstance(change, dict):
         for side in ("before", "after"):
-            renders += change.get(side, []) if isinstance(change.get(side), list) else []
-    twice("render id", "renders", [item["id"] for item in renders if isinstance(item, dict) and "id" in item])
+            renders(f"change.{side}", change.get(side))
+        art = change.get("art")
+        if isinstance(art, list):
+            twice("file", "change.art", [item["file"] for item in art if isinstance(item, dict) and "file" in item], "list")
     chosen = [item for item in designs if item.get("chosen") is True]
     if len(chosen) > 1:
         problems.append("round.designs: more than one design is chosen; mark at most one chosen")
@@ -170,6 +177,9 @@ def _kinds(round_: dict[str, Any], problems: list[str]) -> None:
         if key not in allowed:
             only = "only " + " ".join(allowed) if kind in CHANGE_KINDS or kind == "Canon" else "no " + key
             problems.append(f"round.{key}: a round of kind {kind} holds {only}; remove {key}")
+    change = round_.get("change")
+    if isinstance(change, dict) and "as_built" in change and kind != "Override":
+        problems.append("round.change.as_built: only an Override round's before can be the surface as built; remove as_built")
     if kind in CHANGE_KINDS and "change" not in round_:
         problems.append(f"round.change: a round of kind {kind} holds its change; add it")
     if kind == "Canon" and "draft" not in round_:

@@ -1213,7 +1213,47 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     blocked(install("missing.json", content(1, screen=originals / "gone.png", page=page_two / "index.html"), slug="fresh"), "does not exist")
     blocked(install("inside.json", content(1, screen=shop / "round-2" / "1-next_round.png", page=page_two / "index.html"), slug="fresh"), "inside .first-four-hours/canon/")
     blocked(install("index-beside.json", content(1, screen=shot_two, page=page_two / "index.html"), slug="fresh", where=page_two), "holds .first-four-hours/canon/ or the content file")
+    def render(rid: str) -> dict[str, Any]:
+        return {"id": rid, "width": 1440, "height": 900, "look": str(shot_two)}
+
+    def version(n: int, ids: list[str]) -> dict[str, Any]:
+        return {"name": "Console", "thesis": "A console.", "version": n, "pages": [render(item) for item in ids]}
+
+    def direction(**round_: Any) -> dict[str, Any]:
+        return content(1, screen=shot_two, page=page_two / "index.html", **round_)
+
+    def amendment(**change: Any) -> dict[str, Any]:
+        return {"product": "Shop", "round": {"n": 1, "kind": "Amendment", "date": "2026-12-29", "status": "open",
+                                             "change": {"part": "Nav", "reason": "Clearer.", **change}}}
+
+    reused = "s1-app-desktop"
+    blocked(install("dup-pages.json", direction(designs=[version(1, [reused, "s1-app-phone"]), version(2, [reused, reused])]), slug="fresh"), "designs[1].pages[1]", reused)
+    blocked(install("dup-draft.json", direction(draft={"from": "Console", "text": "Draft.", "renders": [render(reused), render(reused)]}), slug="fresh"), "draft.renders[1]", reused)
+    blocked(install("dup-before.json", amendment(before=[render(reused), render(reused)], after=[render(reused)]), slug="fresh"), "change.before[1]", reused)
+    for built in (True, False):
+        blocked(install("as-built.json", amendment(before=[render(reused)], after=[render(reused)], as_built=built), slug="fresh"), "change.as_built", "Override")
+    blocked(install("dup-art.json", amendment(before=[render(reused)], after=[render(reused)], art=[{"file": "wave.svg", "status": "new"}, {"file": "wave.svg", "status": "changed"}]), slug="fresh"), "change.art[1]", "wave.svg")
     assert not fresh.exists()
+
+    versions = hubbed.resolve() / ".first-four-hours" / "canon" / "versions"
+    repeated = direction(
+        designs=[version(1, [reused, "s1-app-phone"]), version(2, [reused, "s1-app-phone"])],
+        draft={"from": "Console", "text": "Draft.", "renders": [render(reused)],
+               "replaces": {"name": "Old", "date": "2026-12-01", "renders": [render(reused)]}},
+    )
+    code, envelope = install("versions.json", repeated, slug="versions")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    kept_round = json.loads((versions / "rounds.json").read_text(encoding="utf-8"))["rounds"][0]
+    assert [design["pages"][0]["id"] for design in kept_round["designs"]] == [reused, reused]
+    assert kept_round["draft"]["renders"][0]["id"] == reused and kept_round["draft"]["replaces"]["renders"][0]["id"] == reused
+    code, envelope = install("changed.json", amendment(before=[render(reused)], after=[render(reused)]), slug="changed")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    overridden = amendment(before=[render(reused)], after=[render(reused)], as_built=True, art=[{"file": "wave.svg", "status": "new"}])
+    overridden["round"]["kind"] = "Override"
+    code, envelope = install("override.json", overridden, slug="override")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    kept_override = json.loads((hubbed.resolve() / ".first-four-hours" / "canon" / "override" / "rounds.json").read_text(encoding="utf-8"))["rounds"][0]
+    assert kept_override["change"]["as_built"] is True and kept_override["change"]["art"] == [{"file": "wave.svg", "status": "new"}]
     hub_files = _files(shop)
     (hubbed / ".gitignore").write_text("*\n!*/\n!*.png\n", encoding="utf-8")
     code, envelope = _run(hubbed, "hub", slug="other")

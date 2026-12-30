@@ -134,7 +134,7 @@
         "page": "roughs/one/index.html",
         "pages": [
           {
-            "id": "console-two-desktop",
+            "id": "console-two-desktop", "pdf": "shots/sample.pdf",
             "width": 1440,
             "height": 900,
             "look": "shots/screen.svg",

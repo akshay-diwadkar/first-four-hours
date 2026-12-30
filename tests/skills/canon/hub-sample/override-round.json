@@ -1,0 +1,21 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 2, "kind": "Override", "date": "2026-12-30", "status": "open",
+    "change": {
+      "part": "Structure, Layout and reading order",
+      "now": "A centred promise, then the product view below it.",
+      "would": "A centred promise, then the product view below it. On the pricing page the plans sit beside the promise.",
+      "reason": "You kept the pricing page's plans beside its promise when the judge called it drift.",
+      "as_built": true,
+      "before": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"}
+      ],
+      "after": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"}
+      ]
+    }
+  }
+}

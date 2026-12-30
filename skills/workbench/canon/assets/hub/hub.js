@@ -28,7 +28,7 @@ const day = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); return m ? (+m
 const label = id => { const s = String(id).replace(/[-_]+/g, ' '); return s[0].toUpperCase() + s.slice(1); };
 const hash = s => { let h = 5381; for (const c of String(s)) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const draftHash = () => NEW.draft ? hash(NEW.draft.text) : '';
-const changeHash = () => NEW.change ? hash([NEW.change.part, NEW.change.now || '', NEW.change.would || ''].join('\u0001')) : '';
+const changeHash = () => NEW.change ? hash([NEW.change.part, NEW.change.now || '', NEW.change.would || '', JSON.stringify(NEW.change.art || []), NEW.change.as_built ? 'built' : ''].join('\u0001')) : '';
 const KINDS = ['surfaces', 'brief', 'references', 'roughs', 'designs'];
 const stagesOf = rd => rd.change ? ['change'] : rd.kind === 'Canon' ? ['canon'] : [...KINDS.filter(k => rd[k]), 'canon'];
 const isLocked = (rd, id) => id === 'canon' && !rd.draft;
@@ -218,7 +218,7 @@ const art = r => `<div class="art"><iframe src="${url(r.page)}" title="${esc(r.n
 const fitOne = a => { const p = a.parentElement; if (p.clientWidth) a.style.transform = `scale(${p.clientWidth / 1440}, ${p.clientHeight / 900})`; };
 const rob = new ResizeObserver(es => es.forEach(e => { const a = $(':scope > .art', e.target); if (a) fitOne(a); }));
 function fitArt() { $$('.art').forEach(a => { fitOne(a); rob.observe(a.parentElement); }); }
-addEventListener('resize', () => { fitArt(); if (S.view === 'designs') sizeDevice(); });
+addEventListener('resize', () => { fitArt(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') fitPair(); });
 function vRoughs(rd) {
   const x = X();
   return `<section class="view"><div class="view-h"><div><div class="kicker">Roughs \u00b7 ${rd.roughs.length} first screens</div><h1>Pick two or three to build in full.</h1>
@@ -283,14 +283,14 @@ function vDesigns(rd) {
   if (!motions.some(m => m.name === U.dmotion)) U.dmotion = null;
   const mo = U.dmotion, src = shotOf(pg, U.dstate, mo);
   const ok = gs.filter(q => !newest(q).not_ready), bad = gs.filter(q => newest(q).not_ready);
-  const marks = x.marks.filter(m => m.d === d.name);
+  const marks = x.marks.filter(m => m.d === d.name && m.v === d.version);
   const chosen = x.chosen === dk(d);
   const head = nr
     ? `<div><div class="kicker">Design \u00b7 not ready</div><h1>${esc(d.name)} isn't ready <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
   <p class="lede">It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it.</p></div>
   <div class="counter"><span class="rstat declined">Not ready</span></div>`
     : `<div><div class="kicker">Design \u00b7 full build of a pick</div><h1>${esc(d.name)} <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
-  <p class="lede">Look at it on each screen and in each state. Draw a box on anything to change and say what you want there.</p></div>
+  <p class="lede">${esc(d.thesis)}</p></div>
   ${d.chosen ? '<span class="rstat approved">Chosen</span>' : d.not_chosen ? '<span class="rstat declined">Not chosen</span>' : `<button class="btn primary" style="flex:0 0 auto" data-choose ${latest ? '' : 'disabled'}>${chosen ? '\u2713 Chosen' : 'Choose this design'}</button>`}`;
   const c = x.nr[dk(d)] || {};
   const side = nr
@@ -310,6 +310,7 @@ function vDesigns(rd) {
   ${motions.length ? seg('dmotion', [['', 'Still'], ...motions.map(m => [m.name, label(m.name)])], mo || '') : ''}<span class="sp"></span>
   ${g.length > 1 ? seg('ver', g.map(q => [String(q.version), 'v' + q.version]), String(d.version)) : ''}
   ${d.page ? `<a class="btn" style="flex:0 0 auto" href="${url(d.page)}" target="_blank" rel="noopener">Open live \u2197</a>` : ''}
+  ${pg.pdf ? `<a class="btn" style="flex:0 0 auto" href="${url(pg.pdf)}" target="_blank" rel="noopener">PDF \u2197</a>` : ''}
   ${nr ? '' : `<button class="btn ${U.marking ? 'primary' : ''}" style="flex:0 0 auto" data-mark ${latest && !mo ? '' : 'disabled'}>${U.marking ? 'Drawing\u2026 drag on the page' : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2.2 2"/></svg> Mark a part'}</button>`}</div>
   <div class="focus"><div class="devwrap ${U.marking ? 'marking' : ''}"><span class="device-label">${esc(label(pg.id))} \u00b7 ${pg.width}\u00d7${pg.height}</span>
    <div class="device ${mo ? 'strip' : ''}" id="device" data-w="${pg.width}" data-h="${pg.height}"><div class="shot" id="shot"><img id="shotimg" src="${url(src)}" alt="${esc(d.name)}, ${esc(pg.id)}">${boxes}</div></div></div>
@@ -337,6 +338,7 @@ function afterDesigns(rd) {
   if (!(d.not_ready && d === newest(groups(rd).find(g => g[0].name === d.name)))) wireReact($('#side'), () => S.dreact[key] || (S.dreact[key] = {}), (r, quiet) => { S.dreact[key] = r; save(); quiet ? tray() : render(); });
   const sh = $('#shot'); let st = null, box = null;
   if (!sh) return;
+  sh.ondragstart = e => e.preventDefault();
   const at = e => { const r = sh.getBoundingClientRect(); return [Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)), Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100))]; };
   sh.onpointerdown = e => { if (!U.marking) return; st = at(e); box = document.createElement('div'); box.className = 'markbox'; sh.appendChild(box); sh.setPointerCapture(e.pointerId); };
   sh.onpointermove = e => { if (!st) return; const [px, py] = at(e); Object.assign(box.style, {left: Math.min(px, st[0]) + '%', top: Math.min(py, st[1]) + '%', width: Math.abs(px - st[0]) + '%', height: Math.abs(py - st[1]) + '%'}); };
@@ -346,7 +348,7 @@ function afterDesigns(rd) {
     st = null;
     if (m.w > 2 && m.h > 2) {
       const img = $('#shotimg'), iw = img.naturalWidth || pg.width, ih = img.naturalHeight || Math.round(pg.width * (img.clientHeight / (img.clientWidth || 1))) || pg.height;
-      const n = S.marks.filter(k => k.d === d.name).length + 1;
+      const n = S.marks.filter(k => k.d === d.name && k.v === d.version).length + 1;
       S.marks.push({i: n, d: d.name, v: d.version, rid: pg.id, st: U.dstate, iw, ih, x: Math.round(m.x * iw / 100), y: Math.round(m.y * ih / 100), w: Math.round(m.w * iw / 100), h: Math.round(m.h * ih / 100), note: ''});
       U.marking = false; save(); render(); const t = $(`[data-mk="${S.marks.length - 1}"]`); if (t) t.focus();
     } else box.remove();
@@ -392,23 +394,35 @@ function vChange(rd) {
   const c = rd.change, x = X(), i = Math.min(U.cdev, c.before.length - 1), b = c.before[i], a = c.after[Math.min(i, c.after.length - 1)];
   const st = [...new Set([...(b.states || []), ...(a.states || [])].map(s => s.name))];
   if (U.cstate !== 'look' && !st.includes(U.cstate)) U.cstate = 'look';
-  const tag = c.rebuild ? ' (rebuilt)' : '';
-  const q = (c.reactions || []).map(t => '"' + esc(t) + '"').join(' ');
+  const tag = c.rebuild ? ' (rebuilt)' : '', ov = rd.kind === 'Override', bl = ov ? (c.as_built ? 'as built \u00b7 the canon settles no fix' : 'as the canon asks, with the finding fixed') : 'as the canon reads now', al = ov ? 'what the change allows' : 'with this change';
+  const q = (c.reactions || []).map(t => '"' + esc(t) + '"').join(' '), art = (c.art || []).length ? '<ul class="art-files">' + c.art.map(f => '<li><code>' + esc(f.file) + '</code><span>' + (f.status === 'new' ? 'New' : 'Changed') + '</span></li>').join('') + '</ul>' : '';
   return `<section class="view"><div class="view-h"><div><div class="kicker">Change round ${rd.n} \u00b7 ${esc(rd.kind.toLowerCase())}</div><h1>Approve this change?</h1>
   <p class="lede">Why: ${esc(c.reason)}${q ? ' You said: ' + q : ''} Before and after differ only by this change.</p></div>
   <div class="counter"><span class="rstat ${rd.status}">${STAT[rd.status]}</span></div></div>
   <div class="cards3">
    <div class="card"><h3>Now reads \u00b7 ${esc(c.part)}</h3><p>${c.now ? esc(c.now) : 'No rule yet.'}</p></div>
-   <div class="card new"><h3>Would read</h3><p>${c.would ? esc(c.would) : 'The rule goes.'}</p></div>
+   <div class="card new"><h3>Would read</h3><p>${c.would ? esc(c.would) : 'The rule goes.'}</p>${art}</div>
    <div class="card"><h3>Your decision</h3><div class="decide"><button class="btn ${x.decision === 'approve' ? 'primary' : ''}" data-dec="approve">Approve</button><button class="btn no ${x.decision === 'decline' ? 'on' : ''}" data-dec="decline">Turn down</button></div>
    <textarea class="note" data-cnote rows="2" placeholder="Anything to change in it?">${esc(x.cnote || '')}</textarea></div></div>
   <div class="stage-view"><div class="toolbar">${devSeg(c.before)}${st.length ? seg('cst', [['look', 'Look'], ...st.map(s => [s, label(s)])], U.cstate) : ''}<span class="sp"></span><button class="zoom" data-zoom>Full size \u2197</button></div>
-   <div class="pair"><figure><figcaption>Before${tag}<span>as the canon reads now</span></figcaption><div class="frame fit" ${frame(b)}><img src="${url(shotOf(b, U.cstate))}" alt="Before"></div></figure>
-   <figure><figcaption>After${tag}<span>with this change</span></figcaption><div class="frame fit" ${frame(a)}><img src="${url(shotOf(a, U.cstate))}" alt="After"></div></figure></div>
+   <div class="pair"><figure><figcaption>Before${tag}<span>${bl}</span></figcaption><div class="frame fit" ${frame(b)}><img src="${url(shotOf(b, U.cstate))}" alt="Before"></div></figure>
+   <figure><figcaption>After${tag}<span>${al}</span></figcaption><div class="frame fit" ${frame(a)}><img src="${url(shotOf(a, U.cstate))}" alt="After"></div></figure></div>
    <div class="viewer-foot"><span>${esc(label(b.id))} \u00b7 ${b.width}\u00d7${b.height} \u00b7 ${esc(U.cstate)}</span><span>Both rendered fresh, the same way</span></div></div></section>`;
 }
+function fitPair() {
+  const fr = $$('.pair .frame'); if (!fr.length) return;
+  fr.forEach(f => { if (f._w === undefined) f._w = f.style.width; f.style.width = f._w; });
+  const sv = fr[0].closest('.stage-view'), v = sv.closest('.view'), tf = getComputedStyle(v).transform;
+  const over = sv.getBoundingClientRect().bottom - (tf && tf !== 'none' ? new DOMMatrix(tf).m42 : 0) + $('#main').scrollTop - (innerHeight - 12);
+  if (over <= 0) return;
+  const hs = fr.map(f => f.getBoundingClientRect().height), tall = Math.max(...hs);
+  fr.forEach((f, k) => {
+    const [w, h] = f.style.aspectRatio.split('/').map(Number), target = Math.max(0, Math.min(hs[k], tall - over));
+    f.style.width = `min(100%, ${Math.floor(target * w / h)}px)`;
+  });
+}
 function afterChange(rd) {
-  const c = rd.change, i = Math.min(U.cdev, c.before.length - 1), b = c.before[i], a = c.after[Math.min(i, c.after.length - 1)];
+  const c = rd.change, i = Math.min(U.cdev, c.before.length - 1), b = c.before[i], a = c.after[Math.min(i, c.after.length - 1)]; fitPair(); document.fonts.ready.then(fitPair);
   $$('[data-cdev]').forEach(q => q.onclick = () => { U.cdev = +q.dataset.cdev; render(); });
   $$('[data-cst]').forEach(q => q.onclick = () => { U.cstate = q.dataset.cst; render(); });
   $$('[data-dec]').forEach(q => q.onclick = () => { S.decision = S.decision === q.dataset.dec ? null : q.dataset.dec; save(); render(); });
@@ -479,6 +493,7 @@ function closeOverlays() {
   if (!$('#tray-preview').hidden) closePreview();
   if (U.rough !== null) { U.rough = null; render(); }
 }
+const sideNote = () => ['[data-note]', '[data-cr]', '[data-nrnote]'].map(s => $('#side ' + s)).find(Boolean);
 document.addEventListener('keydown', e => {
   if (e.target.matches('textarea,input')) { if (e.key === 'Escape') e.target.blur(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -495,6 +510,10 @@ document.addEventListener('keydown', e => {
   } else if (S.view === 'roughs' && U.rough !== null) {
     if (k === 'arrowright') stepRough(1); else if (k === 'arrowleft') stepRough(-1); else if (k === 'p') { if (!ro()) togglePick(U.rough); }
     else if ('1234'.includes(k) && k) { const b = $(`#side [data-r="${Object.keys(R)[+k - 1]}"]`); if (b) b.click(); }
+    else if (k === 'n') { e.preventDefault(); const t = sideNote(); if (t) t.focus(); }
+  } else if (S.view === 'designs') {
+    if ('1234'.includes(k) && k) { const b = $(`#side [data-r="${Object.keys(R)[+k - 1]}"]`); if (b) b.click(); }
+    else if (k === 'n') { e.preventDefault(); const t = sideNote(); if (t) t.focus(); }
   }
 });
 

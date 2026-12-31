@@ -24,8 +24,11 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -1494,6 +1497,53 @@ def entry_of(ident: str, width: int = 640, **extra: Any) -> dict[str, Any]:
 
 MOTIONS_A = [{"name": "slide", "animation": "slide"}, {"name": "fade", "animation": "opacity", "state": "alt"}]
 
+SLOW_IMAGES = {"/held.svg": 2, "/never.svg": 15}  # seconds each file takes to arrive
+BLUE_IMAGE = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#0000ff"/></svg>'
+
+
+class SlowImage(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        time.sleep(SLOW_IMAGES.get(self.path, 0))
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(BLUE_IMAGE)))
+            self.end_headers()
+            self.wfile.write(BLUE_IMAGE)
+        except OSError:  # the browser gave up on a file that came too late
+            pass
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def start_image_server() -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowImage)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def write_image_page(temp: Path, server: ThreadingHTTPServer, name: str, image: str) -> str:
+    """Write page `name`, whose state `open` adds one image, 200x100 at its top left, served slowly; return the image's URL."""
+    url = f"http://127.0.0.1:{server.server_address[1]}/{image}.svg"
+    page = ('<!doctype html>\n<html><head><meta charset="utf-8"><title>image</title>\n<style>html,body{margin:0}</style></head>\n'
+            '<body>\n<script>\n'
+            'let added = false;\n'
+            'new MutationObserver(() => {\n'
+            '  if (added || document.documentElement.getAttribute("data-capture-state") !== "open") { return; }\n'
+            '  added = true;\n'
+            '  const image = document.createElement("img");\n'
+            '  image.alt = "";\n'
+            '  image.style.cssText = "position:absolute;left:0;top:0;width:200px;height:100px";\n'
+            f'  image.src = "{url}";\n'
+            '  document.body.appendChild(image);\n'
+            '}).observe(document.documentElement, { attributes: true, attributeFilter: ["data-capture-state"] });\n'
+            '</script>\n</body></html>\n')
+    (temp / "pages" / f"{name}.html").write_text(page, encoding="utf-8", newline="\n")
+    return url
+
 
 def write_spec(temp: Path, name: str, pages: list[dict[str, Any]]) -> Path:
     path = temp / f"spec-{name}.json"
@@ -1721,9 +1771,16 @@ def scenario_c(temp: Path, browser: str | None) -> None:
 def scenario_d(temp: Path, browser: str | None) -> None:
     out = temp / "out-d"
     motions = [*MOTIONS_A, {"name": "ghost", "animation": "ghost"}]
-    pages = [entry_a(motions), entry_of("n", motions=[{"name": "late", "animation": "late"}])]
-    code, envelope = run_capture(write_spec(temp, "d", pages), out, browser)
+    server = start_image_server()
+    try:
+        stuck = write_image_page(temp, server, "stuck", "never")
+        pages = [entry_a(motions), entry_of("n", motions=[{"name": "late", "animation": "late"}]), entry_of("stuck", states=["open"])]
+        code, envelope = run_capture(write_spec(temp, "d", pages), out, browser)
+    finally:
+        server.shutdown()
     require(code == 3 and envelope.get("status") == "blocked", f"D: exit {code}, status {envelope.get('status')!r}")
+    wanted_stuck = f"stuck in state open: image {stuck} did not load within 10 s"
+    require(wanted_stuck in problem_lines(envelope), f"D: lines are {problem_lines(envelope)}")
     wanted = "a: motion ghost matches no running animation named ghost"
     require(wanted in problem_lines(envelope), f"D: lines are {problem_lines(envelope)}")
     negative = "n: motion late has a negative delay of -100 ms, which a verdict's motion timing cannot carry"
@@ -1747,9 +1804,17 @@ def scenario_e(temp: Path, browser: str | None) -> None:
 
 def scenario_f(temp: Path, browser: str | None) -> None:
     out = temp / "out-f"
-    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l"), entry_of("o", pdf=True), entry_of("u", pdf=True), entry_of("v", pdf=True)]
-    code, envelope = run_capture(write_spec(temp, "f", pages), out, browser)
+    pages = [entry_of("s", motions=[{"name": "blink", "animation": "blink"}]), entry_of("l"), entry_of("o", pdf=True), entry_of("u", pdf=True), entry_of("v", pdf=True),
+             entry_of("held", states=["open"])]
+    server = start_image_server()
+    try:
+        write_image_page(temp, server, "held", "held")
+        code, envelope = run_capture(write_spec(temp, "f", pages), out, browser)
+    finally:
+        server.shutdown()
     require(code == 0 and envelope.get("status") == "complete", f"F: exit {code}, status {envelope.get('status')!r}: {problem_lines(envelope)}")
+    _, _, channels, rows = decode_png((out / "held--open.png").read_bytes())
+    require(is_blue(*pixel(rows, channels, 100, 50)), f"F: held--open.png at (100, 50) is {pixel(rows, channels, 100, 50)}, not pure blue")
     blink: dict[str, Any] = next((item for item in envelope["result"]["captures"] if item.get("motion") == "blink"), {})
     require(blink.get("frames_ms") == [0, 12, 24, 36, 48, 60] and blink.get("duration_ms") == 60 and blink.get("delay_ms") == 0
             and blink.get("easing") == "ease-out", f"F: blink reports {blink}")

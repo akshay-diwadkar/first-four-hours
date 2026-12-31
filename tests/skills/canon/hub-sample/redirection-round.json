@@ -1,0 +1,400 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 2,
+    "kind": "Redirection",
+    "date": "2026-12-29",
+    "status": "open",
+    "brief": [
+      {
+        "heading": "Product",
+        "text": [
+          "A sample product used to show the hub.",
+          "It has one job and one page."
+        ]
+      },
+      {
+        "heading": "Who it is for",
+        "wide": true,
+        "text": [
+          "People who run the hub beside a coding agent.",
+          "- They read each design.",
+          "- They react in their own words."
+        ]
+      },
+      {
+        "heading": "Limits",
+        "text": [
+          "No measured claims."
+        ]
+      }
+    ],
+    "references": [
+      {
+        "name": "First",
+        "maker": "Maker one",
+        "medium": "Website",
+        "url": "https://example.com/one",
+        "screens": [
+          "shots/screen.svg",
+          "shots/screen.svg"
+        ]
+      },
+      {
+        "name": "Second",
+        "maker": "Maker two",
+        "medium": "Website",
+        "url": "https://example.com/two",
+        "screens": [
+          "shots/screen.svg"
+        ]
+      },
+      {
+        "name": "Third",
+        "maker": "Maker three",
+        "medium": "Documentation",
+        "url": "https://example.com/three",
+        "screens": [
+          "shots/screen.svg",
+          "shots/screen.svg"
+        ]
+      }
+    ],
+    "roughs": [
+      {
+        "name": "First rough",
+        "character": "Shows its evidence before it asks for anything.",
+        "thesis": "A ruled record kept as the first screen.",
+        "page": "roughs/one/index.html"
+      },
+      {
+        "name": "Second rough",
+        "character": "Hands you the command and gets out of the way.",
+        "thesis": "A dark product view with one command.",
+        "page": "roughs/two/index.html"
+      }
+    ],
+    "designs": [
+      {
+        "name": "Console",
+        "thesis": "A dark session view beside its sealed file.",
+        "version": 1,
+        "page": "roughs/one/index.html",
+        "pages": [
+          {
+            "id": "console-one-desktop",
+            "width": 1440,
+            "height": 900,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          },
+          {
+            "id": "console-one-laptop",
+            "width": 1366,
+            "height": 768,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Console",
+        "thesis": "A dark session view beside its sealed file.",
+        "version": 2,
+        "page": "roughs/one/index.html",
+        "pages": [
+          {
+            "id": "console-two-desktop", "pdf": "shots/sample.pdf",
+            "width": 1440,
+            "height": 900,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          },
+          {
+            "id": "console-two-laptop",
+            "width": 1366,
+            "height": 768,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Margin",
+        "thesis": "A typeset promise with marginal notes.",
+        "version": 1,
+        "page": "roughs/two/index.html",
+        "pages": [
+          {
+            "id": "margin-one-desktop",
+            "width": 1440,
+            "height": 900,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          },
+          {
+            "id": "margin-one-laptop",
+            "width": 1366,
+            "height": 768,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Ledger",
+        "thesis": "A ruled record read before the claim.",
+        "version": 1,
+        "page": "roughs/two/index.html",
+        "pages": [
+          {
+            "id": "ledger-one-desktop",
+            "width": 1440,
+            "height": 900,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          },
+          {
+            "id": "ledger-one-laptop",
+            "width": 1366,
+            "height": 768,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          }
+        ],
+        "not_ready": [
+          {
+            "what": "The record figures read too faintly on the ruled paper.",
+            "where": "The three ledger rows, on every screen.",
+            "fix": "Darken the figures, or lighten the rules beneath them."
+          },
+          {
+            "what": "The heading is cut across the short-laptop fold.",
+            "where": "Short laptop, first screen.",
+            "fix": "Raise the record so its heading and first row sit above 768px."
+          }
+        ]
+      }
+    ],
+    "draft": {
+      "from": "Console, version 2",
+      "text": "# Canon: Sample product\n\n## Character\n\n### Thesis\n\nA calm page that keeps **one thing** in focus. Type alone carries it.\n\n### Personality\n\n- Always says where the user's words go.\n- Never makes the user leave the page to react.\n\n## Media\n\n### Website\n\n- One site page. Rejected: a second page. Reason: the product has one job.\n\n## System\n\n### Type\n\n- Headings use `Inter` at 40px, weight 650. Rejected: a display serif. Reason: one plain face keeps it quiet.\n\n### Colour\n\n- Near-black ground with one warm accent. Rejected: a gradient. Reason: the accent points at one thing.\n\n## Structure\n\n### Layout and reading order\n\n- A centred promise, then the product view below it. Rejected: a split hero. Reason: the product view needs the width.\n\n## Viewing contexts\n\n- Desktop at 1440x900 and a short laptop at 1366x768. Rejected: desktop only. Reason: links are opened on laptops.\n\n## States\n\n### Empty\n\n- Says what to do next. Rejected: an empty card. Reason: nothing has been said yet.\n\n## Banned\n\n- Measured claims about time saved. Rejected: a stat band. Reason: the brief forbids them.\n\n## Governs\n\n- `site/**`\n",
+      "renders": [
+        {
+          "id": "draft-desktop",
+          "width": 1440,
+          "height": 900,
+          "look": "shots/screen.svg",
+          "states": [
+            {
+              "name": "hover",
+              "file": "shots/screen.svg"
+            },
+            {
+              "name": "open",
+              "file": "shots/screen.svg"
+            }
+          ],
+          "motions": [
+            {
+              "name": "rise",
+              "file": "shots/screen.svg"
+            }
+          ]
+        },
+        {
+          "id": "draft-laptop",
+          "width": 1366,
+          "height": 768,
+          "look": "shots/screen.svg",
+          "states": [
+            {
+              "name": "hover",
+              "file": "shots/screen.svg"
+            },
+            {
+              "name": "open",
+              "file": "shots/screen.svg"
+            }
+          ],
+          "motions": [
+            {
+              "name": "rise",
+              "file": "shots/screen.svg"
+            }
+          ]
+        }
+      ],
+      "replaces": {
+        "name": "Ledger",
+        "date": "2026-12-12",
+        "renders": [
+          {
+            "id": "old-desktop",
+            "width": 1440,
+            "height": 900,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          },
+          {
+            "id": "old-laptop",
+            "width": 1366,
+            "height": 768,
+            "look": "shots/screen.svg",
+            "states": [
+              {
+                "name": "hover",
+                "file": "shots/screen.svg"
+              },
+              {
+                "name": "open",
+                "file": "shots/screen.svg"
+              }
+            ],
+            "motions": [
+              {
+                "name": "rise",
+                "file": "shots/screen.svg"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

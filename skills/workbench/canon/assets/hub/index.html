@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canon hub</title>
+<script>
+(function(){var t=null;try{t=localStorage.getItem('canon-hub-theme')}catch(e){}
+if(t!=='dark'&&t!=='light'){t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}
+document.documentElement.dataset.theme=t;})();
+</script>
+<link rel="stylesheet" href="hub.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <div><div class="brand-k">Canon hub</div><div class="brand-t" id="brand-t"></div></div>
+  </div>
+  <div class="top-mid" id="crumb"></div>
+  <div class="top-r">
+    <button class="icon-btn" id="keys-btn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+    <button class="theme" id="theme-btn" aria-label="Switch theme" title="Switch theme (T)">
+      <span class="theme-track"><span class="theme-knob"></span></span>
+      <span class="theme-label" id="theme-label">Dark</span>
+    </button>
+  </div>
+</header>
+
+<nav class="rail" id="rail" aria-label="Stages"></nav>
+
+<main id="main"></main>
+
+<div class="tray" id="tray" aria-live="polite">
+  <div class="tray-preview" id="tray-preview" hidden>
+    <div class="tray-preview-h">This is what you'll paste into chat <button class="link" id="tray-clear">Clear all</button></div>
+    <textarea id="tray-text" readonly spellcheck="false"></textarea>
+  </div>
+  <div class="tray-bar">
+    <button class="tray-count" id="tray-toggle" aria-expanded="false"><span class="dot-stack" id="tray-dots"></span><span id="tray-n">0 reactions</span><span class="chev"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg></span></button>
+    <button class="tray-copy" id="tray-copy"><span id="tray-copy-l">Copy for chat</span><kbd>C</kbd></button>
+  </div>
+</div>
+
+<div class="sheet" id="keys" hidden>
+  <div class="sheet-card">
+    <h3>Keyboard</h3>
+    <dl class="keys">
+      <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>Previous / next item</dd>
+      <dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Previous / next screen of a reference</dd>
+      <dt><kbd>1</kbd>–<kbd>4</kbd></dt><dd>Love · Like · Mixed · Dislike</dd>
+      <dt><kbd>N</kbd></dt><dd>Write a note on the current item</dd>
+      <dt><kbd>P</kbd></dt><dd>Pick / unpick the current rough</dd>
+      <dt><kbd>C</kbd></dt><dd>Copy every reaction for chat</dd>
+      <dt><kbd>T</kbd></dt><dd>Dark / light theme</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Close</dd>
+    </dl>
+  </div>
+</div>
+<div id="layer"></div>
+<script src="content.js"></script>
+<script src="hub.js"></script>
+</body>
+</html>

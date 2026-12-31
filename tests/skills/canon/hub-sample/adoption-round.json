@@ -1,0 +1,34 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 1,
+    "kind": "Adoption",
+    "date": "2026-12-29",
+    "status": "open",
+    "surfaces": {
+      "image": "shots/surfaces.svg",
+      "differences": [
+        "Three type families across the surfaces.",
+        "Paper grounds on two surfaces, near-black on one.",
+        "Only one surface spaces by a scale."
+      ],
+      "strongest": "app/dashboard",
+      "why": "Its system alone covers type, colour, and spacing."
+    },
+    "brief": [
+      {
+        "heading": "Product",
+        "text": [
+          "A sample product used to show the hub."
+        ]
+      },
+      {
+        "heading": "Surfaces",
+        "wide": true,
+        "text": [
+          "Three built surfaces that share no look."
+        ]
+      }
+    ]
+  }
+}

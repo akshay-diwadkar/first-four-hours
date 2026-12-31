@@ -1,0 +1,78 @@
+{
+  "pages": [
+    {
+      "id": "direction-desktop",
+      "page": "../../../../.first-four-hours/canon/hub-sample/index.html",
+      "width": 1440,
+      "height": 900,
+      "fold": true,
+      "states": [
+        "references",
+        "reacted",
+        "tray-open",
+        "keys",
+        "refused",
+        "fullsize",
+        "brief",
+        "noted",
+        "roughs",
+        "picked",
+        "focus",
+        "designs",
+        "marking",
+        "notready",
+        "called",
+        "canon",
+        "section",
+        "approve",
+        "replacing",
+        "earlier",
+        "light"
+      ],
+      "motions": [
+        {
+          "name": "view-in",
+          "animation": "in"
+        },
+        {
+          "name": "tray-show",
+          "animation": "translate",
+          "state": "reacted"
+        },
+        {
+          "name": "tray-pulse",
+          "animation": "pulse",
+          "state": "reacted"
+        }
+      ]
+    },
+    {
+      "id": "direction-laptop",
+      "page": "../../../../.first-four-hours/canon/hub-sample/index.html",
+      "width": 1366,
+      "height": 768,
+      "fold": true,
+      "states": [
+        "references",
+        "reacted",
+        "brief",
+        "roughs",
+        "focus",
+        "designs",
+        "notready",
+        "canon",
+        "light"
+      ]
+    },
+    {
+      "id": "direction-reduced",
+      "page": "../../../../.first-four-hours/canon/hub-sample/index.html",
+      "width": 1440,
+      "height": 900,
+      "reduced_motion": true,
+      "states": [
+        "reacted"
+      ]
+    }
+  ]
+}

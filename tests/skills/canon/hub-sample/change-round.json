@@ -1,0 +1,26 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 2,
+    "kind": "Amendment",
+    "date": "2026-12-29",
+    "status": "open",
+    "change": {
+      "part": "System, Type",
+      "now": "Headings use Inter at 40px, weight 650.",
+      "would": "Headings use Inter at 52px, weight 650.",
+      "reason": "The promise reads small beside the product view on a short laptop.", "art": [{"file": "wave.svg", "status": "new"}, {"file": "mark.svg", "status": "changed"}],
+      "reactions": [
+        "The promise reads small."
+      ],
+      "before": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg", "states": [{"name": "hover", "file": "shots/screen.svg"}, {"name": "open", "file": "shots/screen.svg"}], "motions": [{"name": "rise", "file": "shots/screen.svg"}]},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg", "states": [{"name": "hover", "file": "shots/screen.svg"}, {"name": "open", "file": "shots/screen.svg"}], "motions": [{"name": "rise", "file": "shots/screen.svg"}]}
+      ],
+      "after": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg", "states": [{"name": "hover", "file": "shots/screen.svg"}, {"name": "open", "file": "shots/screen.svg"}], "motions": [{"name": "rise", "file": "shots/screen.svg"}]},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg", "states": [{"name": "hover", "file": "shots/screen.svg"}, {"name": "open", "file": "shots/screen.svg"}], "motions": [{"name": "rise", "file": "shots/screen.svg"}]}
+      ]
+    }
+  }
+}

@@ -778,6 +778,20 @@
       "owner": "documentation-contract"
     },
     {
+      "id": "canon-hub-canon",
+      "path_prefixes": [
+        ".canon/canon-hub"
+      ],
+      "owner": "canon-runtime-contract"
+    },
+    {
+      "id": "repository-attributes",
+      "path_prefixes": [
+        ".gitattributes"
+      ],
+      "owner": "repository-contract"
+    },
+    {
       "id": "skill-packaged-metadata",
       "path_prefixes": [
         "skills/workbench/architect/agents/openai.yaml",

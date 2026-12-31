@@ -1,0 +1,22 @@
+{
+  "product": "Sample product",
+  "round": {
+    "n": 2, "kind": "Override", "date": "2026-12-30", "status": "open",
+    "change": {
+      "part": "Structure, Layout and reading order",
+      "now": "A centred promise, then the product view below it, the promise set in the heading face at 40px with one line of support beneath it, and the product view framed at the full width of the page under both, on every page of the site, pricing included. Rejected: a split hero with the promise beside the product view, and a promise that moves from page to page. Reason: the product view needs the full width to show the console at a size that can be read, and a promise in the same place on every page tells a visitor where they are before what is in front of them, which the brief asks for because most visitors arrive on a deep page from a shared link.",
+      "would": "A centred promise, then the product view below it, the promise set in the heading face at 40px with one line of support beneath it, and the product view framed at the full width of the page under both, on every page of the site but pricing. On the pricing page the plans sit beside the promise, and the product view follows below them. Rejected: a split hero with the promise beside the product view, and a promise that moves from page to page. Reason: the product view needs the full width to show the console at a size that can be read, and a promise in the same place on every page tells a visitor where they are before what is in front of them; on pricing, the plans are what a visitor came to compare, so they sit where the eye lands first.",
+      "art": [{"file": "wave.svg", "status": "new"}, {"file": "mark.svg", "status": "changed"}, {"file": "hero-scene-for-pricing-1.svg", "status": "new"}],
+      "reason": "You kept the pricing page's plans beside its promise when the judge called it drift.",
+      "as_built": true,
+      "before": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"}
+      ],
+      "after": [
+        {"id": "desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "short-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"}
+      ]
+    }
+  }
+}

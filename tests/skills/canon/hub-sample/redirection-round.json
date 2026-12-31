@@ -72,7 +72,9 @@
         "character": "Hands you the command and gets out of the way.",
         "thesis": "A dark product view with one command.",
         "page": "roughs/two/index.html"
-      }
+      },
+      {"name": "Third rough", "character": "Keeps the record open as you read.", "thesis": "A ledger left open on the first screen.", "page": "roughs/one/index.html"},
+      {"name": "Fourth rough", "character": "Says one thing at a time.", "thesis": "A single command line as the first screen.", "page": "roughs/two/index.html"}
     ],
     "designs": [
       {
@@ -343,7 +345,17 @@
               "file": "shots/screen.svg"
             }
           ]
-        }
+        },
+        {"id": "pricing-desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "pricing-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"},
+        {"id": "docs-desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "docs-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"},
+        {"id": "signup-desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "signup-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"},
+        {"id": "account-desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "account-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"},
+        {"id": "status-desktop", "width": 1440, "height": 900, "look": "shots/screen.svg"},
+        {"id": "status-laptop", "width": 1366, "height": 768, "look": "shots/screen.svg"}
       ],
       "replaces": {
         "name": "Ledger",

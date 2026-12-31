@@ -30,7 +30,7 @@ from exercise_paper_runtime import ExerciseError, Session, find_browser
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "workbench" / "canon" / "scripts" / "cli.py"
 SAMPLE = ROOT / "tests" / "skills" / "canon" / "hub-sample"
-CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "change-labels", "change-fold", "change-wrap", "change-focus")
+CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "rough-picks", "clear-undo", "switch-strip", "change-labels", "change-fold", "change-wrap", "change-focus")
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
@@ -92,13 +92,40 @@ CARDS = ("(() => [...document.querySelectorAll('.cards3 .card>p')].map(p => { co
 RULE = "document.querySelectorAll('.cards3 .card>p')[1]"
 LOADED = "document.fonts.status === 'loaded' && document.querySelectorAll('.cards3 .card').length === 3"
 WRAP = ("(() => { const v = document.querySelector('.view'), edge = v.getBoundingClientRect().right - parseFloat(getComputedStyle(v).paddingRight), m = document.querySelector('#main');"
-        " const sets = {lede: ['.view-h .lede', 1, 1], h3: ['.cards3 h3', 3, 3], seg: ['.toolbar .seg button', 2, 1e9], cap: ['.pair figcaption', 2, 2], foot: ['.viewer-foot span', 2, 2]};"
+        " const sets = {lede: ['.view-h .lede', 1, 1], h3: ['.cards3 h3', 3, 3], strip: ['.toolbar .segw', 1, 1e9], cap: ['.pair figcaption', 2, 2], foot: ['.viewer-foot span', 2, 2]};"
         " const bad = []; for (const [k, [sel, lo, hi]] of Object.entries(sets)) { const es = [...document.querySelectorAll(sel)];"
         " if (es.length < lo || es.length > hi) bad.push(k + ' count ' + es.length);"
         " es.forEach(e => { if (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > edge + 0.5) bad.push(k + ' ' + e.textContent.trim().slice(0, 30)); }); }"
         " const c = [...document.querySelectorAll('.cards3 .card')].pop().getBoundingClientRect();"
-        " return {bad, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
+        " const lines = [...document.querySelectorAll('.toolbar .seg button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(r => Math.round(r.top))).size > 1; }).length;"
+        " return {bad, lines, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
+SIDE = ("(() => { const s = document.querySelector('#side'), o = document.querySelector('.overlay'), c = s.querySelector('[data-co]');"
+        " return {overflow: getComputedStyle(s).overflowY, bottom: s.getBoundingClientRect().bottom, inner: innerHeight, page: o.scrollHeight - o.clientHeight,"
+        " scrollHeight: s.scrollHeight, clientHeight: s.clientHeight, top: s.scrollTop, more: s.classList.contains('more'), cue: getComputedStyle(s, '::after').content,"
+        " co: c ? c.getBoundingClientRect().bottom : null}; })()")
+STRIP_W = "[...document.querySelectorAll('.segw')].find(e => e.querySelector('[data-cdev]'))"
+STRIP = ("(() => { const w = " + STRIP_W + ", s = w.querySelector(':scope > .seg'), bs = [...s.querySelectorAll('[data-cdev]')], m = document.querySelector('#main');"
+         " const r = w.querySelector(':scope > .segarr.r'), l = w.querySelector(':scope > .segarr.l'), rr = r.getBoundingClientRect(), hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);"
+         " const lines = bs.map(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(q => Math.round(q.top))).size; });"
+         " return {overflow: getComputedStyle(s).overflowX, scrollWidth: s.scrollWidth, clientWidth: s.clientWidth, nowrap: bs.every(b => getComputedStyle(b).whiteSpace === 'nowrap'), lines,"
+         " right: w.getBoundingClientRect().right, edge: (w.closest('.stage-view') || document.querySelector('.stage-view')).getBoundingClientRect().right, main: [m.scrollWidth, m.clientWidth],"
+         " cl: w.classList.contains('cl'), cr: w.classList.contains('cr'), arrow: getComputedStyle(r).display, hit: !!hit && r.contains(hit), back: getComputedStyle(l).display, left: s.scrollLeft}; })()")
+LAST = ("(() => { const w = " + STRIP_W + ", s = w.querySelector(':scope > .seg'), b = [...s.querySelectorAll('[data-cdev]')].pop(), q = b.getBoundingClientRect(), t = s.getBoundingClientRect();"
+        " const meets = [...document.querySelectorAll('.segarr')].filter(a => getComputedStyle(a).display !== 'none').map(a => a.getBoundingClientRect())"
+        ".filter(a => a.left < q.right && q.left < a.right && a.top < q.bottom && q.top < a.bottom).length;"
+        " return {on: b.classList.contains('on'), inside: q.left >= t.left - 0.5 && q.right <= t.right + 0.5 && q.top >= t.top - 0.5 && q.bottom <= t.bottom + 0.5, meets, cr: w.classList.contains('cr')}; })()")
 SETTLED = "document.getAnimations().every(a => a.playState === 'finished')"
+ROW = ("(() => { const t = document.querySelector('#main .toolbar'), k = t.querySelector('[data-mark]'), m = document.querySelector('#main'), ws = [...t.querySelectorAll(':scope > .segw')], tr = t.getBoundingClientRect();"
+       " const kids = [...t.children].filter(e => getComputedStyle(e).display !== 'none'), seg = w => w.querySelector(':scope > .seg');"
+       " return {label: k ? k.textContent.trim() : null, height: tr.height, tallest: Math.max(...kids.map(e => e.getBoundingClientRect().height)), mark: k ? k.getBoundingClientRect().right : null, right: tr.right,"
+       " scroll: [t.scrollWidth, t.clientWidth], main: [m.scrollWidth, m.clientWidth], cr: ws[0].classList.contains('cr'), first: ws[0].getBoundingClientRect().width,"
+       " others: ws.slice(1).map(w => [seg(w).scrollWidth, seg(w).clientWidth])}; })()")
+CAP = ("(() => { const f = document.querySelector('.focus.read .viewer-foot'), c = f.querySelector('.cap'), u = c.querySelector('.cut'), z = f.querySelector('.zoom'), p = c.firstElementChild, l = c.lastElementChild;"
+       " const tops = new Set(), it = document.createTreeWalker(c, NodeFilter.SHOW_TEXT); for (let n = it.nextNode(); n; n = it.nextNode()) { const g = document.createRange(); g.selectNodeContents(n);"
+       " [...g.getClientRects()].forEach(q => tops.add(Math.round(q.top))); }"
+       " return {tops: tops.size, foot: [f.scrollWidth, f.clientWidth], cut: [u.scrollWidth, u.clientWidth], name: u.textContent, prefix: [p.scrollWidth, p.clientWidth], tail: l.textContent,"
+       " tailRight: l.getBoundingClientRect().right, capRight: c.getBoundingClientRect().right, zoom: z.getBoundingClientRect().right, footRight: f.getBoundingClientRect().right}; })()")
+LONG_FROM = "Your final choice \u00b7 " + "x" * 70 + "\u00a0\u00b7\u00a0"
 FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
          " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
          " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, shadow: o.boxShadow,"
@@ -115,9 +142,13 @@ def _content(pdf: Path) -> dict[str, Any]:
         "product": "Exercise",
         "round": {
             "n": 1, "kind": "Direction", "date": "2026-12-30", "status": "open",
+            "brief": [{"heading": "Product", "text": ["A product."]}, {"heading": "Limits", "text": ["None."]}],
+            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [_render(f"s{n}-app-{d}") for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")]},
             "roughs": [
                 {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
                 {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
+                {"name": "Three", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
+                {"name": "Four", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
             ],
             "designs": [
                 {"name": "Console", "thesis": "An earlier console.", "version": 1, "pages": [_render("s1-app-desktop")]},
@@ -227,6 +258,53 @@ def _rows(session: Session) -> tuple[int, str, int]:
     return int(value[0]), str(value[1]), int(value[2])
 
 
+SHOT = "(() => { const i = document.querySelector('#shotimg'); return !!i && i.complete && i.naturalWidth > 0; })()"
+
+
+def _stored(session: Session) -> dict[str, Any]:
+    value = session.evaluate(f"JSON.parse(localStorage.getItem({KEY}) || '{{}}')")
+    return value if isinstance(value, dict) else {}
+
+
+def _type(session: Session, text: str) -> None:
+    session.call("Input.insertText", {"text": text})
+
+
+def _pressed(session: Session, selector: str) -> str:
+    return str(session.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e ? e.getAttribute('aria-pressed') : 'missing'; }})()"))
+
+
+def _value(session: Session, selector: str) -> str:
+    return str(session.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e ? e.value : null; }})()"))
+
+
+def _style(session: Session, selector: str, name: str) -> str:
+    return str(session.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); return e ? getComputedStyle(e)[{json.dumps(name)}] : 'missing'; }})()"))
+
+
+def _classes(session: Session, selector: str) -> list[str]:
+    value = session.evaluate(f"[...(document.querySelector({json.dumps(selector)}) || {{classList: []}}).classList]")
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _drag(session: Session, start_at: tuple[float, float], stop_at: tuple[float, float], release: bool = True) -> tuple[float, float]:
+    """Drag across the screenshot with real mouse input, and return where the mouse stops."""
+    box = session.evaluate("(() => { const r = document.querySelector('#shot').getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
+    if not isinstance(box, dict) or box["w"] < 100 or box["x"] < 0 or box["y"] < 0 or box["x"] + box["w"] > 1440 or box["y"] + box["h"] > 900:
+        raise ExerciseError(f"mark-drawn: #shot is not wholly in view: {box}")
+    start = (box["x"] + box["w"] * start_at[0], box["y"] + box["h"] * start_at[1])
+    stop = (box["x"] + box["w"] * stop_at[0], box["y"] + box["h"] * stop_at[1])
+    _mouse(session, "mouseMoved", *start)
+    _mouse(session, "mousePressed", *start, buttons=1, clicks=1)
+    for step in range(1, 7):
+        share = step / 6
+        _mouse(session, "mouseMoved", start[0] + (stop[0] - start[0]) * share, start[1] + (stop[1] - start[1]) * share, buttons=1)
+    if release:
+        _mouse(session, "mouseReleased", *stop, buttons=0, clicks=1)
+        session.pump(0.3)
+    return stop
+
+
 def _cards(session: Session, slug: str, width: int, height: int) -> list[dict[str, Any]]:
     cards = session.evaluate(CARDS)
     seen = f"{slug} at {width}x{height}: {cards}"
@@ -280,15 +358,21 @@ def _wrap(session: Session, changes: dict[str, Path]) -> None:
             _expect("change-wrap", False, f"token at {width}x{height} never loaded its fonts and cards")
         session.evaluate("document.querySelectorAll('.pair figcaption span').forEach(s => s.append('x'.repeat(300)))")
         seen = session.evaluate(WRAP)
-        holds = (isinstance(seen, dict) and not seen["bad"] and seen["main"][0] <= seen["main"][1] and seen["doc"][0] <= seen["doc"][1]
+        holds = (isinstance(seen, dict) and not seen["bad"] and seen["lines"] == 0 and seen["main"][0] <= seen["main"][1] and seen["doc"][0] <= seen["doc"][1]
                  and seen["card"][0] <= seen["inner"][0] and seen["card"][1] <= seen["inner"][1])
         _expect("change-wrap", holds, f"token at {width}x{height}: {seen}")
         session.evaluate("(() => { const s = document.createElement('style'); s.id = 'nowrap';"
-                         " s.textContent = '.toolbar .seg button, .pair figcaption, .pair figcaption span, .viewer-foot span { overflow-wrap: normal }'; document.head.append(s); })()")
+                         " s.textContent = '.pair figcaption, .pair figcaption span, .viewer-foot span { overflow-wrap: normal }'; document.head.append(s); })()")
         unwrapped = session.evaluate(WRAP)
         session.evaluate("document.getElementById('nowrap').remove()")
-        silent = [key for key in ("seg Desktop", "seg Pricingplans", "cap ", "foot ") if not (isinstance(unwrapped, dict) and any(item.startswith(key) for item in unwrapped["bad"]))]
+        silent = [key for key in ("cap ", "foot ") if not (isinstance(unwrapped, dict) and any(item.startswith(key) for item in unwrapped["bad"]))]
         _expect("change-wrap", not silent, f"token at {width}x{height} with wrapping off left {silent} unreported: {unwrapped}")
+        for style in (".toolbar .seg button{white-space:normal;flex:0 1 auto;min-width:0}", ".toolbar .segw{max-width:none;flex:none}"):
+            session.evaluate(f"(() => {{ const s = document.createElement('style'); s.id = 'broken'; s.textContent = {json.dumps(style)}; document.head.append(s); }})()")
+            broken = session.evaluate(WRAP)
+            session.evaluate("document.getElementById('broken').remove()")
+            caught = isinstance(broken, dict) and (broken["lines"] > 0 if "white-space" in style else any(item.startswith("strip ") for item in broken["bad"]))
+            _expect("change-wrap", caught, f"token at {width}x{height} under {style} went unreported: {broken}")
 
 
 def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> None:
@@ -329,18 +413,20 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
 
     # mark-drawn: a real drag on the screenshot makes a mark on version 2.
     _click(session, "[data-mark]")
-    box = session.evaluate("(() => { const r = document.querySelector('#shot').getBoundingClientRect(); return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
-    if not isinstance(box, dict) or box["w"] < 100 or box["x"] < 0 or box["y"] < 0 or box["x"] + box["w"] > 1440 or box["y"] + box["h"] > 900:
-        raise ExerciseError(f"mark-drawn: #shot is not wholly in view: {box}")
-    start = (box["x"] + box["w"] * 0.2, box["y"] + box["h"] * 0.2)
-    stop = (box["x"] + box["w"] * 0.7, box["y"] + box["h"] * 0.7)
-    _mouse(session, "mouseMoved", *start)
-    _mouse(session, "mousePressed", *start, buttons=1, clicks=1)
-    for step in range(1, 7):
-        share = step / 6
-        _mouse(session, "mouseMoved", start[0] + (stop[0] - start[0]) * share, start[1] + (stop[1] - start[1]) * share, buttons=1)
-    _mouse(session, "mouseReleased", *stop, buttons=0, clicks=1)
+    for squeeze in ("580px", "490px"):
+        session.evaluate(f"(() => {{ document.querySelector('#main .toolbar').style.maxWidth = '{squeeze}'; window.dispatchEvent(new Event('resize')); }})()")
+        session.pump(0.3)
+        row = session.evaluate(ROW)
+        holds = (isinstance(row, dict) and row["label"] == "Drawing\u2026 drag on the page" and row["height"] <= row["tallest"] + 1 and row["mark"] <= row["right"] + 0.5
+                 and row["scroll"][0] <= row["scroll"][1] + 1 and row["main"][0] <= row["main"][1] and row["cr"] is True and len(row["others"]) == 1)
+        if holds and squeeze == "580px":
+            holds = row["others"][0][0] <= row["others"][0][1] + 1
+        elif holds:
+            holds = abs(row["first"] - 140) <= 0.5 and row["others"][0][0] > row["others"][0][1] + 1
+        _expect("mark-drawn", holds, f"the Designs row squeezed to {squeeze} reads {row}")
+    session.evaluate("(() => { document.querySelector('#main .toolbar').style.maxWidth = ''; window.dispatchEvent(new Event('resize')); })()")
     session.pump(0.3)
+    _drag(session, (0.2, 0.2), (0.7, 0.7))
     drags = session.evaluate("window.__drags")
     rows, number, boxes = _rows(session)
     label = str(session.evaluate("(document.querySelector('[data-mark]') || {textContent: ''}).textContent.trim()"))
@@ -394,8 +480,9 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _escape(session)
     _letter(session, "p")
     _letter(session, "n")
-    saw = _focused(session, "#side [data-cr]")
+    saw = _focused(session, "#side [data-note]")
     _expect("rough-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a picked rough, focus is {saw}")
+    _expect("rough-keys", _count(session, "#side [data-cr]") == 1, f"a picked rough shows {_count(session, '#side [data-cr]')} character questions")
     ran.append("rough-keys")
 
     # design-thesis: a full build's lede is its thesis, and its page on view offers a PDF only when it has one.
@@ -415,6 +502,238 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     lede = _texts(session, ".view-h .lede")
     _expect("design-thesis", lede == [NOT_READY], f"Rival lede {lede}")
     ran.append("design-thesis")
+
+    # brief-notes: Correct and Add switch one note and keep its words, Cancel and Esc close an empty one, spaces say nothing, and an earlier hub's notes load.
+    _click(session, '#rail [data-go="brief"]')
+    session.evaluate(f"(() => {{ const k = {KEY}; const s = JSON.parse(localStorage.getItem(k) || '{{}}'); s.brief = {{Product: 'Correct: Old words', Limits: 'Add: '}}; s.view = 'brief'; localStorage.setItem(k, JSON.stringify(s)); }})()")
+    session.reload()
+    card, bt = '[data-b="0"] ', '[data-bt="0"]'
+    got: Any = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _count(session, '[data-bt="1"]'))
+    _expect("brief-notes", got == ("Old words", "true", 0), f"notes an earlier hub saved load as {got}")
+    _click(session, '[data-bx="0"]')
+    _click(session, card + '[data-bn="Correct"]')
+    got = (_focused(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _pressed(session, card + '[data-bn="Add"]'), '- Product:' in _value(session, "#tray-text"))
+    _expect("brief-notes", got[0].startswith("yes ") and got[0].endswith(":") and got[1:] == ("true", "false", False), f"Correct opened {got}")
+    _mouse(session, "mouseMoved", 5, 5)
+    session.pump(0.5)
+    shown = _style(session, card + ".card-act", "opacity")
+    _expect("brief-notes", shown == "1", f"an open note's Correct and Add compute opacity {shown!r} with the mouse away")
+    _type(session, "Fix the tagline.")
+    _click(session, card + '[data-bn="Add"]')
+    got = (_pressed(session, card + '[data-bn="Add"]'), _pressed(session, card + '[data-bn="Correct"]'), _value(session, bt), '- Product: "Add: Fix the tagline."' in _value(session, "#tray-text"))
+    _expect("brief-notes", got == ("true", "false", "Fix the tagline.", True), f"Add after Correct gave {got}")
+    _click(session, '[data-bx="0"]')
+    got = (_count(session, "[data-bt]"), _pressed(session, card + '[data-bn="Correct"]'), _pressed(session, card + '[data-bn="Add"]'), _focused(session, card + '[data-bn="Add"]').split(" ")[0], '- Product:' in _value(session, "#tray-text"))
+    _expect("brief-notes", got == (0, "false", "false", "yes", False), f"Cancel left {got}")
+    _click(session, card + '[data-bn="Add"]')
+    _escape(session)
+    got = (_count(session, "[data-bt]"), _focused(session, card + '[data-bn="Add"]').split(" ")[0])
+    _expect("brief-notes", got == (0, "yes"), f"Esc on an empty note left {got}")
+    _click(session, card + '[data-bn="Correct"]')
+    _type(session, "   ")
+    got = ("has" in _classes(session, card.strip()), '- Product:' in _value(session, "#tray-text"), _texts(session, '#rail [data-go="brief"] .stage-badge'))
+    _expect("brief-notes", got == (False, False, [""]), f"a note of spaces left card has, tray line, rail badge {got}")
+    session.reload()
+    _expect("brief-notes", _count(session, "[data-bt]") == 0, f"a note of spaces came back as {_count(session, '[data-bt]')} notes after a reload")
+    _click(session, card + '[data-bn="Correct"]')
+    _type(session, "Keep this.")
+    _click(session, card + '[data-bn="Correct"]')
+    got = (_count(session, "[data-bt]"), _focused(session, bt))
+    _expect("brief-notes", got[0] == 1 and got[1].startswith("yes ") and got[1].endswith(":Keep this."), f"Correct again on a note with words gave {got}")
+    session.reload()
+    got = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'))
+    _expect("brief-notes", got == ("Keep this.", "true"), f"after a reload the note reads {got}")
+    ran.append("brief-notes")
+
+    # section-notes: a draft canon section's Note opens, closes while empty, cancels, and a reload never brings back an empty one.
+    _click(session, '#rail [data-go="canon"]')
+    note, ct = '[data-cn="0"]', '[data-ct="0"]'
+    _click(session, note)
+    got = (_focused(session, ct), _pressed(session, note))
+    _expect("section-notes", got[0].startswith("yes ") and got[1] == "true", f"Note opened {got}")
+    _click(session, note)
+    got = (_count(session, "[data-ct]"), _pressed(session, note))
+    _expect("section-notes", got == (0, "false"), f"Note again on an empty note left {got}")
+    _click(session, note)
+    _escape(session)
+    _expect("section-notes", _count(session, "[data-ct]") == 0, f"Esc left {_count(session, '[data-ct]')} section notes open")
+    _click(session, note)
+    _type(session, "Plainer.")
+    _click(session, '[data-cx="0"]')
+    got = (_count(session, "[data-ct]"), _focused(session, note).split(" ")[0], "Draft canon:" in _value(session, "#tray-text"))
+    _expect("section-notes", got == (0, "yes", False), f"Cancel left {got}")
+    _click(session, note)
+    session.reload()
+    _expect("section-notes", _count(session, "[data-ct]") == 0, f"an empty note came back after a reload: {_count(session, '[data-ct]')}")
+    _click(session, note)
+    _type(session, "  ")
+    session.reload()
+    _expect("section-notes", _count(session, "[data-ct]") == 0, f"a note of spaces came back after a reload: {_count(session, '[data-ct]')}")
+    _click(session, note)
+    _type(session, "Say it plainly.")
+    session.reload()
+    got = (_value(session, ct), '- Character: "Say it plainly."' in _value(session, "#tray-text"))
+    _expect("section-notes", got == ("Say it plainly.", True), f"a saved section note reads {got}")
+    ran.append("section-notes")
+
+    # mark-remove: each mark has a remove control that renumbers the rest, and Esc leaves Mark a part.
+    _click(session, '#rail [data-go="designs"]')
+    _click(session, '[data-dsel="Console"]')
+    _click(session, '[data-ver="2"]')
+    session.wait_until(SHOT, 10)
+    _click(session, "[data-mark]")
+    _drag(session, (0.1, 0.55), (0.4, 0.85))
+    rows, number, boxes = _rows(session)
+    numbers = _texts(session, ".markrow b")
+    before = [m for m in _stored(session).get("marks", []) if m["v"] == 2]
+    _expect("mark-remove", (rows, boxes, numbers, len(before)) == (2, 2, ["1", "2"], 2), f"a second box gave {rows} rows numbered {numbers}, {boxes} boxes, {len(before)} stored")
+    _click(session, "[data-mx]")
+    rows, number, boxes = _rows(session)
+    stored = _stored(session).get("marks")
+    _expect("mark-remove", (rows, number, boxes) == (1, "1", 1), f"removing the first mark left {rows} rows, number {number!r}, {boxes} boxes")
+    _expect("mark-remove", stored == [seed, {**before[1], "i": 1}], f"stored marks {stored}")
+    got = _focused(session, "[data-mx]")
+    _expect("mark-remove", got.startswith("yes "), f"after removing, focus is {got}")
+    _click(session, "[data-mark]")
+    stop = _drag(session, (0.1, 0.1), (0.3, 0.3), release=False)
+    drawn = _count(session, "#shot .markbox")
+    _expect("mark-remove", drawn == 2, f"a half-drawn box left {drawn} boxes on the shot")
+    _escape(session)
+    label = str(session.evaluate("(document.querySelector('[data-mark]') || {textContent: ''}).textContent.trim()"))
+    rows, number, boxes = _rows(session)
+    _expect("mark-remove", label == "Mark a part" and boxes == 1, f"after Esc the mark button reads {label!r} with {boxes} boxes")
+    _mouse(session, "mouseReleased", *stop, buttons=0, clicks=1)
+    session.pump(0.3)
+    rows, number, boxes = _rows(session)
+    kept = [m for m in _stored(session).get("marks", []) if m["v"] == 2]
+    _expect("mark-remove", (rows, boxes, len(kept)) == (1, 1, 1), f"after the release there are {rows} rows, {boxes} boxes, {len(kept)} stored version-2 marks")
+    ran.append("mark-remove")
+
+    # rough-picks: a picked rough keeps its reaction, and a fourth pick is refused with a line saying why.
+    _click(session, '#rail [data-go="roughs"]')
+    _click(session, '[data-open="0"]')
+    order = session.evaluate("(() => { const r = document.querySelector('#side [data-r]'), c = document.querySelector('#side [data-cr]'); return !!r && !!c && !!(r.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
+    got = (_pressed(session, '#side [data-r="mixed"]'), order)
+    _expect("rough-picks", got == ("true", True), f"a picked rough shows Mixed pressed {got[0]!r}, reaction before its character questions {order}")
+    _escape(session)
+    _click(session, '[data-pick="1"]')
+    _click(session, '[data-pick="2"]')
+    _click(session, '[data-pick="3"]')
+    counter = _texts(session, ".view-h .counter")
+    four = session.evaluate("(() => { const c = document.querySelectorAll('.wall .rough')[3]; return [c.classList.contains('picked'), (c.querySelector('.limit') || {textContent: ''}).textContent]; })()")
+    _expect("rough-picks", counter == ["Picked 3 of 3"] and four == [False, "Three is the limit. Unpick one to pick this."], f"a fourth pick gave {counter}, Four picked and line {four}")
+    _click(session, '[data-open="3"]')
+    _letter(session, "p")
+    line = _texts(session, ".overlay .limit")
+    picks = _stored(session).get("picks")
+    _expect("rough-picks", line == ["Three is the limit. Unpick one to pick this."] and isinstance(picks, list) and len(picks) == 3 and "Four" not in picks, f"P on a fourth rough gave the line {line} and picks {picks}")
+    _escape(session)
+    _click(session, '[data-pick="1"]')
+    _expect("rough-picks", _count(session, ".limit") == 0, f"after an unpick {_count(session, '.limit')} limit lines remain")
+    session.call("Emulation.setDeviceMetricsOverride", {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False})
+    _click(session, '[data-open="0"]')
+    session.pump(0.6)
+    bottoms = session.evaluate("[...document.querySelectorAll('#side [data-r], #side [data-note]')].map(e => Math.round(e.getBoundingClientRect().bottom))")
+    _expect("rough-picks", isinstance(bottoms, list) and len(bottoms) == 5 and max(bottoms) <= 768, f"at 1366x768 a picked rough's reaction ends at {bottoms}, past the fold at 768")
+    side = session.evaluate(SIDE)
+    holds = (isinstance(side, dict) and side["overflow"] == "auto" and side["bottom"] <= side["inner"] and side["page"] <= 1
+             and side["scrollHeight"] > side["clientHeight"] and side["more"] is True and "Scroll for more" in side["cue"])
+    _expect("rough-picks", holds, f"at 1366x768 a picked rough's panel is not capped and cued: {side}")
+    session.evaluate("document.querySelector('#side').scrollTop = 120")
+    session.pump(0.2)
+    _click(session, '#side [data-r="like"]')
+    session.pump(0.3)
+    top, liked = session.evaluate("document.querySelector('#side').scrollTop"), _pressed(session, '#side [data-r="like"]')
+    _expect("rough-picks", abs(float(top) - 120) <= 1 and liked == "true", f"a reaction at 1366x768 moved the panel to {top}, Like pressed {liked!r}")
+    _click(session, '#side [data-r="mixed"]')
+    session.evaluate("(() => { const s = document.querySelector('#side'); s.scrollTop = s.scrollHeight; })()")
+    session.pump(0.3)
+    side = session.evaluate(SIDE)
+    holds = isinstance(side, dict) and side["more"] is False and side["co"] is not None and side["co"] <= side["bottom"]
+    _expect("rough-picks", holds, f"at the end of a picked rough's panel the cue or its last question reads {side}")
+    session.evaluate("document.querySelector('#side').scrollTop = 120")
+    _escape(session)
+    _click(session, '[data-open="0"]')
+    session.pump(0.3)
+    top = session.evaluate("document.querySelector('#side').scrollTop")
+    _expect("rough-picks", float(top) == 0, f"a reopened rough's panel starts scrolled to {top}")
+    session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    session.pump(0.3)
+    side = session.evaluate(SIDE)
+    _expect("rough-picks", isinstance(side, dict) and side["bottom"] <= side["inner"] and side["page"] <= 1, f"at 1440x900 a picked rough's panel reads {side}")
+    _escape(session)
+    ran.append("rough-picks")
+
+    # clear-undo: Clear all leaves Undo until the next reaction or a reload, and Undo restores everything.
+    _click(session, '#rail [data-go="designs"]')
+    session.wait_until(SHOT, 10)
+    text, count = _value(session, "#tray-text"), _texts(session, "#tray-n")
+    _expect("clear-undo", text != "", "the tray held no text before Clear all")
+    _click(session, "#tray-toggle")
+    _click(session, "#tray-clear")
+    shown = session.evaluate("(() => ({preview: document.querySelector('#tray-preview').hidden, toggle: document.querySelector('#tray-toggle').disabled, shot: !!document.querySelector('#shot')}))()")
+    classes = _classes(session, "#tray")
+    got = ("show" in classes, "cleared" in classes, "open" in classes, _texts(session, "#tray-n"), _style(session, "#tray-copy", "display"), _style(session, "#tray-undo", "display") != "none", shown, _value(session, "#tray-text"))
+    _expect("clear-undo", got == (True, True, False, ["Cleared"], "none", True, {"preview": True, "toggle": True, "shot": True}, ""), f"after Clear all the tray reads {got}")
+    _click(session, "#tray-undo")
+    _expect("clear-undo", (_value(session, "#tray-text"), _texts(session, "#tray-n")) == (text, count), f"Undo restored {_value(session, '#tray-text')!r}, {_texts(session, '#tray-n')}")
+    session.reload()
+    _expect("clear-undo", (_value(session, "#tray-text"), _texts(session, "#tray-n")) == (text, count), f"after a reload Undo's restore reads {_value(session, '#tray-text')!r}, {_texts(session, '#tray-n')}")
+    session.wait_until(SHOT, 10)
+    _click(session, "#tray-toggle")
+    _click(session, "#tray-clear")
+    _click(session, '#side [data-r="love"]')
+    got = ("cleared" in _classes(session, "#tray"), _texts(session, "#tray-n"))
+    _expect("clear-undo", got == (False, ["1 reaction ready"]), f"a reaction after Clear all gave {got}")
+    _click(session, "#tray-toggle")
+    _click(session, "#tray-clear")
+    session.reload()
+    _expect("clear-undo", "show" not in _classes(session, "#tray"), f"after a reload the tray reads {_classes(session, '#tray')}")
+    session.wait_until(SHOT, 10)
+    _click(session, '#side [data-r="love"]')
+    _click(session, "#tray-toggle")
+    _click(session, "#tray-clear")
+    _click(session, "[data-mark]")
+    _drag(session, (0.2, 0.2), (0.6, 0.6))
+    marks = _stored(session).get("marks")
+    classes = _classes(session, "#tray")
+    _expect("clear-undo", "show" not in classes and isinstance(marks, list) and len(marks) == 1 and marks[0]["v"] == 2, f"after a box, the tray reads {classes} and the stored marks {marks}")
+    ran.append("clear-undo")
+
+    # switch-strip: a page switch too long for its space keeps one row of one-line labels and scrolls sideways inside its track.
+    _click(session, '#rail [data-go="canon"]')
+    for width, height in ((1440, 900), (1366, 768)):
+        session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        session.pump(0.6)
+        seen = session.evaluate(STRIP)
+        holds = (isinstance(seen, dict) and seen["overflow"] == "auto" and seen["scrollWidth"] > seen["clientWidth"] and seen["nowrap"] is True
+                 and all(count == 1 for count in seen["lines"]) and seen["right"] <= seen["edge"] + 0.5 and seen["main"][0] <= seen["main"][1]
+                 and seen["cr"] is True and seen["cl"] is False and seen["arrow"] == "grid" and seen["hit"] is True and seen["back"] == "none")
+        _expect("switch-strip", holds, f"the page switch at {width}x{height} reads {seen}")
+        _click(session, ".segw:has([data-cdev]) > .segarr.r")
+        session.pump(0.8)
+        seen = session.evaluate(STRIP)
+        _expect("switch-strip", isinstance(seen, dict) and seen["left"] > 0 and seen["cl"] is True, f"the page switch's right arrow at {width}x{height} left {seen}")
+        _click(session, ".segw:has([data-cdev]) [data-cdev]:last-child")
+        session.pump(0.3)
+        last = session.evaluate(LAST)
+        holds = isinstance(last, dict) and last["on"] is True and last["inside"] is True and last["meets"] == 0 and last["cr"] is False
+        _expect("switch-strip", holds, f"the last page picked at {width}x{height} reads {last}")
+        cap = session.evaluate(CAP)
+        holds = (isinstance(cap, dict) and cap["tops"] == 1 and cap["foot"][0] <= cap["foot"][1] + 1 and cap["cut"][0] > cap["cut"][1]
+                 and cap["name"] == "S7 a page whose name runs past the caption at both" and cap["prefix"][0] <= cap["prefix"][1]
+                 and cap["tail"].endswith("look") and cap["tailRight"] <= cap["capRight"] + 0.5 and cap["zoom"] <= cap["footRight"] + 0.5)
+        _expect("switch-strip", holds, f"the long page's caption at {width}x{height} reads {cap}")
+        session.evaluate(f"document.querySelector('.focus.read .viewer-foot .cap').firstElementChild.textContent = {json.dumps(LONG_FROM)}")
+        session.pump(0.2)
+        cap = session.evaluate(CAP)
+        holds = (isinstance(cap, dict) and cap["tops"] == 1 and cap["foot"][0] <= cap["foot"][1] + 1 and cap["prefix"][0] > cap["prefix"][1] and cap["cut"][1] <= 1
+                 and cap["tail"].endswith("look") and cap["tailRight"] <= cap["capRight"] + 0.5 and cap["zoom"] <= cap["footRight"] + 0.5)
+        _expect("switch-strip", holds, f"a long design name's caption at {width}x{height} reads {cap}")
+        _click(session, ".segw:has([data-cdev]) [data-cdev]:first-child")
+    session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    session.pump(0.3)
+    ran.append("switch-strip")
 
     # change-labels: a change round labels its before and after by kind, and lists the art it names.
     wanted = {

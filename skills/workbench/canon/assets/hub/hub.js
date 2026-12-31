@@ -37,7 +37,7 @@ const STAGE = {surfaces:['Surfaces', 'As built'], brief:['Brief', 'What I unders
 
 /* ---------- state (kept in this browser only, survives reloads) ---------- */
 const fresh = () => ({view:null, round:CUR, refs:{}, brief:{}, roughs:{}, picks:[], dreact:{}, marks:[], chosen:null, nr:{}, surf:{}, cnotes:{}, approve:false, decision:null, cnote:'', dh:'', ch:''});
-const freshU = () => ({ref:0, shot:0, rough:null, dsel:null, vers:{}, dpage:0, dstate:'look', dmotion:null, marking:false, cdev:0, cstate:'look', cmp:'draft', sec:null, open:null});
+const freshU = () => ({ref:0, shot:0, rough:null, dsel:null, vers:{}, dpage:0, dstate:'look', dmotion:null, marking:false, cdev:0, cstate:'look', cmp:'draft', sec:null, limit:null, sideFor:null, sideTop:0});
 const KEY = 'canon-hub:' + location.pathname + ':round-' + CUR;
 const BLANK = fresh();
 let S = fresh(), U = freshU();
@@ -47,10 +47,21 @@ if (S.ch !== changeHash()) { S.decision = null; S.cnote = ''; }
 S.dh = draftHash(); S.ch = changeHash();
 const names = (l, k = 'name') => (l || []).map(x => x[k]);
 S.picks = (S.picks || []).filter(p => names(NEW.roughs).includes(p)).slice(0, 3);
+const plain = o => !!o && typeof o === 'object' && !Array.isArray(o);
+if (!plain(S.brief)) S.brief = {};
+if (!plain(S.cnotes)) S.cnotes = {};
+for (const h of Object.keys(S.brief)) {
+  let n = S.brief[h];
+  if (typeof n === 'string') { const m = /^(Correct|Add): */.exec(n); n = {k: m ? m[1] : 'Correct', t: m ? n.slice(m[0].length) : n}; }
+  if (plain(n) && (n.k === 'Correct' || n.k === 'Add') && typeof n.t === 'string' && n.t.trim()) S.brief[h] = {k: n.k, t: n.t}; else delete S.brief[h];
+}
+for (const h of Object.keys(S.cnotes)) if (typeof S.cnotes[h] !== 'string' || !S.cnotes[h].trim()) delete S.cnotes[h];
 if (!ROUNDS.some(r => r.n === S.round)) S.round = CUR;
 const home = rd => present(rd)[present(rd).length - 1];
 if (!stagesOf(ROUNDS.find(r => r.n === S.round)).includes(S.view)) S.view = home(ROUNDS.find(r => r.n === S.round));
-const save = () => { if (frozen) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+let UNDO = null, CLEAN = '';
+const cleanOf = s => JSON.stringify({...s, view: undefined, round: undefined});
+const save = () => { if (frozen) return; if (UNDO !== null && cleanOf(S) !== CLEAN) UNDO = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const RD = () => ROUNDS.find(r => r.n === S.round);
 const ro = () => S.round !== CUR;
 const X = () => ro() ? BLANK : S;
@@ -85,7 +96,8 @@ function draftParts(text) {
 }
 
 /* ---------- rail ---------- */
-const notes = o => Object.values(o).filter(x => x && x.trim()).length;
+const said = n => (typeof n === 'string' ? n : n && typeof n.t === 'string' ? n.t : '').trim();
+const notes = o => Object.values(o).filter(said).length;
 function badge(id, rd) {
   if (id === 'surfaces') return S.surf.call ? (S.surf.call === 'consolidate' ? 'consolidate' : 'new look') : rd.surfaces.differences.length + '';
   if (id === 'brief') { const n = notes(S.brief); return n ? n + ' note' + (n > 1 ? 's' : '') : ''; }
@@ -161,13 +173,19 @@ function vBrief(rd) {
   const x = X();
   return `<section class="view"><div class="view-h"><div><div class="kicker">Brief \u00b7 what I understood</div><h1>Correct anything that's wrong or missing.</h1>
   <p class="lede">Each part takes a note. Hover a card and choose <b>Correct</b> or <b>Add</b>. Your notes join the copy for chat.</p></div></div>
-  <div class="brief">${rd.brief.map((b, i) => { const n = x.brief[b.heading] || ''; return `<article class="card ${b.wide ? 'wide' : ''} ${n.trim() ? 'has' : ''}" data-b="${i}">
-    <h3>${esc(b.heading)}</h3>${briefText(b.text)}<div class="card-act"><button class="mini ${n.trim() ? 'on' : ''}" data-bn="Correct: ">Correct</button><button class="mini" data-bn="Add: ">Add</button></div>
-    ${n || U.open === b.heading ? `<div class="note-wrap"><textarea class="note" data-bt="${i}" placeholder="What should it say?">${esc(n)}</textarea></div>` : ''}</article>`; }).join('')}</div></section>`;
+  <div class="brief">${rd.brief.map((b, i) => { const n = x.brief[b.heading]; return `<article class="card ${b.wide ? 'wide' : ''} ${said(n) ? 'has' : ''} ${n ? 'open' : ''}" data-b="${i}">
+    <h3>${esc(b.heading)}</h3>${briefText(b.text)}<div class="card-act">${['Correct', 'Add'].map(k => `<button class="mini ${n && n.k === k ? 'on' : ''}" data-bn="${k}" aria-pressed="${!!n && n.k === k}">${k}</button>`).join('')}</div>
+    ${n ? `<div class="note-wrap"><textarea class="note" data-bt="${i}" placeholder="What should it say?">${esc(n.t)}</textarea><div class="note-foot"><button class="link" data-bx="${i}">Cancel</button></div></div>` : ''}</article>`; }).join('')}</div></section>`;
 }
 function afterBrief(rd) {
-  $$('[data-bn]').forEach(b => b.onclick = () => { const i = +b.closest('[data-b]').dataset.b, h = rd.brief[i].heading; if (!S.brief[h]) S.brief[h] = b.dataset.bn; U.open = h; save(); render(); const t = $(`[data-bt="${i}"]`); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
-  $$('[data-bt]').forEach(t => t.oninput = () => { S.brief[rd.brief[+t.dataset.bt].heading] = t.value; t.closest('.card').classList.toggle('has', !!t.value.trim()); save(); tray(); rail(); });
+  $$('[data-bn]').forEach(b => b.onclick = () => {
+    const i = +b.closest('[data-b]').dataset.b, h = rd.brief[i].heading, K = b.dataset.bn, n = S.brief[h];
+    if (n && n.k === K && !said(n)) { delete S.brief[h]; save(); render(); $(`[data-b="${i}"] [data-bn="${K}"]`).focus(); return; }
+    if (n) n.k = K; else S.brief[h] = {k: K, t: ''};
+    save(); render(); const t = $(`[data-bt="${i}"]`); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+  });
+  $$('[data-bx]').forEach(b => b.onclick = () => { const i = +b.dataset.bx, n = S.brief[rd.brief[i].heading]; delete S.brief[rd.brief[i].heading]; save(); render(); $(`[data-b="${i}"] [data-bn="${n.k}"]`).focus(); });
+  $$('[data-bt]').forEach(t => t.oninput = () => { S.brief[rd.brief[+t.dataset.bt].heading].t = t.value; t.closest('.card').classList.toggle('has', !!t.value.trim()); save(); tray(); rail(); });
 }
 
 /* ---------- references ---------- */
@@ -218,7 +236,8 @@ const art = r => `<div class="art"><iframe src="${url(r.page)}" title="${esc(r.n
 const fitOne = a => { const p = a.parentElement; if (p.clientWidth) a.style.transform = `scale(${p.clientWidth / 1440}, ${p.clientHeight / 900})`; };
 const rob = new ResizeObserver(es => es.forEach(e => { const a = $(':scope > .art', e.target); if (a) fitOne(a); }));
 function fitArt() { $$('.art').forEach(a => { fitOne(a); rob.observe(a.parentElement); }); }
-addEventListener('resize', () => { fitArt(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
+addEventListener('resize', () => { fitArt(); cueSide(); cueSegs(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
+const LIMIT = '<span class="limit" role="status">Three is the limit. Unpick one to pick this.</span>';
 function vRoughs(rd) {
   const x = X();
   return `<section class="view"><div class="view-h"><div><div class="kicker">Roughs \u00b7 ${rd.roughs.length} first screens</div><h1>Pick two or three to build in full.</h1>
@@ -227,7 +246,7 @@ function vRoughs(rd) {
   <div class="wall">${rd.roughs.map((r, i) => { const rr = x.roughs[r.name] || {}; const p = x.picks.includes(r.name);
     return `<article class="rough ${p ? 'picked' : ''}"><button class="rough-shot" data-open="${i}" aria-label="Open ${esc(r.name)}">${art(r)}</button>
      <div class="rough-body"><div class="rough-name">${esc(r.name)}<i class="rdot ${rr.r || (has(rr) ? 'note' : '')}" style="margin-left:auto"></i></div><div class="rough-char">${esc(r.character)}</div>
-    <div class="rough-foot"><button class="pick" data-pick="${i}">${p ? '\u2713 Picked' : 'Pick'}</button></div></div></article>`; }).join('')}</div>
+    <div class="rough-foot">${U.limit === r.name ? LIMIT : ''}<button class="pick" data-pick="${i}">${p ? '\u2713 Picked' : 'Pick'}</button></div></div></article>`; }).join('')}</div>
   </section>`;
 }
 function roughFocus(rd) {
@@ -241,9 +260,10 @@ function roughFocus(rd) {
    <aside class="side" id="side"><div><div class="kicker">Rough</div><h2>${esc(r.name)}</h2></div>
     <p style="margin:0;color:var(--muted);font-size:13.5px">${esc(r.thesis)}</p>
     <p style="margin:0;font-size:13.5px"><span style="color:var(--faint)">Character:</span> ${esc(r.character)}</p>
-    <button class="btn ${p ? 'primary' : ''}" data-pick="${U.rough}">${p ? '\u2713 Picked' : 'Pick this rough'} <kbd>P</kbd></button>
+    <button class="btn ${p ? 'primary' : ''}" data-pick="${U.rough}">${p ? '\u2713 Picked' : 'Pick this rough'} <kbd>P</kbd></button>${U.limit === r.name ? LIMIT : ''}
+    ${reactBlock(rr, 'Anything about it, in your words')}
     ${p ? `<div><div class="lbl">What feels right about its character?</div><textarea class="note" data-cr placeholder="How it treats the person using it, apart from its look">${esc(rr.right || '')}</textarea></div>
-    <div><div class="lbl">What feels off?</div><textarea class="note" data-co>${esc(rr.off || '')}</textarea></div>` : reactBlock(rr, 'Anything about it, in your words')}
+    <div><div class="lbl">What feels off?</div><textarea class="note" data-co>${esc(rr.off || '')}</textarea></div>` : ''}
    </aside></div></div>`;
 }
 function afterRoughs(rd) {
@@ -258,9 +278,20 @@ function afterRoughs(rd) {
     const cr = $('[data-cr]', side), co = $('[data-co]', side);
     if (cr) cr.oninput = () => { (S.roughs[name] = S.roughs[name] || {}).right = cr.value; save(); tray(); };
     if (co) co.oninput = () => { (S.roughs[name] = S.roughs[name] || {}).off = co.value; save(); tray(); };
+    if (U.sideFor === name) side.scrollTop = U.sideTop; else { U.sideFor = name; U.sideTop = 0; }
+    side.onscroll = () => { U.sideTop = side.scrollTop; cueSide(); };
+    cueSide(); $$('#side textarea').forEach(t => sob.observe(t));
   }
 }
-function togglePick(i) { const n = RD().roughs[i].name; S.picks = S.picks.includes(n) ? S.picks.filter(q => q !== n) : (S.picks.length >= 3 ? S.picks : [...S.picks, n]); save(); render(); }
+function cueSide() { const side = $('.overlay #side'); if (side) side.classList.toggle('more', side.scrollHeight - side.clientHeight - side.scrollTop > 1); }
+const sob = new ResizeObserver(() => cueSide());
+function togglePick(i) {
+  const n = RD().roughs[i].name;
+  if (S.picks.includes(n)) { S.picks = S.picks.filter(q => q !== n); U.limit = null; }
+  else if (S.picks.length < 3) { S.picks = [...S.picks, n]; U.limit = null; }
+  else U.limit = n;
+  save(); render();
+}
 function stepRough(d) { const n = RD().roughs.length; U.rough = (U.rough + d + n) % n; render(); }
 
 /* ---------- designs ---------- */
@@ -274,7 +305,18 @@ function shotOf(r, st, mo) {
   const s = (r.states || []).find(q => q.name === st); return s ? s.file : r.look;
 }
 const dtab = g => { const d = newest(g); return `<button class="dtab ${U.dsel === d.name ? 'on' : ''} ${d.not_ready ? 'nr' : ''}" data-dsel="${esc(d.name)}">${esc(d.name)}<span class="thumb-n">v${d.version}</span></button>`; };
-function seg(k, opts, cur) { return `<div class="seg">${opts.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-${k}="${esc(v)}">${esc(l)}</button>`).join('')}</div>`; }
+function seg(k, opts, cur) { return `<div class="segw"><div class="seg">${opts.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-${k}="${esc(v)}">${esc(l)}</button>`).join('')}</div><button class="segarr l" data-segarr="-1" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M7.5 2.5 4 6l3.5 3.5"/></svg></button><button class="segarr r" data-segarr="1" tabindex="-1" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M4.5 2.5 8 6l-3.5 3.5"/></svg></button></div>`; }
+function cueSegs() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  $$('.toolbar.one > .segw:first-child').forEach(w => { w.style.minWidth = Math.min(140, $(':scope > .seg', w).scrollWidth) + 'px'; });
+  $$('.segw').forEach(w => {
+    const s = $(':scope > .seg', w), on = $('.on', s);
+    if (on) s.scrollLeft = on.offsetLeft - (s.clientWidth - on.offsetWidth) / 2;
+    const cue = () => { w.classList.toggle('cl', s.scrollLeft > 1); w.classList.toggle('cr', s.scrollWidth - s.clientWidth - s.scrollLeft > 1); };
+    cue(); s.onscroll = cue;
+    $$(':scope > [data-segarr]', w).forEach(a => a.onclick = () => s.scrollBy({left: +a.dataset.segarr * 0.8 * s.clientWidth, behavior: still.matches ? 'auto' : 'smooth'}));
+  });
+}
 function vDesigns(rd) {
   const x = X(), gs = groups(rd), g = curGroup(rd), d = curDesign(rd), latest = d === newest(g), nr = d.not_ready && latest;
   U.dsel = g[0].name; U.dpage = Math.min(U.dpage, d.pages.length - 1);
@@ -300,12 +342,12 @@ function vDesigns(rd) {
    <p class="hint">${c.call ? CALL[c.call][1] : 'Choose one, or say what you want in the note.'}</p>
     <textarea class="note" data-nrnote rows="2" placeholder="Anything to add?">${esc(c.note || '')}</textarea></div>`
     : `<div><div class="kicker">Your marks</div><h2 style="font-size:17px">${marks.length ? marks.length + ' to change' : 'Nothing marked yet'}</h2></div>
-   <div class="marks">${marks.length ? marks.map(m => `<div class="markrow"><b>${m.i}</b><div><div style="font-size:11.5px;color:var(--faint);margin-bottom:4px">${esc(label(m.rid))} \u00b7 ${esc(m.st)}</div><textarea class="note" data-mk="${x.marks.indexOf(m)}" placeholder="What should change here?">${esc(m.note || '')}</textarea></div></div>`).join('') : '<div class="empty">Choose <b>Mark a part</b>, then drag a box on the page.</div>'}</div>
+   <div class="marks">${marks.length ? marks.map(m => `<div class="markrow"><b>${m.i}</b><div><div style="font-size:11.5px;color:var(--faint);margin-bottom:4px">${esc(label(m.rid))} \u00b7 ${esc(m.st)}</div><textarea class="note" data-mk="${x.marks.indexOf(m)}" placeholder="What should change here?">${esc(m.note || '')}</textarea></div><button class="mx" data-mx="${x.marks.indexOf(m)}" aria-label="Remove mark ${m.i}" title="Remove mark ${m.i}"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>`).join('') : '<div class="empty">Choose <b>Mark a part</b>, then drag a box on the page.</div>'}</div>
    ${reactBlock(x.dreact[dk(d)] || {}, 'Your overall reaction to this version')}`;
   const boxes = mo ? '' : marks.filter(m => m.rid === pg.id && m.st === U.dstate).map(m => `<div class="markbox" style="left:${m.x / m.iw * 100}%;top:${m.y / m.ih * 100}%;width:${m.w / m.iw * 100}%;height:${m.h / m.ih * 100}%"><b>${m.i}</b></div>`).join('');
   return `<section class="view"><div class="view-h">${head}</div>
   <div class="dtabs">${ok.map(dtab).join('')}${bad.length ? `<span class="dsep">Not ready</span>${bad.map(dtab).join('')}` : ''}</div>
-  <div class="toolbar">${seg('dpage', d.pages.map((p, i) => [String(i), label(p.id)]), String(U.dpage))}
+  <div class="toolbar one">${seg('dpage', d.pages.map((p, i) => [String(i), label(p.id)]), String(U.dpage))}
   ${states.length ? seg('dstate', [['look', 'Look'], ...states.map(s => [s.name, label(s.name)])], U.dstate) : ''}
   ${motions.length ? seg('dmotion', [['', 'Still'], ...motions.map(m => [m.name, label(m.name)])], mo || '') : ''}<span class="sp"></span>
   ${g.length > 1 ? seg('ver', g.map(q => [String(q.version), 'v' + q.version]), String(d.version)) : ''}
@@ -333,6 +375,13 @@ function afterDesigns(rd) {
   const ch = $('[data-choose]'); if (ch) ch.onclick = () => { S.chosen = S.chosen === key ? null : key; save(); render(); };
   const mb = $('[data-mark]'); if (mb) mb.onclick = () => { U.marking = !U.marking; render(); };
   $$('[data-mk]').forEach(t => t.oninput = () => { S.marks[+t.dataset.mk].note = t.value; save(); tray(); });
+  $$('[data-mx]').forEach(b => b.onclick = () => {
+    const at = +b.dataset.mx, m = S.marks[at], mine = k => k.d === m.d && k.v === m.v, pos = S.marks.filter(mine).indexOf(m);
+    S.marks.splice(at, 1); S.marks.filter(mine).forEach((k, j) => { k.i = j + 1; });
+    save(); render();
+    const left = $$('[data-mx]'), mk = $('[data-mark]'), to = left[pos] || left[pos - 1] || (mk && !mk.disabled ? mk : null) || $('#side [data-r]');
+    if (to) to.focus();
+  });
   $$('[data-call]').forEach(b => b.onclick = () => { const c = S.nr[key] || (S.nr[key] = {}); c.call = c.call === b.dataset.call ? null : b.dataset.call; save(); render(); });
   const nn = $('[data-nrnote]'); if (nn) nn.oninput = () => { (S.nr[key] || (S.nr[key] = {})).note = nn.value; save(); tray(); };
   if (!(d.not_ready && d === newest(groups(rd).find(g => g[0].name === d.name)))) wireReact($('#side'), () => S.dreact[key] || (S.dreact[key] = {}), (r, quiet) => { S.dreact[key] = r; save(); quiet ? tray() : render(); });
@@ -369,10 +418,10 @@ function vCanon(rd) {
   <div class="focus read"><div class="stage-view">
    <div class="toolbar">${devSeg(rs)}${stSeg(rs)}<span class="sp"></span>${rep ? seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) : ''}</div>
    <div class="frame fit" ${frame(r)}><img src="${url(shotOf(r, U.cstate))}" alt="${esc(showRep ? rep.name : dr.from)}, ${esc(r.id)}"></div>
-   <div class="viewer-foot"><span>${showRep ? 'Approved canon it would replace \u00b7 ' + esc(rep.name) + ', approved ' + esc(day(rep.date)) : 'Your final choice \u00b7 ' + esc(dr.from)} \u00b7 ${esc(label(r.id))} \u00b7 ${r.width}\u00d7${r.height} \u00b7 ${esc(U.cstate)}</span><button class="zoom" data-zoom>Full size \u2197</button></div></div>
+   <div class="viewer-foot"><span class="cap"><span>${showRep ? 'Approved canon it would replace \u00b7 ' + esc(rep.name) + ', approved ' + esc(day(rep.date)) : 'Your final choice \u00b7 ' + esc(dr.from)}\u00a0\u00b7\u00a0</span><span class="cut">${esc(label(r.id))}</span><span>\u00a0\u00b7 ${r.width}\u00d7${r.height} \u00b7 ${esc(U.cstate)}</span></span><button class="zoom" data-zoom>Full size \u2197</button></div></div>
   <aside class="side reader" id="side"><div><div class="kicker">canon.md \u00b7 as it now reads</div><h2>The draft, in full</h2></div>
    <div class="toc">${parts.secs.map((s, i) => `<button class="chip ${sec === s.h ? 'on' : ''}" data-sec="${i}">${esc(s.h)}</button>`).join('')}</div>
-   <div class="doc" id="doc">${parts.pre.some(l => l.trim()) ? `<section>${blocks(parts.pre)}</section>` : ''}${parts.secs.map((s, i) => `<section data-s="${i}"><div class="doc-h"><h3>${esc(s.h)}</h3><button class="mini ${(x.cnotes[s.h] || '').trim() ? 'on' : ''}" data-cn="${i}">Note</button></div>${blocks(s.lines)}${x.cnotes[s.h] !== undefined ? `<textarea class="note" data-ct="${i}" placeholder="What should this part say?">${esc(x.cnotes[s.h])}</textarea>` : ''}</section>`).join('')}</div>
+   <div class="doc" id="doc">${parts.pre.some(l => l.trim()) ? `<section>${blocks(parts.pre)}</section>` : ''}${parts.secs.map((s, i) => `<section data-s="${i}"><div class="doc-h"><h3>${esc(s.h)}</h3><button class="mini ${x.cnotes[s.h] !== undefined ? 'on' : ''}" data-cn="${i}" aria-pressed="${x.cnotes[s.h] !== undefined}">Note</button></div>${blocks(s.lines)}${x.cnotes[s.h] !== undefined ? `<textarea class="note" data-ct="${i}" placeholder="What should this part say?">${esc(x.cnotes[s.h])}</textarea><div class="note-foot"><button class="link" data-cx="${i}">Cancel</button></div>` : ''}</section>`).join('')}</div>
    <div class="side-foot">${r_o ? `<div class="done-note">${rd.status === 'declined' ? 'Turned down' : STAT[rd.status]} on ${esc(day(rd.date))}</div>` : `<button class="btn ${x.approve ? 'primary' : ''}" data-approve>${x.approve ? '\u2713 Approval ready to copy' : 'Approve this canon'}</button>`}</div>
    </aside></div></section>`;
 }
@@ -383,7 +432,13 @@ function afterCanon(rd) {
   $$('[data-cmp]').forEach(b => b.onclick = () => { U.cmp = b.dataset.cmp; render(); });
   const doc = $('#doc'), jump = i => { const s = $(`[data-s="${i}"]`, doc); if (s) doc.scrollTop = s.offsetTop - doc.offsetTop; };
   $$('[data-sec]').forEach(b => b.onclick = () => { U.sec = parts.secs[+b.dataset.sec].h; render(); jump(+b.dataset.sec); }); if (U.sec) jump(parts.secs.findIndex(s => s.h === U.sec));
-  $$('[data-cn]').forEach(b => b.onclick = () => { const i = +b.dataset.cn, h = parts.secs[i].h; if (S.cnotes[h] === undefined) S.cnotes[h] = ''; U.sec = h; save(); render(); jump(i); $(`[data-ct="${i}"]`).focus(); });
+  $$('[data-cn]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.cn, h = parts.secs[i].h, n = S.cnotes[h]; U.sec = h;
+    if (n !== undefined && !n.trim()) { delete S.cnotes[h]; save(); render(); jump(i); $(`[data-cn="${i}"]`).focus(); return; }
+    if (n === undefined) S.cnotes[h] = '';
+    save(); render(); jump(i); $(`[data-ct="${i}"]`).focus();
+  });
+  $$('[data-cx]').forEach(b => b.onclick = () => { const i = +b.dataset.cx, h = parts.secs[i].h; delete S.cnotes[h]; U.sec = h; save(); render(); jump(i); $(`[data-cn="${i}"]`).focus(); });
   $$('[data-ct]').forEach(t => t.oninput = () => { S.cnotes[parts.secs[+t.dataset.ct].h] = t.value; save(); tray(); rail(); $('[data-noted]').textContent = notes(S.cnotes); });
   const ap = $('[data-approve]'); if (ap) ap.onclick = () => { S.approve = !S.approve; save(); render(); };
   $('[data-zoom]').onclick = () => lightbox(`<img src="${url(shotOf(pairShot(rd, U.cmp === 'replaces' ? 'replaces' : 'draft'), U.cstate))}" alt="">`);
@@ -443,8 +498,8 @@ function afterChange(rd) {
 function compile() {
   const out = [], rd = NEW, line = (lab, r) => { let s = '- ' + lab; if (r.r) s += ' \u2014 ' + R[r.r].l.toLowerCase(); if (r.about && r.about.length) s += ' [' + r.about.join(', ').toLowerCase() + ']'; if (r.note && r.note.trim()) s += ': "' + r.note.trim() + '"'; return s; };
   if (rd.surfaces && (S.surf.call || (S.surf.note || '').trim())) { out.push('Surfaces'); if (S.surf.call) out.push(S.surf.call === 'consolidate' ? '- Consolidate on ' + rd.surfaces.strongest : '- Choose a new direction'); if ((S.surf.note || '').trim()) out.push('- "' + S.surf.note.trim() + '"'); }
-  const briefs = (rd.brief || []).filter(b => (S.brief[b.heading] || '').trim().replace(/^(Correct|Add):$/, ''));
-  if (briefs.length) { out.push('Brief'); briefs.forEach(b => out.push('- ' + b.heading + ': "' + S.brief[b.heading].trim() + '"')); }
+  const briefs = (rd.brief || []).filter(b => said(S.brief[b.heading]));
+  if (briefs.length) { out.push('Brief'); briefs.forEach(b => out.push('- ' + b.heading + ': "' + S.brief[b.heading].k + ': ' + S.brief[b.heading].t.trim() + '"')); }
   const refs = (rd.references || []).filter(q => has(S.refs[q.name]));
   if (refs.length) { out.push('References'); refs.forEach(q => out.push(line('#' + (rd.references.indexOf(q) + 1) + ' ' + q.name, S.refs[q.name]))); }
   const rs = (rd.roughs || []).filter(r => has(S.roughs[r.name]) || S.picks.includes(r.name));
@@ -462,7 +517,7 @@ function compile() {
 }
 function count() {
   const rd = NEW, parts = rd.draft ? draftParts(rd.draft.text) : null;
-  return (rd.brief || []).filter(b => (S.brief[b.heading] || '').trim().replace(/^(Correct|Add):$/, '')).length + (rd.references || []).filter(q => has(S.refs[q.name])).length + (rd.roughs || []).filter(r => has(S.roughs[r.name])).length + S.picks.length
+  return (rd.brief || []).filter(b => said(S.brief[b.heading])).length + (rd.references || []).filter(q => has(S.refs[q.name])).length + (rd.roughs || []).filter(r => has(S.roughs[r.name])).length + S.picks.length
     + S.marks.filter(m => (m.note || '').trim()).length + (rd.designs || []).filter(d => !d.not_ready && has(S.dreact[dk(d)])).length + (S.chosen ? 1 : 0)
     + (rd.designs || []).filter(d => d.not_ready && S.nr[dk(d)] && (S.nr[dk(d)].call || (S.nr[dk(d)].note || '').trim())).length
     + (rd.surfaces ? (S.surf.call ? 1 : 0) + ((S.surf.note || '').trim() ? 1 : 0) : 0) + (parts ? (S.approve ? 1 : 0) + parts.secs.filter(s => (S.cnotes[s.h] || '').trim()).length : 0)
@@ -470,12 +525,13 @@ function count() {
 }
 let lastN = null;
 function tray() {
-  const n = count(), t = $('#tray');
-  t.classList.toggle('show', n > 0);
+  const n = count(), t = $('#tray'); if (n > 0) UNDO = null;
+  const cleared = UNDO !== null;
+  t.classList.toggle('show', n > 0 || cleared); t.classList.toggle('cleared', cleared); $('#tray-toggle').disabled = cleared;
   if (lastN !== null && n > lastN) { t.classList.remove('pulse'); void t.offsetWidth; t.classList.add('pulse'); }
   lastN = n;
   if (!n) closePreview();
-  $('#tray-n').textContent = n + (n === 1 ? ' reaction' : ' reactions') + ' ready';
+  $('#tray-n').textContent = cleared ? 'Cleared' : n + (n === 1 ? ' reaction' : ' reactions') + ' ready';
   const cols = [...Object.values(S.refs), ...Object.values(S.roughs), ...Object.values(S.dreact)].filter(r => r && r.r).map(r => r.r).slice(0, 5);
   $('#tray-dots').innerHTML = cols.map(c => `<i style="background:var(--${c})"></i>`).join('');
   $('#tray-text').value = compile();
@@ -485,7 +541,14 @@ function copyLabel() { clearTimeout(reverting); $('#tray-copy-l').textContent = 
 function openPreview() { $('#tray-preview').hidden = false; $('#tray').classList.add('open'); $('#tray-toggle').setAttribute('aria-expanded', 'true'); }
 function closePreview() { $('#tray-preview').hidden = true; $('#tray').classList.remove('open'); $('#tray-toggle').setAttribute('aria-expanded', 'false'); copyLabel(); }
 $('#tray-toggle').onclick = () => { if ($('#tray-preview').hidden) openPreview(); else closePreview(); };
-$('#tray-clear').onclick = () => { S = fresh(); S.view = home(NEW); S.dh = draftHash(); S.ch = changeHash(); U = freshU(); save(); render(); };
+$('#tray-clear').onclick = () => {
+  const view = S.view, round = S.round; UNDO = JSON.stringify(S);
+  S = fresh(); S.view = view; S.round = round; S.dh = draftHash(); S.ch = changeHash(); CLEAN = cleanOf(S);
+  U = freshU(); closePreview(); save(); render(); $('#tray-undo').focus();
+};
+$('#tray-undo').onclick = () => {
+  const view = S.view, round = S.round; S = Object.assign(fresh(), JSON.parse(UNDO)); S.view = view; S.round = round; UNDO = null; save(); render();
+};
 async function copy() {
   const txt = compile(); if (!txt) return; const b = $('#tray-copy'), l = $('#tray-copy-l');
   try { await navigator.clipboard.writeText(txt); l.textContent = 'Copied \u2014 paste it in chat'; b.classList.add('ok'); clearTimeout(reverting); reverting = setTimeout(copyLabel, 2600); }
@@ -504,10 +567,16 @@ function closeOverlays() {
 }
 const sideNote = () => ['[data-note]', '[data-cr]', '[data-nrnote]'].map(s => $('#side ' + s)).find(Boolean);
 document.addEventListener('keydown', e => {
-  if (e.target.matches('textarea,input')) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.target.matches('textarea,input')) {
+    if (e.key === 'Escape') {
+      const t = e.target, c = t.matches('[data-bt]') ? $(`[data-bx="${t.dataset.bt}"]`) : t.matches('[data-ct]') ? $(`[data-cx="${t.dataset.ct}"]`) : null;
+      if (c && !t.value.trim()) c.click(); else t.blur();
+    }
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === 'escape') { closeOverlays(); return; }
+  if (k === 'escape') { closeOverlays(); if (U.marking) { U.marking = false; render(); } return; }
   if (k === '?') { $('#keys').hidden = !$('#keys').hidden; return; }
   if (k === 't') { $('#theme-btn').click(); return; }
   if (k === 'c') { copy(); return; }
@@ -531,7 +600,7 @@ const VIEWS = {surfaces:[vSurfaces, afterSurfaces], brief:[vBrief, afterBrief], 
 function render() {
   const rd = RD(); if (!present(rd).includes(S.view)) S.view = home(rd);
   const V = VIEWS[S.view];
-  $('#layer').innerHTML = ''; $('#main').innerHTML = V[0](rd); V[1](rd); rail(); tray(); fitArt();
+  $('#layer').innerHTML = ''; $('#main').innerHTML = V[0](rd); V[1](rd); rail(); tray(); fitArt(); cueSegs(); if (U.rough === null) U.sideFor = null; document.fonts.ready.then(() => { cueSegs(); cueSide(); });
   $('#main').classList.toggle('readonly', ro());
   if (ro()) { $('#main .view').insertAdjacentHTML('afterbegin', `<div class="ro-note">Round ${rd.n} was ${STAT[rd.status].toLowerCase()} on ${esc(day(rd.date))}. It stays as it was: read it here, and react in round ${CUR}.</div>`);
     $$('#main [data-r],#main [data-a],#main [data-pick],#main [data-bn],#main [data-mark],#main [data-approve],#main [data-dec],#main [data-cn],#main [data-call],#main [data-sv],#main [data-choose],#main textarea').forEach(e => e.disabled = true); }
@@ -554,8 +623,13 @@ const STATES = {
   },
   fullsize() { if (stage('references')) click('[data-zoom]'); },
   noted() { if (!stage('brief')) return; click('[data-bn]'); type('[data-bt]', 'This is not quite right.'); },
+  switched() { if (!stage('brief')) return; click('[data-b="0"] [data-bn="Correct"]'); type('[data-bt="0"]', 'This is not quite right.'); click('[data-b="0"] [data-bn="Add"]'); },
+  'picked-react'() { if (!stage('roughs')) return; if (U.rough !== 0) click('[data-open="0"]'); click('#side [data-r="like"]'); const p = $('#side [data-pick]'); if (p && !/Picked/.test(p.textContent)) p.click(); },
+  'fourth-pick'() { if (!stage('roughs')) return; [0, 1, 2].forEach(i => { const b = $(`[data-pick="${i}"]`); if (b && !/Picked/.test(b.textContent)) b.click(); }); click('[data-pick="3"]'); },
+  cleared() { if (!count()) STATES.reacted(); if ($('#tray-preview').hidden) click('#tray-toggle'); click('#tray-clear'); },
   picked() { if (!stage('roughs')) return; const picked = $$('.pick'); picked.slice(0, 2).forEach(b => { if (!/Picked/.test(b.textContent)) b.click(); }); },
   focus() { if (!stage('roughs')) return; U.rough === null && click('[data-open="0"]'); },
+  'middle-page'() { if (!stage('canon')) return; const b = $$('[data-cdev]'); if (b.length) b[Math.floor(b.length / 2)].click(); },
   marking() {
     if (!stage('designs')) return; const tab = $('.dtab:not(.nr)'); if (tab && !tab.classList.contains('on')) tab.click();
     if (!$('[data-mark]') || $('[data-mark]').disabled) return;

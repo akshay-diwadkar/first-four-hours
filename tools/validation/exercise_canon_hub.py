@@ -55,7 +55,7 @@ def _render(ident: str) -> dict[str, Any]:
     return {"id": ident, "width": 1440, "height": 900, "look": str(SAMPLE / "shots" / "screen.svg")}
 
 
-CAPTURE = "desktop" + "widepricingpagecapture" * 3
+CAPTURE = "desktop" + "widepricingpagecapture" * 12
 CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("amendment", "Amendment", {"art": [WAVE, {"file": "mark.svg", "status": "changed"}]}),
     ("long", "Amendment", LONG),
@@ -74,7 +74,7 @@ CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
         "reactions": ["See https://example.com/" + "pricingplansbesidethepromise" * 5],
         "part": "Pricingpageorder" * 5,
         "art": [WAVE],
-        "before": [{**_render(CAPTURE), "states": [{"name": "pricingplanshoverstate" * 2, "file": str(SAMPLE / "shots" / "screen.svg")}]}],
+        "before": [{**_render(CAPTURE), "states": [{"name": "pricingplanshoverstate" * 12, "file": str(SAMPLE / "shots" / "screen.svg")}]}],
         "after": [_render(CAPTURE)],
     }),
 )
@@ -99,9 +99,11 @@ WRAP = ("(() => { const v = document.querySelector('.view'), edge = v.getBoundin
         " const c = [...document.querySelectorAll('.cards3 .card')].pop().getBoundingClientRect();"
         " return {bad, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
 SETTLED = "document.getAnimations().every(a => a.playState === 'finished')"
-FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p);"
+FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
          " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
-         " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, offset: parseFloat(o.outlineOffset),"
+         " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, shadow: o.boxShadow,"
+         " top: t.length ? Math.min(...t.map(r => r.top)) - b.top : null, border: parseFloat(o.borderTopWidth),"
+         " bottom: b.bottom - (b.top + p.clientTop + p.clientHeight), bar: parseFloat(o.borderRightWidth),"
          " left: t.length ? Math.min(...t.map(r => r.left)) - b.left : null,"
          " right: t.length ? b.left + p.clientLeft + p.clientWidth - Math.max(...t.map(r => r.right)) : null}; })()")
 SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
@@ -276,14 +278,21 @@ def _wrap(session: Session, changes: dict[str, Path]) -> None:
             session.wait_until(LOADED, 5)
         except ExerciseError:
             _expect("change-wrap", False, f"token at {width}x{height} never loaded its fonts and cards")
+        session.evaluate("document.querySelectorAll('.pair figcaption span').forEach(s => s.append('x'.repeat(300)))")
         seen = session.evaluate(WRAP)
         holds = (isinstance(seen, dict) and not seen["bad"] and seen["main"][0] <= seen["main"][1] and seen["doc"][0] <= seen["doc"][1]
                  and seen["card"][0] <= seen["inner"][0] and seen["card"][1] <= seen["inner"][1])
         _expect("change-wrap", holds, f"token at {width}x{height}: {seen}")
+        session.evaluate("(() => { const s = document.createElement('style'); s.id = 'nowrap';"
+                         " s.textContent = '.toolbar .seg button, .pair figcaption, .pair figcaption span, .viewer-foot span { overflow-wrap: normal }'; document.head.append(s); })()")
+        unwrapped = session.evaluate(WRAP)
+        session.evaluate("document.getElementById('nowrap').remove()")
+        silent = [key for key in ("seg Desktop", "seg Pricingplans", "cap ", "foot ") if not (isinstance(unwrapped, dict) and any(item.startswith(key) for item in unwrapped["bad"]))]
+        _expect("change-wrap", not silent, f"token at {width}x{height} with wrapping off left {silent} unreported: {unwrapped}")
 
 
 def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> None:
-    """A keyboard-focused Would read rule keeps its text 8px inside its focus ring and its scrollbar."""
+    """A keyboard-focused Would read rule keeps its text 6px inside its focus ring and its scrollbar, on all four sides."""
     for width, height, name in ((1440, 900, "desktop"), (1366, 768, "laptop")):
         session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
         session.navigate(changes["long"].as_uri())
@@ -298,8 +307,9 @@ def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> No
         except ExerciseError:
             _expect("change-focus", False, f"long at {width}x{height}: an animation was still running after the rule took focus")
         seen = session.evaluate(FOCUS)
-        holds = (isinstance(seen, dict) and seen["opacity"] == 1 and seen["active"] is True and seen["visible"] is True and seen["style"] != "none" and seen["offset"] >= 0
-                 and seen["left"] is not None and seen["left"] >= 7.5 and seen["right"] >= 7.5)
+        holds = (isinstance(seen, dict) and seen["opacity"] == 1 and seen["active"] is True and seen["visible"] is True and seen["style"] == "none"
+                 and "0px 0px 0px 1px" in seen["shadow"] and "0px 0px 0px 4px" in seen["shadow"]
+                 and all(seen[key] is not None and seen[key] >= 5.5 for key in ("top", "bottom", "left", "right", "bar", "border")))
         _expect("change-focus", holds, f"long at {width}x{height}: {seen}")
         if shots is not None:
             (shots / f"rule-focus-{name}.png").write_bytes(base64.b64decode(session.call("Page.captureScreenshot", {"format": "png"})["data"]))

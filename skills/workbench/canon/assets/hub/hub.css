@@ -289,8 +289,8 @@ body.bare{display:block;overflow:auto}body.bare .rail,body.bare main,body.bare .
 .card .art-files li{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0}
 .card .art-files span{color:var(--accent);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
 .cards3 .card:has(>p){max-height:260px;display:flex;flex-direction:column}
-.cards3 .card>p{overflow-y:auto;min-height:0;overflow-wrap:anywhere}
-.cards3 .card>p+.art-files{margin-top:4px}
+.cards3 .card>p{overflow-y:auto;min-height:0;overflow-wrap:anywhere;padding:0 8px;margin:0 -8px 6px}
+.cards3 .card>p+.art-files{margin-top:4px}.view:has(>.cards3){overflow-wrap:anywhere}
 .cards3 .card:has(>p.more){padding-bottom:32px}
 .cards3 .card:has(>p.more)::after{content:"Scroll for more \2193";position:absolute;right:20px;bottom:10px;font-size:12px;line-height:1;color:var(--faint)}
 @media (max-height:800px){.cards3 .card:has(>p){max-height:220px}}

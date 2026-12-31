@@ -218,7 +218,7 @@ const art = r => `<div class="art"><iframe src="${url(r.page)}" title="${esc(r.n
 const fitOne = a => { const p = a.parentElement; if (p.clientWidth) a.style.transform = `scale(${p.clientWidth / 1440}, ${p.clientHeight / 900})`; };
 const rob = new ResizeObserver(es => es.forEach(e => { const a = $(':scope > .art', e.target); if (a) fitOne(a); }));
 function fitArt() { $$('.art').forEach(a => { fitOne(a); rob.observe(a.parentElement); }); }
-addEventListener('resize', () => { fitArt(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') fitPair(); });
+addEventListener('resize', () => { fitArt(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
 function vRoughs(rd) {
   const x = X();
   return `<section class="view"><div class="view-h"><div><div class="kicker">Roughs \u00b7 ${rd.roughs.length} first screens</div><h1>Pick two or three to build in full.</h1>
@@ -421,8 +421,17 @@ function fitPair() {
     f.style.width = `min(100%, ${Math.floor(target * w / h)}px)`;
   });
 }
+function cueCards() {
+  const ps = $$('.cards3 .card>p');
+  ps.forEach(p => p.classList.remove('more'));
+  ps.forEach(p => {
+    if (p.scrollHeight - p.clientHeight > 1) p.setAttribute('tabindex', '0'); else p.removeAttribute('tabindex');
+    const mark = () => p.classList.toggle('more', p.scrollHeight - p.clientHeight - p.scrollTop > 1);
+    p.onscroll = mark; mark();
+  });
+}
 function afterChange(rd) {
-  const c = rd.change, i = Math.min(U.cdev, c.before.length - 1), b = c.before[i], a = c.after[Math.min(i, c.after.length - 1)]; fitPair(); document.fonts.ready.then(fitPair);
+  const c = rd.change, i = Math.min(U.cdev, c.before.length - 1), b = c.before[i], a = c.after[Math.min(i, c.after.length - 1)]; cueCards(); fitPair(); document.fonts.ready.then(() => { cueCards(); fitPair(); });
   $$('[data-cdev]').forEach(q => q.onclick = () => { U.cdev = +q.dataset.cdev; render(); });
   $$('[data-cst]').forEach(q => q.onclick = () => { U.cstate = q.dataset.cst; render(); });
   $$('[data-dec]').forEach(q => q.onclick = () => { S.decision = S.decision === q.dataset.dec ? null : q.dataset.dec; save(); render(); });

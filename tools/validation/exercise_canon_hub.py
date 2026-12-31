@@ -33,8 +33,26 @@ CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-no
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
+TOKEN = "promisebesideplanspricingproductviewfullwidthheadingfacecopy"
+LONG: dict[str, Any] = {
+    "art": [WAVE, {"file": "mark.svg", "status": "changed"}, {"file": "hero-scene-for-pricing-1.svg", "status": "new"}],
+    "part": "Structure and layout, the reading order of the first screen and each block of it",
+    "now": ("A centred promise, then the product view below it, the promise set in the heading face with one line of support beneath it, "
+            "and the product view framed at the full width of the page under both on every page of the site, so visitors read the promise first and the console after it."),
+    "would": ("A centred promise, then the product view below it, the promise set in the heading face with one line of support beneath it, "
+              "and the product view framed at the full width of the page under both, on every page of the site but pricing. "
+              "On the pricing page the plans sit beside the promise, and the product view follows below them, held in one file called " + TOKEN +
+              " so that nothing about the order is left to chance. Rejected: a split hero with the promise beside the product view on every page, "
+              "and a promise that moves from page to page. Reason: the product view needs the full width to show the console at a size that can be read, "
+              "and a promise in the same place on every page tells a visitor where they are before what is in front of them; on pricing the plans are what "
+              "a visitor came to compare, so they sit where the eye lands first. This holds on every page."),
+    "reason": ("You kept asking for the promise to sit nearer the top of the page, and the old rule left it far beneath the fold on a short laptop, "
+               "so a first visit began with the picture and not with the offer made."),
+    "reactions": ["Make the offer the first thing we see"],
+}
 CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("amendment", "Amendment", {"art": [WAVE, {"file": "mark.svg", "status": "changed"}]}),
+    ("long", "Amendment", LONG),
     ("override", "Override", {}),
     ("asbuilt", "Override", {"as_built": True, "art": [{"file": "wave.svg", "status": "changed"}]}),
 )
@@ -42,6 +60,13 @@ KEY = "'canon-hub:' + location.pathname + ':round-1'"
 FOLD = ("(() => { const p = document.querySelector('.pair'); if (!p) return null; const frames = [...document.querySelectorAll('.pair .frame')].map(f => f.getBoundingClientRect());"
         " return {bottom: p.closest('.stage-view').getBoundingClientRect().bottom + document.querySelector('#main').scrollTop, inner: innerHeight,"
         " frames: frames.map(r => [Math.round(r.width), Math.round(r.height)])}; })()")
+
+
+CARDS = ("(() => [...document.querySelectorAll('.cards3 .card>p')].map(p => { const k = p.parentElement, a = k.querySelector('.art-files'), r = k.getBoundingClientRect();"
+         " return {title: k.querySelector('h3').textContent, scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, scrollTop: p.scrollTop, scrollWidth: p.scrollWidth,"
+         " clientWidth: p.clientWidth, more: p.classList.contains('more'), tabindex: p.getAttribute('tabindex'), height: r.height, bottom: r.bottom,"
+         " cue: getComputedStyle(k, '::after').content, art: a ? a.getBoundingClientRect().bottom : null}; }))()")
+SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
 
 
 def _render(ident: str) -> dict[str, Any]:
@@ -164,6 +189,27 @@ def _rows(session: Session) -> tuple[int, str, int]:
     value = session.evaluate("[document.querySelectorAll('.markrow').length, (document.querySelector('.markrow b') || {textContent: ''}).textContent,"
                              " document.querySelectorAll('#shot .markbox').length]")
     return int(value[0]), str(value[1]), int(value[2])
+
+
+def _cards(session: Session, slug: str, width: int, height: int) -> list[dict[str, Any]]:
+    cards = session.evaluate(CARDS)
+    seen = f"{slug} at {width}x{height}: {cards}"
+    holds = isinstance(cards, list) and len(cards) == 2
+    if holds:
+        for card in cards:
+            more = card["scrollHeight"] - card["clientHeight"] - card["scrollTop"] > 1
+            cued = "Scroll for more" in card["cue"] if card["more"] else card["cue"] == "none"
+            holds = holds and card["more"] == more and (card["tabindex"] == "0") == card["more"] and card["scrollWidth"] <= card["clientWidth"] + 1 and cued
+            if slug == "amendment":
+                holds = holds and not card["more"]
+            else:
+                holds = holds and card["height"] <= (260 if height == 900 else 220) + 0.5
+        if slug == "long":
+            now, would = cards
+            holds = holds and would["more"] and would["clientHeight"] >= 40 and would["art"] is not None and would["art"] <= would["bottom"] - 1
+            holds = holds and now["more"] == (height == 768)
+    _expect("change-fold", holds, seen)
+    return cards
 
 
 def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[[], None]) -> None:
@@ -289,17 +335,25 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     ran.append("change-labels")
 
     # change-fold: the change round's pair fits its first screen at load and after a resize, keeping the frames' aspect ratio.
-    for width, height in ((1440, 900), (1366, 768)):
-        session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
-        if width == 1440:
-            session.navigate(changes["amendment"].as_uri())
-        fit = (f"(() => {{ const s = {FOLD}; return !!s && s.frames.length === 2 && s.inner === {height} && s.bottom <= s.inner - 11.5"
-               f" && ({height} === 900 || s.bottom >= s.inner - 16)"
-               " && s.frames.every(([w, h]) => h > 0 && Math.abs(w / h / (1440 / 900) - 1) <= 0.01); })()")
-        try:
-            session.wait_until(fit, 5)
-        except ExerciseError:
-            _expect("change-fold", False, f"at {width}x{height}: {session.evaluate(FOLD)}")
+    for slug in ("amendment", "long"):
+        for width, height in ((1440, 900), (1366, 768)):
+            session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+            if width == 1440:
+                session.navigate(changes[slug].as_uri())
+            tall = f"h >= {140 if height == 900 else 100}" if slug == "long" else "h > 0"
+            fit = (f"(() => {{ const s = {FOLD}; return !!s && s.frames.length === 2 && s.inner === {height} && s.bottom <= s.inner - 11.5"
+                   f" && ({height} === 900 || s.bottom >= s.inner - 16)"
+                   f" && s.frames.every(([w, h]) => {tall} && Math.abs(w / h / (1440 / 900) - 1) <= 0.01); }})()")
+            try:
+                session.wait_until(fit, 5)
+            except ExerciseError:
+                _expect("change-fold", False, f"{slug} at {width}x{height}: {session.evaluate(FOLD)}")
+            _cards(session, slug, width, height)
+    session.evaluate("(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; p.scrollTop = p.scrollHeight; })()")
+    try:
+        session.wait_until(SECOND, 5)
+    except ExerciseError:
+        _expect("change-fold", False, f"long at 1366x768 after scrolling to the end: {session.evaluate(CARDS)}")
     ran.append("change-fold")
 
 

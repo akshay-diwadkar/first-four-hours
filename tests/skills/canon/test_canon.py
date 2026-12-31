@@ -1233,6 +1233,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     for built in (True, False):
         blocked(install("as-built.json", amendment(before=[render(reused)], after=[render(reused)], as_built=built), slug="fresh"), "change.as_built", "Override")
     blocked(install("dup-art.json", amendment(before=[render(reused)], after=[render(reused)], art=[{"file": "wave.svg", "status": "new"}, {"file": "wave.svg", "status": "changed"}]), slug="fresh"), "change.art[1]", "wave.svg")
+    over = amendment(
+        before=[render(reused)], after=[render(reused)], reason="r" * 197 + "語" * 2, reactions=["q" * 37], part="p" * 81,
+        art=[{"file": "x" * 25 + ".svg", "status": "new"}] + [{"file": f"art-{k}.svg", "status": "new"} for k in range(3)],
+    )
+    blocked(install("over.json", over, slug="fresh"), "round.change.reason", "run to 241", "round.change.art:", "round.change.art[0].file", "round.change.part")
     assert not fresh.exists()
 
     versions = hubbed.resolve() / ".first-four-hours" / "canon" / "versions"
@@ -1246,7 +1251,11 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     kept_round = json.loads((versions / "rounds.json").read_text(encoding="utf-8"))["rounds"][0]
     assert [design["pages"][0]["id"] for design in kept_round["designs"]] == [reused, reused]
     assert kept_round["draft"]["renders"][0]["id"] == reused and kept_round["draft"]["replaces"]["renders"][0]["id"] == reused
-    code, envelope = install("changed.json", amendment(before=[render(reused)], after=[render(reused)]), slug="changed")
+    limits = amendment(
+        before=[render(reused)], after=[render(reused)], reason="r" * 200, reactions=["q" * 37], part="p" * 80,
+        art=[{"file": "x" * 24 + ".svg", "status": "new"}, {"file": "mark.svg", "status": "changed"}, {"file": "wave.svg", "status": "new"}],
+    )
+    code, envelope = install("changed.json", limits, slug="changed")
     assert code == 0 and envelope["status"] == "complete", envelope
     overridden = amendment(before=[render(reused)], after=[render(reused)], as_built=True, art=[{"file": "wave.svg", "status": "new"}])
     overridden["round"]["kind"] = "Override"

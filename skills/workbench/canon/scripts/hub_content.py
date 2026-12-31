@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import tempfile
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,10 @@ KEYWORDS = frozenset(
 )
 STAGE_KEYS = ("surfaces", "brief", "references", "roughs", "designs", "draft", "change")
 CHANGE_KINDS = ("Amendment", "Override", "Canon finding")
+LEDE_LIMIT = 240
+ART_LIMIT = 3
+ART_NAME_LIMIT = 28
+PART_LIMIT = 80
 TYPE_NAMES = {"object": "an object", "array": "a list", "string": "a string", "integer": "a whole number", "boolean": "true or false"}
 
 Path_ = tuple[Any, ...]
@@ -163,6 +168,11 @@ def _duplicates(round_: dict[str, Any], problems: list[str]) -> None:
             problems.append(f"round.designs: {item['name']} is chosen and also not chosen or not ready; keep only one")
 
 
+def _width(text: str) -> int:
+    """Count a text's characters, each East Asian wide or full-width one twice."""
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+
+
 def _kinds(round_: dict[str, Any], problems: list[str]) -> None:
     kind = round_.get("kind")
     held = [key for key in STAGE_KEYS if key in round_]
@@ -180,6 +190,30 @@ def _kinds(round_: dict[str, Any], problems: list[str]) -> None:
     change = round_.get("change")
     if isinstance(change, dict) and "as_built" in change and kind != "Override":
         problems.append("round.change.as_built: only an Override round's before can be the surface as built; remove as_built")
+    if isinstance(change, dict):
+        count = _width(change.get("reason", "")) + sum(_width(text) + 3 for text in change.get("reactions", []))
+        if count > LEDE_LIMIT:
+            problems.append(
+                f"round.change.reason: the reason and reactions run to {count} characters, past the {LEDE_LIMIT} a change round's lede holds; "
+                "shorten them and give the full reason in chat"
+            )
+        art = change.get("art", [])
+        if len(art) > ART_LIMIT:
+            problems.append(
+                f"round.change.art: a change round names at most {ART_LIMIT} art files, so its rule stays in view; "
+                f"split the change into rounds of at most {ART_LIMIT} art files each"
+            )
+        for index, item in enumerate(art):
+            if len(item["file"]) > ART_NAME_LIMIT:
+                problems.append(
+                    f"round.change.art[{index}].file: {item['file']} runs past the {ART_NAME_LIMIT} characters one line of the art list holds; "
+                    "save the art file under a shorter name"
+                )
+        part = change.get("part", "")
+        if len(part) > PART_LIMIT:
+            problems.append(
+                f"round.change.part: {len(part)} characters, past the {PART_LIMIT} the Now reads heading holds; name the part more briefly"
+            )
     if kind in CHANGE_KINDS and "change" not in round_:
         problems.append(f"round.change: a round of kind {kind} holds its change; add it")
     if kind == "Canon" and "draft" not in round_:

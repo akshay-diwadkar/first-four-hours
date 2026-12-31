@@ -35,7 +35,7 @@ An entry with `reduced_motion` true is rendered, in every image, as someone who 
 sees it; any other entry is rendered with no preference, whatever the host is set to.
 Any text glyph rendered in a face not loaded from a font file fails the capture; fonts are also checked
 in states and under print media at the PDF's page size, and every face a requested PDF names, page-margin text included, must be one the page loads from a font file.
-An image past 16384 px, a negative delay, or a motion too short to sample fails the capture.
+An image past 16384 px, a negative delay, or a motion too short to sample fails the capture. Before a state's image is taken, each img element in the page's own document that is not lazy-loaded has up to 10 s to load; one still loading then fails the capture.
 
 A canvas an image shows has up to 10 s to show art before that image is taken. An image is made once more, from a
 fresh load on which no picture is taken for 10 s, before a canvas is refused, since the capture's own pictures can lose
@@ -104,6 +104,7 @@ MAX_SIZE = 10000
 MAX_IMAGE = 16384
 SHOT_TIMEOUT = 30
 ART_WAIT = 10  # seconds a canvas has to show art
+IMAGE_WAIT = 10  # seconds the images a state shows have to load
 ART_AGAIN = 0.2  # seconds between two judgments of the canvases
 ART_STILL = 3  # seconds more for art that shows to hold still
 ART_APART = 0.5  # seconds between two shots that must be the same
@@ -5192,8 +5193,20 @@ class Capturer:
         name = self.write(file, self.shot(entry, file, 0, 0, entry.width, entry.height, beyond=False))
         self.captures.append({"id": entry.ident, "kind": "fold", "file": name})
 
-    def set_state(self, state: str) -> None:
+    def set_state(self, entry: Entry, state: str) -> None:
         self.page.evaluate(f"window.__ffhCapture.setState({json.dumps(state)})")
+        # An image the state adds is a new request: its picture waits for it, and a broken image counts as done.
+        left = self.page.evaluate(
+            "(async (limit) => {"
+            " const shown = Array.from(document.images).filter((image) => image.loading !== 'lazy');"
+            " let timer = 0;"
+            " const late = new Promise((resolve) => { timer = setTimeout(resolve, limit); });"
+            " await Promise.race([Promise.all(shown.map((image) => image.decode().catch(() => null))), late]);"
+            " clearTimeout(timer);"
+            " return shown.filter((image) => !image.complete).map((image) => image.currentSrc || image.src);"
+            f"}})({IMAGE_WAIT * 1000})")
+        if left:
+            raise EntryProblem(f"{entry.ident} in state {state}: image {left[0]} did not load within {IMAGE_WAIT} s")
         self.ready()
         self.settle()
 
@@ -5204,8 +5217,8 @@ class Capturer:
             if entry.fold:
                 self.scroll_up()
             for earlier in entry.states[:entry.states.index(state)]:
-                self.set_state(earlier)
-        self.set_state(state)
+                self.set_state(entry, earlier)
+        self.set_state(entry, state)
         file = f"{entry.ident}--{state}.png"
         judged = self.wait_for_art(entry, f" in state {state}", file, self.whole, quiet=again)
         if judged:

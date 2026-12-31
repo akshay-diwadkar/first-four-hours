@@ -55,6 +55,7 @@ def _render(ident: str) -> dict[str, Any]:
     return {"id": ident, "width": 1440, "height": 900, "look": str(SAMPLE / "shots" / "screen.svg")}
 
 
+HOVER = {"name": "hover", "file": str(SAMPLE / "shots" / "screen.svg")}
 CAPTURE = "desktop" + "widepricingpagecapture" * 12
 CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("amendment", "Amendment", {"art": [WAVE, {"file": "mark.svg", "status": "changed"}]}),
@@ -103,6 +104,8 @@ SIDE = ("(() => { const s = document.querySelector('#side'), o = document.queryS
         " return {overflow: getComputedStyle(s).overflowY, bottom: s.getBoundingClientRect().bottom, inner: innerHeight, page: o.scrollHeight - o.clientHeight,"
         " scrollHeight: s.scrollHeight, clientHeight: s.clientHeight, top: s.scrollTop, more: s.classList.contains('more'), cue: getComputedStyle(s, '::after').content,"
         " co: c ? c.getBoundingClientRect().bottom : null}; })()")
+READER = ("(() => { const s = document.querySelector('.side.reader'), n = document.querySelector('main.readonly .ro-note'); if (!s || !n) return null;"
+          " const q = n.getBoundingClientRect(); return {top: s.getBoundingClientRect().top, max: parseFloat(getComputedStyle(s).maxHeight), inner: innerHeight, note: [q.height, q.bottom]}; })()")
 STRIP_W = "[...document.querySelectorAll('.segw')].find(e => e.querySelector('[data-cdev]'))"
 STRIP = ("(() => { const w = " + STRIP_W + ", s = w.querySelector(':scope > .seg'), bs = [...s.querySelectorAll('[data-cdev]')], m = document.querySelector('#main');"
          " const r = w.querySelector(':scope > .segarr.r'), l = w.querySelector(':scope > .segarr.l'), rr = r.getBoundingClientRect(), hit = document.elementFromPoint(rr.left + rr.width / 2, rr.top + rr.height / 2);"
@@ -125,6 +128,10 @@ CAP = ("(() => { const f = document.querySelector('.focus.read .viewer-foot'), c
        " [...g.getClientRects()].forEach(q => tops.add(Math.round(q.top))); }"
        " return {tops: tops.size, foot: [f.scrollWidth, f.clientWidth], cut: [u.scrollWidth, u.clientWidth], name: u.textContent, prefix: [p.scrollWidth, p.clientWidth], tail: l.textContent,"
        " tailRight: l.getBoundingClientRect().right, capRight: c.getBoundingClientRect().right, zoom: z.getBoundingClientRect().right, footRight: f.getBoundingClientRect().right}; })()")
+BARS = ("(() => { const q = e => { const r = e.getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height}; };"
+        " const bars = [...document.querySelectorAll('.focus.read .stage-view > .toolbar')].map(t => ({rect: q(t), kids: [...t.querySelectorAll(':scope > .segw')].map(w =>"
+        " ({kind: ['cdev', 'cst', 'cmp'].filter(k => w.querySelector('[data-' + k + ']')).join('+'), rect: q(w)}))}));"
+        " const b = document.querySelector('[data-cmp=replaces]'); return {bars, rep: b ? q(b) : null}; })()")
 LONG_FROM = "Your final choice \u00b7 " + "x" * 70 + "\u00a0\u00b7\u00a0"
 FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
          " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
@@ -143,7 +150,8 @@ def _content(pdf: Path) -> dict[str, Any]:
         "round": {
             "n": 1, "kind": "Direction", "date": "2026-12-30", "status": "open",
             "brief": [{"heading": "Product", "text": ["A product."]}, {"heading": "Limits", "text": ["None."]}],
-            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [_render(f"s{n}-app-{d}") for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")]},
+            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
+                      "replaces": {"name": "Ledger", "date": "2026-12-12", "renders": [{**_render("old-desktop"), "states": [HOVER]}]}},
             "roughs": [
                 {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
                 {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
@@ -245,6 +253,21 @@ def _pdf_links(session: Session) -> list[list[str]]:
 def _arts(session: Session) -> list[list[str]]:
     value = session.evaluate("[...document.querySelectorAll('.card.new .art-files li')].map(li => [li.querySelector('code').textContent, li.querySelector('span').textContent])")
     return [[str(part) for part in item] for item in value] if isinstance(value, list) else []
+
+
+def _bars_hold(seen: Any) -> bool:
+    """Report whether the Draft canon's controls read as two rows: device and state switches apart on row 1, the compare switch alone on row 2."""
+    if not isinstance(seen, dict) or len(seen["bars"]) != 2 or seen["rep"] is None:
+        return False
+    one, two = seen["bars"]
+    if [k["kind"] for k in one["kids"]] != ["cdev", "cst"] or [k["kind"] for k in two["kids"]] != ["cmp"]:
+        return False
+    dev, state = one["kids"]
+    compare = two["kids"][0]
+    return (one["rect"]["height"] <= max(k["rect"]["height"] for k in one["kids"]) + 1
+            and abs(dev["rect"]["left"] - one["rect"]["left"]) <= 0.5 and abs(state["rect"]["right"] - one["rect"]["right"]) <= 0.5
+            and abs(compare["rect"]["left"] - two["rect"]["left"]) <= 0.5 and abs(two["rect"]["left"] - one["rect"]["left"]) <= 0.5
+            and abs(two["rect"]["top"] - one["rect"]["bottom"] - 12) <= 0.5)
 
 
 def _expect(check: str, holds: bool, saw: Any) -> None:
@@ -691,13 +714,24 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _expect("clear-undo", "show" not in _classes(session, "#tray"), f"after a reload the tray reads {_classes(session, '#tray')}")
     session.wait_until(SHOT, 10)
     _click(session, '#side [data-r="love"]')
+    text = _value(session, "#tray-text")
+    marks_before = _stored(session).get("marks")
     _click(session, "#tray-toggle")
     _click(session, "#tray-clear")
     _click(session, "[data-mark]")
     _drag(session, (0.2, 0.2), (0.6, 0.6))
     marks = _stored(session).get("marks")
     classes = _classes(session, "#tray")
-    _expect("clear-undo", "show" not in classes and isinstance(marks, list) and len(marks) == 1 and marks[0]["v"] == 2, f"after a box, the tray reads {classes} and the stored marks {marks}")
+    held = ("show" in classes, "cleared" in classes, _texts(session, "#tray-n"))
+    _expect("clear-undo", held == (True, True, ["Cleared"]) and isinstance(marks, list) and len(marks) == 1 and marks[0]["v"] == 2, f"after a box, the tray reads {held} and the stored marks {marks}")
+    _click(session, '#rail [data-go="brief"]')
+    _click(session, '[data-b="0"] [data-bn="Correct"]')
+    classes = _classes(session, "#tray")
+    held = ("show" in classes, "cleared" in classes, _texts(session, "#tray-n"))
+    _expect("clear-undo", held == (True, True, ["Cleared"]), f"after a note is opened, the tray reads {held}")
+    _click(session, "#tray-undo")
+    classes = _classes(session, "#tray")
+    _expect("clear-undo", _value(session, "#tray-text") == text and "cleared" not in classes and _stored(session).get("marks") == marks_before, f"Undo restored {_value(session, '#tray-text')!r} with the tray {classes} and the stored marks {_stored(session).get('marks')}")
     ran.append("clear-undo")
 
     # switch-strip: a page switch too long for its space keeps one row of one-line labels and scrolls sideways inside its track.
@@ -705,6 +739,19 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     for width, height in ((1440, 900), (1366, 768)):
         session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
         session.pump(0.6)
+        before = session.evaluate(BARS)
+        _click(session, '[data-cmp="replaces"]')
+        session.pump(0.6)
+        after = session.evaluate(BARS)
+        _click(session, '[data-cmp="draft"]')
+        session.pump(0.3)
+        _expect("switch-strip", _bars_hold(before) and _bars_hold(after), f"the Draft canon's controls at {width}x{height} read {before} and, with Canon it replaces pressed, {after}")
+        steady = (isinstance(before, dict) and isinstance(after, dict) and before["rep"] is not None and after["rep"] is not None and len(before["bars"]) == 2 and len(after["bars"]) == 2
+                  and abs(before["rep"]["left"] - after["rep"]["left"]) <= 0.5 and abs(before["rep"]["top"] - after["rep"]["top"]) <= 0.5
+                  and all(len(bar["kids"]) > 1 for bar in (before["bars"][0], after["bars"][0]))
+                  and abs(before["bars"][0]["kids"][1]["rect"]["left"] - after["bars"][0]["kids"][1]["rect"]["left"]) <= 0.5
+                  and abs(before["bars"][0]["kids"][1]["rect"]["top"] - after["bars"][0]["kids"][1]["rect"]["top"]) <= 0.5)
+        _expect("switch-strip", steady, f"pressing Canon it replaces at {width}x{height} moved the compare or state switch: {before} then {after}")
         seen = session.evaluate(STRIP)
         holds = (isinstance(seen, dict) and seen["overflow"] == "auto" and seen["scrollWidth"] > seen["clientWidth"] and seen["nowrap"] is True
                  and all(count == 1 for count in seen["lines"]) and seen["right"] <= seen["edge"] + 0.5 and seen["main"][0] <= seen["main"][1]
@@ -766,7 +813,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
             f"after as_built went: Approve pressed {pressed!r}, captions {captions}")
     ran.append("change-labels")
 
-    # change-fold: the change round's pair fits its first screen at load and after a resize, keeping the frames' aspect ratio.
+    # change-fold: the change round's pair fits its first screen at load and after a resize, keeping the frames' aspect ratio, and an earlier round's Draft canon side panel ends above the bottom edge.
     for slug in ("amendment", "long", "wide"):
         for width, height in ((1440, 900), (1366, 768)):
             session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
@@ -787,6 +834,16 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     except ExerciseError:
         _expect("change-fold", False, f"long at 1366x768 after scrolling to the end: {session.evaluate(CARDS)}")
     _fonts(session, changes)
+    session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    session.navigate(changes["amendment"].as_uri())
+    _click(session, '#rail [data-round="1"]')
+    for width, height in ((1440, 900), (1366, 768)):
+        session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        reader = (f"(() => {{ const s = {READER}; return !!s && s.inner === {height} && s.top + s.max <= s.inner && s.note[0] > 0 && s.note[1] <= s.top; }})()")
+        try:
+            session.wait_until(reader, 5)
+        except ExerciseError:
+            _expect("change-fold", False, f"an earlier round's side panel at {width}x{height}: {session.evaluate(READER)}")
     ran.append("change-fold")
     _wrap(session, changes)
     ran.append("change-wrap")

@@ -59,9 +59,8 @@ for (const h of Object.keys(S.cnotes)) if (typeof S.cnotes[h] !== 'string' || !S
 if (!ROUNDS.some(r => r.n === S.round)) S.round = CUR;
 const home = rd => present(rd)[present(rd).length - 1];
 if (!stagesOf(ROUNDS.find(r => r.n === S.round)).includes(S.view)) S.view = home(ROUNDS.find(r => r.n === S.round));
-let UNDO = null, CLEAN = '';
-const cleanOf = s => JSON.stringify({...s, view: undefined, round: undefined});
-const save = () => { if (frozen) return; if (UNDO !== null && cleanOf(S) !== CLEAN) UNDO = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+let UNDO = null;
+const save = () => { if (frozen) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const RD = () => ROUNDS.find(r => r.n === S.round);
 const ro = () => S.round !== CUR;
 const X = () => ro() ? BLANK : S;
@@ -416,7 +415,7 @@ function vCanon(rd) {
   <p class="lede">Read it beside the design it came from${rep ? ', and the canon it would replace' : ''}. Nothing becomes canon until you approve it in chat.</p></div>
   <div class="counter"><b>${parts.secs.length}</b> parts \u00b7 <b data-noted>${noted}</b> noted</div></div>
   <div class="focus read"><div class="stage-view">
-   <div class="toolbar">${devSeg(rs)}${stSeg(rs)}<span class="sp"></span>${rep ? seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) : ''}</div>
+   <div class="toolbar one">${devSeg(rs)}<span class="sp"></span>${stSeg(rs)}</div>${rep ? '<div class="toolbar">' + seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) + '</div>' : ''}
    <div class="frame fit" ${frame(r)}><img src="${url(shotOf(r, U.cstate))}" alt="${esc(showRep ? rep.name : dr.from)}, ${esc(r.id)}"></div>
    <div class="viewer-foot"><span class="cap"><span>${showRep ? 'Approved canon it would replace \u00b7 ' + esc(rep.name) + ', approved ' + esc(day(rep.date)) : 'Your final choice \u00b7 ' + esc(dr.from)}\u00a0\u00b7\u00a0</span><span class="cut">${esc(label(r.id))}</span><span>\u00a0\u00b7 ${r.width}\u00d7${r.height} \u00b7 ${esc(U.cstate)}</span></span><button class="zoom" data-zoom>Full size \u2197</button></div></div>
   <aside class="side reader" id="side"><div><div class="kicker">canon.md \u00b7 as it now reads</div><h2>The draft, in full</h2></div>
@@ -543,7 +542,7 @@ function closePreview() { $('#tray-preview').hidden = true; $('#tray').classList
 $('#tray-toggle').onclick = () => { if ($('#tray-preview').hidden) openPreview(); else closePreview(); };
 $('#tray-clear').onclick = () => {
   const view = S.view, round = S.round; UNDO = JSON.stringify(S);
-  S = fresh(); S.view = view; S.round = round; S.dh = draftHash(); S.ch = changeHash(); CLEAN = cleanOf(S);
+  S = fresh(); S.view = view; S.round = round; S.dh = draftHash(); S.ch = changeHash();
   U = freshU(); closePreview(); save(); render(); $('#tray-undo').focus();
 };
 $('#tray-undo').onclick = () => {

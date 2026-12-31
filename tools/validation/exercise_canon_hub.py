@@ -16,6 +16,7 @@ if __name__ == "__main__":
     raise SystemExit(_bounded_main(_Path(__file__), _sys.argv[1:], _Path(__file__).resolve().parents[2], started_at=_VALIDATION_START))
 
 import argparse
+import base64
 import json
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from exercise_paper_runtime import ExerciseError, Session, find_browser
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "workbench" / "canon" / "scripts" / "cli.py"
 SAMPLE = ROOT / "tests" / "skills" / "canon" / "hub-sample"
-CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "change-labels", "change-fold")
+CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "change-labels", "change-fold", "change-wrap", "change-focus")
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
@@ -50,11 +51,32 @@ LONG: dict[str, Any] = {
                "so a first visit began with the picture and not with the offer made."),
     "reactions": ["Make the offer the first thing we see"],
 }
+def _render(ident: str) -> dict[str, Any]:
+    return {"id": ident, "width": 1440, "height": 900, "look": str(SAMPLE / "shots" / "screen.svg")}
+
+
+CAPTURE = "desktop" + "widepricingpagecapture" * 12
 CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("amendment", "Amendment", {"art": [WAVE, {"file": "mark.svg", "status": "changed"}]}),
     ("long", "Amendment", LONG),
     ("override", "Override", {}),
     ("asbuilt", "Override", {"as_built": True, "art": [{"file": "wave.svg", "status": "changed"}]}),
+    ("wide", "Amendment", {
+        "art": [{"file": "価格ページの見出しの画像.svg", "status": "new"}, {"file": "\u0d2e" * 12 + ".svg", "status": "new"},
+                {"file": "새로운가격페이지그림파일.svg", "status": "new"}],
+        "part": ("最初の画面の構成と読む順序" * 4)[:40],
+        "now": "約束を中央に置き、その下に製品の画面を全幅で見せる。" * 12,
+        "would": "約束を中央に置き、その下に製品の画面を全幅で見せる。" * 16,
+        "reason": "日本語の名前でも規則が読めるように。",
+    }),
+    ("token", "Amendment", {
+        "reason": "Visitors paste the pricing link into chat.",
+        "reactions": ["See https://example.com/" + "pricingplansbesidethepromise" * 5],
+        "part": "Pricingpageorder" * 5,
+        "art": [WAVE],
+        "before": [{**_render(CAPTURE), "states": [{"name": "pricingplanshoverstate" * 12, "file": str(SAMPLE / "shots" / "screen.svg")}]}],
+        "after": [_render(CAPTURE)],
+    }),
 )
 KEY = "'canon-hub:' + location.pathname + ':round-1'"
 FOLD = ("(() => { const p = document.querySelector('.pair'); if (!p) return null; const frames = [...document.querySelectorAll('.pair .frame')].map(f => f.getBoundingClientRect());"
@@ -62,15 +84,29 @@ FOLD = ("(() => { const p = document.querySelector('.pair'); if (!p) return null
         " frames: frames.map(r => [Math.round(r.width), Math.round(r.height)])}; })()")
 
 
-CARDS = ("(() => [...document.querySelectorAll('.cards3 .card>p')].map(p => { const k = p.parentElement, a = k.querySelector('.art-files'), r = k.getBoundingClientRect();"
+CARDS = ("(() => [...document.querySelectorAll('.cards3 .card>p')].map(p => { const k = p.parentElement, a = k.querySelector('.art-files'), r = k.getBoundingClientRect(), c = getComputedStyle(k, '::after');"
          " return {title: k.querySelector('h3').textContent, scrollHeight: p.scrollHeight, clientHeight: p.clientHeight, scrollTop: p.scrollTop, scrollWidth: p.scrollWidth,"
          " clientWidth: p.clientWidth, more: p.classList.contains('more'), tabindex: p.getAttribute('tabindex'), height: r.height, bottom: r.bottom,"
-         " cue: getComputedStyle(k, '::after').content, art: a ? a.getBoundingClientRect().bottom : null}; }))()")
+         " cue: c.content, art: a ? a.getBoundingClientRect().bottom : null, pbottom: p.getBoundingClientRect().bottom,"
+         " cuetop: c.content === 'none' ? null : r.bottom - parseFloat(getComputedStyle(k).borderBottomWidth) - parseFloat(c.bottom) - parseFloat(c.height)}; }))()")
+RULE = "document.querySelectorAll('.cards3 .card>p')[1]"
+LOADED = "document.fonts.status === 'loaded' && document.querySelectorAll('.cards3 .card').length === 3"
+WRAP = ("(() => { const v = document.querySelector('.view'), edge = v.getBoundingClientRect().right - parseFloat(getComputedStyle(v).paddingRight), m = document.querySelector('#main');"
+        " const sets = {lede: ['.view-h .lede', 1, 1], h3: ['.cards3 h3', 3, 3], seg: ['.toolbar .seg button', 2, 1e9], cap: ['.pair figcaption', 2, 2], foot: ['.viewer-foot span', 2, 2]};"
+        " const bad = []; for (const [k, [sel, lo, hi]] of Object.entries(sets)) { const es = [...document.querySelectorAll(sel)];"
+        " if (es.length < lo || es.length > hi) bad.push(k + ' count ' + es.length);"
+        " es.forEach(e => { if (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > edge + 0.5) bad.push(k + ' ' + e.textContent.trim().slice(0, 30)); }); }"
+        " const c = [...document.querySelectorAll('.cards3 .card')].pop().getBoundingClientRect();"
+        " return {bad, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
+SETTLED = "document.getAnimations().every(a => a.playState === 'finished')"
+FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
+         " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
+         " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, shadow: o.boxShadow,"
+         " top: t.length ? Math.min(...t.map(r => r.top)) - b.top : null, border: parseFloat(o.borderTopWidth),"
+         " bottom: b.bottom - (b.top + p.clientTop + p.clientHeight), bar: parseFloat(o.borderRightWidth),"
+         " left: t.length ? Math.min(...t.map(r => r.left)) - b.left : null,"
+         " right: t.length ? b.left + p.clientLeft + p.clientWidth - Math.max(...t.map(r => r.right)) : null}; })()")
 SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
-
-
-def _render(ident: str) -> dict[str, Any]:
-    return {"id": ident, "width": 1440, "height": 900, "look": str(SAMPLE / "shots" / "screen.svg")}
 
 
 def _content(pdf: Path) -> dict[str, Any]:
@@ -204,15 +240,82 @@ def _cards(session: Session, slug: str, width: int, height: int) -> list[dict[st
                 holds = holds and not card["more"]
             else:
                 holds = holds and card["height"] <= (260 if height == 900 else 220) + 0.5
-        if slug == "long":
+            if card["more"]:
+                holds = holds and card["cuetop"] is not None and card["pbottom"] <= card["cuetop"] + 0.5 and (card["art"] is None or card["art"] <= card["cuetop"] + 0.5)
+        if slug in ("long", "wide"):
             now, would = cards
             holds = holds and would["more"] and would["clientHeight"] >= 40 and would["art"] is not None and would["art"] <= would["bottom"] - 1
-            holds = holds and now["more"] == (height == 768)
+            holds = holds and (now["more"] == (height == 768) if slug == "long" else now["more"] and now["clientHeight"] >= 40)
     _expect("change-fold", holds, seen)
     return cards
 
 
-def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[[], None]) -> None:
+def _fonts(session: Session, changes: dict[str, Path]) -> None:
+    """Hold document.fonts.ready, shrink the Would read rule's text, then release it: the cue must refresh."""
+    session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    hold = ("(() => { let go; const held = new Promise(done => { go = done; }); window.__fontsGo = () => go();"
+            " Object.defineProperty(document.fonts, 'ready', {get: () => held, configurable: true}); })()")
+    added = session.call("Page.addScriptToEvaluateOnNewDocument", {"source": hold})
+    try:
+        session.navigate(changes["long"].as_uri())
+        try:
+            session.wait_until(f"{RULE}.classList.contains('more')", 5)
+            session.evaluate(f"(() => {{ {RULE}.style.fontSize = '1px'; window.__fontsGo(); }})()")
+            session.wait_until(f"(() => {{ const p = {RULE}; return !p.classList.contains('more') && !p.hasAttribute('tabindex')"
+                               " && getComputedStyle(p.parentElement, '::after').content === 'none'; })()", 5)
+        except ExerciseError:
+            _expect("change-fold", False, f"long at 1440x900 after the fonts resolve over shrunk text: {session.evaluate(CARDS)}")
+    finally:
+        session.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": added["identifier"]})
+
+
+def _wrap(session: Session, changes: dict[str, Path]) -> None:
+    """Unbroken words in the change round's text must wrap inside the view."""
+    for width, height in ((1440, 900), (1366, 768)):
+        session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        session.navigate(changes["token"].as_uri())
+        try:
+            session.wait_until(LOADED, 5)
+        except ExerciseError:
+            _expect("change-wrap", False, f"token at {width}x{height} never loaded its fonts and cards")
+        session.evaluate("document.querySelectorAll('.pair figcaption span').forEach(s => s.append('x'.repeat(300)))")
+        seen = session.evaluate(WRAP)
+        holds = (isinstance(seen, dict) and not seen["bad"] and seen["main"][0] <= seen["main"][1] and seen["doc"][0] <= seen["doc"][1]
+                 and seen["card"][0] <= seen["inner"][0] and seen["card"][1] <= seen["inner"][1])
+        _expect("change-wrap", holds, f"token at {width}x{height}: {seen}")
+        session.evaluate("(() => { const s = document.createElement('style'); s.id = 'nowrap';"
+                         " s.textContent = '.toolbar .seg button, .pair figcaption, .pair figcaption span, .viewer-foot span { overflow-wrap: normal }'; document.head.append(s); })()")
+        unwrapped = session.evaluate(WRAP)
+        session.evaluate("document.getElementById('nowrap').remove()")
+        silent = [key for key in ("seg Desktop", "seg Pricingplans", "cap ", "foot ") if not (isinstance(unwrapped, dict) and any(item.startswith(key) for item in unwrapped["bad"]))]
+        _expect("change-wrap", not silent, f"token at {width}x{height} with wrapping off left {silent} unreported: {unwrapped}")
+
+
+def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> None:
+    """A keyboard-focused Would read rule keeps its text 6px inside its focus ring and its scrollbar, on all four sides."""
+    for width, height, name in ((1440, 900, "desktop"), (1366, 768, "laptop")):
+        session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+        session.navigate(changes["long"].as_uri())
+        try:
+            session.wait_until(f"document.fonts.status === 'loaded' && {RULE}.getAttribute('tabindex') === '0' && {SETTLED}", 5)
+        except ExerciseError:
+            _expect("change-focus", False, f"long at {width}x{height}: the Would read rule never became focusable, or the view's animations never finished")
+        _key(session, "Tab", "Tab", 9)
+        session.evaluate(f"{RULE}.focus()")
+        try:
+            session.wait_until(SETTLED, 5)
+        except ExerciseError:
+            _expect("change-focus", False, f"long at {width}x{height}: an animation was still running after the rule took focus")
+        seen = session.evaluate(FOCUS)
+        holds = (isinstance(seen, dict) and seen["opacity"] == 1 and seen["active"] is True and seen["visible"] is True and seen["style"] == "none"
+                 and "0px 0px 0px 1px" in seen["shadow"] and "0px 0px 0px 4px" in seen["shadow"]
+                 and all(seen[key] is not None and seen[key] >= 5.5 for key in ("top", "bottom", "left", "right", "bar", "border")))
+        _expect("change-focus", holds, f"long at {width}x{height}: {seen}")
+        if shots is not None:
+            (shots / f"rule-focus-{name}.png").write_bytes(base64.b64decode(session.call("Page.captureScreenshot", {"format": "png"})["data"]))
+
+
+def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[..., None], shots: Path | None) -> None:
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.navigate(hub.as_uri())
     seed = {"i": 1, "d": "Console", "v": 1, "rid": "s1-app-desktop", "st": "look", "iw": 1440, "ih": 900, "x": 100, "y": 100, "w": 300, "h": 200, "note": "seed"}
@@ -327,15 +430,25 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _click(session, '[data-dec="approve"]')
     pressed = session.evaluate("document.querySelector('[data-dec=\"approve\"]').classList.contains('primary')")
     _expect("change-labels", pressed is True, f"Approve pressed {pressed!r} after a click")
-    revise()
+    revise("amendment", "Amendment", art=[WAVE])
     session.reload()
     pressed = session.evaluate("document.querySelector('[data-dec=\"approve\"]').classList.contains('primary')")
     art = _arts(session)
     _expect("change-labels", pressed is False and art == [["wave.svg", "New"]], f"after the art list changed: Approve pressed {pressed!r}, art {art}")
+    session.navigate(changes["asbuilt"].as_uri())
+    _click(session, '[data-dec="approve"]')
+    pressed = session.evaluate("document.querySelector('[data-dec=\"approve\"]').classList.contains('primary')")
+    _expect("change-labels", pressed is True, f"asbuilt: Approve pressed {pressed!r} after a click")
+    revise("asbuilt", "Override", art=[{"file": "wave.svg", "status": "changed"}])
+    session.reload()
+    pressed = session.evaluate("document.querySelector('[data-dec=\"approve\"]').classList.contains('primary')")
+    captions = _texts(session, ".pair figcaption span")
+    _expect("change-labels", pressed is False and captions == ["as the canon asks, with the finding fixed", "what the change allows"],
+            f"after as_built went: Approve pressed {pressed!r}, captions {captions}")
     ran.append("change-labels")
 
     # change-fold: the change round's pair fits its first screen at load and after a resize, keeping the frames' aspect ratio.
-    for slug in ("amendment", "long"):
+    for slug in ("amendment", "long", "wide"):
         for width, height in ((1440, 900), (1366, 768)):
             session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
             if width == 1440:
@@ -354,11 +467,18 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
         session.wait_until(SECOND, 5)
     except ExerciseError:
         _expect("change-fold", False, f"long at 1366x768 after scrolling to the end: {session.evaluate(CARDS)}")
+    _fonts(session, changes)
     ran.append("change-fold")
+    _wrap(session, changes)
+    ran.append("change-wrap")
+    _focus(session, changes, shots)
+    ran.append("change-focus")
 
 
-def exercise(browser: str) -> int:
+def exercise(browser: str, shots: Path | None = None) -> int:
     ran: list[str] = []
+    if shots is not None:
+        shots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="canon-hub-", ignore_cleanup_errors=True) as temporary:
         temp = Path(temporary)
         project = temp / "project"
@@ -376,8 +496,8 @@ def exercise(browser: str) -> int:
             _install(project, temp, slug, _change(kind, **extra))
             changes[slug] = project.resolve() / ".first-four-hours" / "canon" / slug / "index.html"
 
-        def revise() -> None:
-            _install(project, temp, "amendment", _change("Amendment", art=[WAVE]))
+        def revise(slug: str, kind: str, **fields: Any) -> None:
+            _install(project, temp, slug, _change(kind, **fields))
 
         hub = project.resolve() / ".first-four-hours" / "canon" / "exercise" / "index.html"
         if not hub.is_file():
@@ -388,7 +508,7 @@ def exercise(browser: str) -> int:
         session = Session(browser, temp / "profile", downloads)
         try:
             session.connect()
-            _drive(session, hub, ran, changes, revise)
+            _drive(session, hub, ran, changes, revise, shots)
         finally:
             session.close()
     if tuple(ran) != CHECKS:
@@ -399,9 +519,10 @@ def exercise(browser: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", help="path to a Chrome, Edge, or other Chromium-based browser")
+    parser.add_argument("--shots", type=Path, help="folder to write the rule-focus screenshots into, created when absent")
     arguments = parser.parse_args(sys.argv[1:])
     try:
-        count = exercise(find_browser(arguments.browser))
+        count = exercise(find_browser(arguments.browser), arguments.shots)
     except Exception as exc:
         print(f"Canon hub exercise failed: {exc}", file=sys.stderr)
         return 1

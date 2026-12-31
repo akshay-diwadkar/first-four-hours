@@ -173,6 +173,11 @@ def _width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
 
 
+def _cells(text: str) -> int:
+    """Count a text's cells: a character below U+0530 or in U+1E00-U+1EFF or U+2000-U+206F counts 1, every other 2."""
+    return sum(1 if ord(char) < 0x0530 or 0x1E00 <= ord(char) <= 0x1EFF or 0x2000 <= ord(char) <= 0x206F else 2 for char in text)
+
+
 def _kinds(round_: dict[str, Any], problems: list[str]) -> None:
     kind = round_.get("kind")
     held = [key for key in STAGE_KEYS if key in round_]
@@ -204,15 +209,17 @@ def _kinds(round_: dict[str, Any], problems: list[str]) -> None:
                 f"split the change into rounds of at most {ART_LIMIT} art files each"
             )
         for index, item in enumerate(art):
-            if len(item["file"]) > ART_NAME_LIMIT:
+            if _cells(item["file"]) > ART_NAME_LIMIT:
                 problems.append(
-                    f"round.change.art[{index}].file: {item['file']} runs past the {ART_NAME_LIMIT} characters one line of the art list holds; "
+                    f"round.change.art[{index}].file: {item['file']} runs to {_cells(item['file'])} characters, past the {ART_NAME_LIMIT} one line of the art list holds, "
+                    "each character outside Latin, Greek, Cyrillic, and general punctuation counting 2; "
                     "save the art file under a shorter name"
                 )
         part = change.get("part", "")
-        if len(part) > PART_LIMIT:
+        if _cells(part) > PART_LIMIT:
             problems.append(
-                f"round.change.part: {len(part)} characters, past the {PART_LIMIT} the Now reads heading holds; name the part more briefly"
+                f"round.change.part: {_cells(part)} characters, past the {PART_LIMIT} the Now reads heading holds, "
+                "each character outside Latin, Greek, Cyrillic, and general punctuation counting 2; name the part more briefly"
             )
     if kind in CHANGE_KINDS and "change" not in round_:
         problems.append(f"round.change: a round of kind {kind} holds its change; add it")

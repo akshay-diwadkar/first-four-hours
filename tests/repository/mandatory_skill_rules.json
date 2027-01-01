@@ -305,7 +305,7 @@
     "skill": "blueprint",
     "source": "references/challenge-and-rehearsal.md",
     "surface": "doctor",
-    "text": "One user request gets at most one fresh challenge"
+    "text": "One plan gets at most one fresh challenge"
   },
   {
     "id": "plan.recheck-ends",

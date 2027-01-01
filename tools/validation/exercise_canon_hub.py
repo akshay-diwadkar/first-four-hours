@@ -18,6 +18,7 @@ if __name__ == "__main__":
 import argparse
 import base64
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from exercise_canon_capture import decode_png
 from exercise_paper_runtime import ExerciseError, Session, find_browser
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,6 +142,29 @@ FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1
          " bottom: b.bottom - (b.top + p.clientTop + p.clientHeight), bar: parseFloat(o.borderRightWidth),"
          " left: t.length ? Math.min(...t.map(r => r.left)) - b.left : null,"
          " right: t.length ? b.left + p.clientLeft + p.clientWidth - Math.max(...t.map(r => r.right)) : null}; })()")
+GEOMETRY = ("(() => { const p = " + RULE + "; p.scrollTop = 0; const b = p.getBoundingClientRect(), o = getComputedStyle(p), x = window.scrollX, y = window.scrollY, w = n => parseFloat(o[n]),"
+            " bar = p.offsetWidth - p.clientWidth - w('borderLeftWidth') - w('borderRightWidth'),"
+            " c = {left: b.left + w('borderLeftWidth'), top: b.top + w('borderTopWidth'), right: b.right - w('borderRightWidth') - bar, bottom: b.bottom - w('borderBottomWidth')};"
+            " const g = document.createRange(); g.selectNodeContents(p);"
+            " const page = r => ({left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y});"
+            " const text = [...g.getClientRects()].filter(r => r.width > 0).map(r => ({left: Math.max(r.left, c.left), top: Math.max(r.top, c.top),"
+            " right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom)})).filter(r => r.right > r.left && r.bottom > r.top);"
+            " return {box: page(b), client: page(c), bar: bar,"
+            " radii: {topLeft: w('borderTopLeftRadius'), topRight: w('borderTopRightRadius'), bottomRight: w('borderBottomRightRadius'), bottomLeft: w('borderBottomLeftRadius')},"
+            " text: text.map(page), active: document.activeElement === p}; })()")
+RING_GROW = 8
+RING_CLEAR = 6
+RING_THRESHOLD = 8
+RING_INSETS = {
+    "inset": "inset 0 0 0 1px var(--accent),inset 0 0 0 4px color-mix(in srgb,var(--accent) 20%,transparent)",
+}
+RING_STRIPES = {
+    "left": "left top/1px 100%",
+    "bottom": "left bottom/100% 1px",
+    "corner": "left bottom/10px 2px",
+}
+RING_GAP = ".cards3 .card>p:focus-visible{outline:1px solid var(--accent) !important;outline-offset:-4px !important}"
+RING_CONTROLS = ("inset", "top", "bottom", "left", "right", "gap", "corner")
 SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
 
 
@@ -398,8 +423,113 @@ def _wrap(session: Session, changes: dict[str, Path]) -> None:
             _expect("change-wrap", caught, f"token at {width}x{height} under {style} went unreported: {broken}")
 
 
+def _snap(value: float) -> int:
+    """Round to the nearest whole pixel, halves up, as Chrome snaps the box it paints and clips."""
+    return math.floor(value + 0.5)
+
+
+def _relief(along: float, radius: float) -> float:
+    """How much nearer than the clearance a ring pixel may sit where a rounded corner bends away: the curve's depth at its position along the side, plus 1px."""
+    if radius <= 0 or along >= radius:
+        return 0.0
+    along = max(along, 0.0)
+    return radius - math.sqrt(radius * radius - (radius - along) ** 2) + 1
+
+
+def _ring_paint(focused: list[bytearray], unfocused: list[bytearray], channels: int, left: int, top: int,
+                text: list[dict[str, float]], box: dict[str, float], radii: dict[str, float]) -> tuple[int, int, int, tuple[float, float] | None]:
+    """Return the ring pixels (focused differs from unfocused), those within the 6px clearance of visible text, those inside it, and the first of the second.
+
+    Text rects and the border box are rounded to whole pixels. Beside or above and below a rect the clearance drops by the corner relief when the pixel lies
+    within the radius of the rule's corner at that end of its side."""
+    edge = {key: _snap(value) for key, value in box.items()}
+    rects = [{key: _snap(value) for key, value in rect.items()} for rect in text]
+    ring = violating = inside = 0
+    first: tuple[float, float] | None = None
+    for j, (one, other) in enumerate(zip(focused, unfocused)):
+        if one == other:
+            continue
+        for i in range(len(one) // channels):
+            k = i * channels
+            if max(abs(one[k] - other[k]), abs(one[k + 1] - other[k + 1]), abs(one[k + 2] - other[k + 2])) <= RING_THRESHOLD:
+                continue
+            ring += 1
+            x, y = left + i + 0.5, top + j + 0.5
+            near = within = False
+            for r in rects:
+                dx = max(r["left"] - x, x - r["right"], 0.0)
+                dy = max(r["top"] - y, y - r["bottom"], 0.0)
+                if dx == 0 and dy == 0:
+                    within = near = True
+                elif dx == 0:
+                    corner = ("top" if y < r["top"] else "bottom") + ("Left" if x - edge["left"] <= edge["right"] - x else "Right")
+                    near = near or dy < RING_CLEAR - _relief(min(x - edge["left"], edge["right"] - x), radii[corner])
+                elif dy == 0:
+                    corner = ("top" if y - edge["top"] <= edge["bottom"] - y else "bottom") + ("Left" if x < r["left"] else "Right")
+                    near = near or dx < RING_CLEAR - _relief(min(y - edge["top"], edge["bottom"] - y), radii[corner])
+            inside += within
+            if near:
+                violating += 1
+                if first is None:
+                    first = (x, y)
+    return ring, violating, inside, first
+
+
+def _ring_css(control: str, first: dict[str, Any]) -> str:
+    """The style that paints one control: a shadow, an outline, or a 1px stripe 5 to 6px from the text on one side."""
+    if control == "gap":
+        return RING_GAP
+    if control == "inset":
+        return ".cards3 .card>p:focus-visible{box-shadow:" + RING_INSETS[control] + " !important}"
+    position = RING_STRIPES.get(control)
+    if control == "top":
+        position = f"left 0 top {_snap(min(r['top'] for r in first['text'])) - RING_CLEAR - _snap(first['box']['top'])}px/100% 1px"
+    if control == "right":
+        position = f"left {_snap(max(r['right'] for r in first['text'])) + RING_CLEAR - 1 - _snap(first['box']['left'])}px top 0/1px 100%"
+    return ".cards3 .card>p:focus-visible{background:linear-gradient(var(--accent),var(--accent)) " + str(position) + " no-repeat border-box border-box !important}"
+
+
+def _ring_shots(session: Session, context: str, first: dict[str, Any], controls: tuple[str, ...]) -> None:
+    """Shoot the rule with its shipped ring, with each control painted, and unfocused; the shipped ring must hold the clearance and every control must break it."""
+    box = first["box"]
+    grid = {"x": math.floor(box["left"] - RING_GROW), "y": math.floor(box["top"] - RING_GROW)}
+    clip = {**grid, "width": math.ceil(box["right"] + RING_GROW) - grid["x"], "height": math.ceil(box["bottom"] + RING_GROW) - grid["y"], "scale": 1}
+
+    def shoot(shot: str, focused: bool) -> tuple[int, list[bytearray]]:
+        seen_now = session.evaluate(GEOMETRY)
+        _expect("change-focus", isinstance(seen_now, dict) and seen_now["box"] == box and (seen_now["active"] is True or not focused),
+                f"{context}, {shot} shot: the rule's border box or focus moved: {seen_now} against {box}")
+        picture = decode_png(base64.b64decode(session.call("Page.captureScreenshot", {"format": "png", "clip": clip})["data"]))
+        _expect("change-focus", picture[0] == clip["width"] and picture[1] == clip["height"], f"{context}, {shot} shot: a {picture[0]}x{picture[1]} picture for the clip {clip}")
+        return picture[2], picture[3]
+
+    taken = {"shipped": shoot("shipped", True)}
+    for control in controls:
+        session.evaluate("(() => { const s = document.createElement('style'); s.id = 'ring-control'; s.textContent = " + json.dumps(_ring_css(control, first)) + "; document.head.append(s); })()")
+        session.wait_until(SETTLED, 5)
+        taken[control] = shoot(control, True)
+        session.evaluate("document.getElementById('ring-control').remove()")
+        session.wait_until(SETTLED, 5)
+    session.evaluate("document.activeElement.blur()")
+    session.wait_until(SETTLED, 5)
+    channels, bare = shoot("unfocused", False)
+    for shot, (_, rows) in taken.items():
+        ring, violating, inside, where = _ring_paint(rows, bare, channels, clip["x"], clip["y"], first["text"], box, first["radii"])
+        saw = f"{context}, {shot} shot: {ring} ring pixels, {violating} within {RING_CLEAR}px of the text, the first at {where}"
+        if shot == "shipped":
+            _expect("change-focus", ring > 0 and violating == 0, saw)
+        else:
+            _expect("change-focus", violating > 0, f"{saw}: the control went unreported")
+        if shot == "gap":
+            _expect("change-focus", inside == 0, f"{saw}: {inside} ring pixels inside the text")
+
+
 def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> None:
-    """A keyboard-focused Would read rule keeps its text 6px inside its focus ring and its scrollbar, on all four sides."""
+    """A keyboard-focused Would read rule keeps its text 6px inside its focus ring and its scrollbar, on all four sides.
+
+    The clearance is measured where the ring paints, by diffing screenshots of the rule focused and unfocused, against text rects and a border box rounded
+    to whole pixels, with relief only where the rule's measured rounded corners bring the ring closer. Stripe controls on each side, a corner control,
+    and a placement on half pixels prove the measurement."""
     for width, height, name in ((1440, 900, "desktop"), (1366, 768, "laptop")):
         session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
         session.navigate(changes["long"].as_uri())
@@ -420,6 +550,26 @@ def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> No
         _expect("change-focus", holds, f"long at {width}x{height}: {seen}")
         if shots is not None:
             (shots / f"rule-focus-{name}.png").write_bytes(base64.b64decode(session.call("Page.captureScreenshot", {"format": "png"})["data"]))
+        context = f"long at {width}x{height}"
+        first = session.evaluate(GEOMETRY)
+        _expect("change-focus", isinstance(first, dict) and bool(first["text"]), f"{context}: the rule showed no visible text: {first}")
+        _ring_shots(session, context, first, RING_CONTROLS)
+        if width == 1440:
+            box = first["box"]
+            shift = f".cards3 .card>p{{position:relative;left:{(0.5 - box['left']) % 1}px;top:{(0.5 - box['bottom']) % 1}px}}"
+            session.evaluate("(() => { const s = document.createElement('style'); s.id = 'ring-shift'; s.textContent = " + json.dumps(shift) + "; document.head.append(s); })()")
+            session.evaluate(f"{RULE}.focus()")
+            try:
+                session.wait_until(SETTLED, 5)
+            except ExerciseError:
+                _expect("change-focus", False, f"{context}, half-pixel placement: an animation was still running after the rule took focus")
+            placed = session.evaluate(GEOMETRY)
+            _expect("change-focus", isinstance(placed, dict) and placed["active"] is True and bool(placed["text"])
+                    and all(abs(placed["box"][edge] % 1 - 0.5) < 1e-3 for edge in ("left", "bottom")),
+                    f"{context}, half-pixel placement: the border box did not land on half pixels at its left and bottom: {placed} after {shift}")
+            _ring_shots(session, f"{context}, half-pixel placement", placed, ("left", "bottom"))
+            session.evaluate("document.getElementById('ring-shift').remove()")
+            session.wait_until(SETTLED, 5)
 
 
 def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[..., None], shots: Path | None) -> None:

@@ -28,9 +28,9 @@ Find the symptom you see. Each entry gives the likely cause, a check that change
 
 ## Blueprint did not seal
 
-- **Likely cause:** a question only you can answer is still open, `/ideate` could only report a research limit for the direction the plan needs, two separate subagents could not run a risky plan's challenge or one returned no review, something the challengers rejected cannot be cut without leaving part of the request undone or unproven, or bringing back a problem already fixed, or repairs after the challenge would have replaced the plan's basis.
-- **Check:** read `/blueprint`'s last message; it names the open question, the limit, the challenge that could not run or returned no review, what could not be cut, or the failing premise.
-- **Next step:** answer the question, supply the missing evidence or choose another direction, run `/blueprint` again in a fresh task folder where both challengers can launch and return their reviews, accept the limit on what could not be cut or ask for a new plan, or follow the next step its report gives for the failing premise. A changed request needs a new plan in a fresh task folder. See [`/blueprint`](../skills/blueprint.md).
+- **Likely cause:** a question only you can answer is still open, `/ideate` could only report a research limit for the direction the plan needs, two separate subagents could not run a risky plan's challenge or one returned no review, something the challengers rejected cannot be cut without leaving part of the request undone or unproven, or bringing back a problem already fixed, repairs after the challenge would have replaced the plan's basis, or the plan turned out risky only after its repair or in an amendment.
+- **Check:** read `/blueprint`'s last message; it names the open question, the limit, the challenge that could not run or returned no review, what could not be cut, the failing premise, or the late risk.
+- **Next step:** answer the question, supply the missing evidence or choose another direction, run `/blueprint` again in a fresh task folder where both challengers can launch and return their reviews, accept the limit on what could not be cut, ask for a new plan, which gets its own challenge, or follow the next step its report gives for the failing premise. A changed request needs a new plan in a fresh task folder. See [`/blueprint`](../skills/blueprint.md).
 
 ## Construct stopped before completion
 

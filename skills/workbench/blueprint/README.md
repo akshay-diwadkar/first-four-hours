@@ -29,7 +29,7 @@ Each diagnostic names its fix; before repairing one, read its rule's owner: [Dec
 
 Line 1 is the HTML-comment contract marker `blueprint-contract: <version>`, where preparation writes Blueprint's own version and any version with the same major is accepted; the H1 title follows as the next non-empty line. The document holds:
 
-- `Goal` — a few sentences: approach, load-bearing invariants, scope, main risk, user-accepted gaps, and one `**Tier:** quick`, `standard`, or `critical` line;
+- `Goal` — a few sentences: approach, load-bearing invariants, scope, main risk, gaps the user accepted before the recheck, and one `**Tier:** quick`, `standard`, or `critical` line;
 - `Facts`, optional — only facts the executor cannot see by opening the files it edits (probe results, budgets and headroom, consumers elsewhere, traps, user answers) and `**Source:**` citations of decision-critical files no step edits;
 - `Decisions`, optional — numbered non-obvious choices, each with its reason;
 - `Implementation` — ordered `### N.` instructions with their `**Location:**` and `**State:**` (`new`, `existing`, or `deleted`; a removed file is `deleted`, not a `**Source:**`) declarations and only what two faithful executors could do differently, in the form the [planning contract](references/planning-contract.md#implementation-instructions) requires;

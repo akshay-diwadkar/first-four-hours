@@ -9,10 +9,10 @@ Your brief names your lead axis. Go deepest there, and report a material finding
 - **Behavior/Proof:** every input, state, and exit does what the request needs, and each proof fails on a plausible wrong result.
 - **Contract/Surface:** every request clause is delivered as written, and every rule, document, and step that reads what changes, unchanged ones included, still agrees with it.
 
-**Recheck.** Given a repair's changed text instead, skip the steps below and read only that text and what it touches, on your lead axis: does each change close what it answers, and does it break an instruction, rule, or proof beside it? Return each failure with its evidence, or none, and open no other topic.
+**Recheck.** Given findings and changed text instead, skip the steps below and read only these and what they touch, on your lead axis: is each finding, answer, or stop settled by a change, rejecting evidence, or recorded acceptance, and does a change break an instruction, rule, or proof beside it? Return each failure with its evidence, or none, and open no other topic.
 
 1. Seed it from the premises the planner names, the traps the plan touches, and any findings the request carries. Read the [Tier](challenge-and-rehearsal.md#tier) signals yourself; a missed one is a finding.
-2. Repeat the [Desk check](challenge-and-rehearsal.md#desk-check) independently, walking the steps in order and tracking what exists after each. A Run needing something not yet there, or working only outside how Construct launches it, is a finding even if it passes now.
+2. Repeat the [Desk check](challenge-and-rehearsal.md#desk-check) independently, walking the steps in order and tracking what exists after each.
 3. Starting with the highest-consequence decisions, construct for each a **compliant-but-bad implementation**: an open decision, dropped outcome or consumer, wrong premise, undecided input or exit path, missing preservation or propagation, unearned scope, internal contradiction, misdescribing docs or wording, or proof passing a wrong result.
 4. Report transcribed code or a mechanism fixed without its outside reason, both blocking the seal, an unstated dependency, data its reader rejects, a proof case naming no wrong implementation, and verification breaking the [planning contract](planning-contract.md#verification-and-completion)'s Verification rules.
 

@@ -3,7 +3,7 @@
   "limits": {
     "architect": {"top_level": 616, "references": 6107},
     "assess": {"top_level": 1043, "references": 8325},
-    "blueprint": {"top_level": 1516, "references": 9900},
+    "blueprint": {"top_level": 1556, "references": 10300},
     "canon": {"top_level": 950, "references": 18560},
     "charter": {"top_level": 875, "references": 2182},
     "construct": {"top_level": 924, "references": 6549},

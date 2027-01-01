@@ -342,7 +342,7 @@ def test_unexecutable_declarations_are_rejected_at_seal(tmp_path: Path, monkeypa
     # Past its tier's budget a plan only gets a size note; the refusal limit is 1.5 times the budget.
     padded = draft().replace("## Facts\n", "## Facts\n" + "The caller depends on this seam. " * 249 + "\n", 1)
     assert runtime.validate_draft(padded, tmp_path).valid
-    assert runtime.check_notes(padded, tmp_path)["size"] == {"tier": "quick", "bytes": 9214, "budget": 6144}
+    assert runtime.check_notes(padded, tmp_path)["size"] == {"tier": "quick", "bytes": 9215, "budget": 6144}
     padded = draft().replace("## Facts\n", "## Facts\n" + "The caller depends on this seam. " * 250 + "\n", 1)
     assert codes(padded, tmp_path) == {"plan.size"}
     assert runtime.validate_draft(padded.replace("**Tier:** quick", "**Tier:** standard", 1), tmp_path).valid

@@ -51,7 +51,7 @@ Six skills produce work that `/blueprint` can plan from, and you decide whether 
 `/blueprint` brings in other help within its own run, not as separate stages:
 
 - It asks [`/ideate`](../skills/ideate.md) for options only when no viable solution is apparent or the evidence cannot rank the directions. You make the final selection unless you already chose or delegated it.
-- `/blueprint` attacks its own draft before sealing, at a depth set by the plan's risk. A Standard plan gets one separate fresh-context challenger instead when one can launch, and its own attack otherwise; a Critical plan gets one too, and without one `/blueprint` does not seal that plan.
+- `/blueprint` attacks its own draft before sealing, at a depth set by the plan's risk. A Standard plan gets two separate fresh-context challengers instead, with its own attack taking the place of one that does not launch or returns no review; a Critical plan gets both too, and without both `/blueprint` does not seal that plan. After one repair, both read only the changed text, and what fails is cut, never rewritten.
 
 ## Reason checkpoints
 

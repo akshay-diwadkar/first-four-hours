@@ -109,7 +109,7 @@ The Trace is an index, not a restatement. `/blueprint` numbered your request's t
 
 ## What the seal adds, and what it does not
 
-Line 1 of the file is an HTML comment naming the contract version. Sealing appends two generated receipts as the last two lines: `blueprint-proof` records the hash of every cited source and every existing target, and `blueprint-validation` binds the plan's text to that proof. A sealed plan never changes. If the request changes, `/blueprint` writes a new plan in a fresh folder.
+Line 1 of the file is an HTML comment naming the contract version. Sealing appends two generated receipts as the last two lines: `blueprint-proof` records the hash of every cited source and every existing target, and `blueprint-validation` binds the plan's text to that proof. The build never changes a sealed plan. If you change the request before the build starts, `/blueprint` amends the plan and seals it again.
 
 The seal proves shape and binding: the sections are in order, each target exists or is absent as declared, and the cited files are the ones the planner read. It does not prove the plan is good. That was the challengers' job. Before sealing, two separate fresh-context agents read the draft the way a faithful executor with no design authority would follow it. In this plan one of them noticed that step 2 never mentioned `/search/suggest`, which shares the search handler: a faithful executor would have limited it without anyone deciding to. The planner made it explicit in the Goal and the Trace, both read that change, and only then was the plan sealed.
 

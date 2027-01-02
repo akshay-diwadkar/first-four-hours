@@ -124,6 +124,14 @@ LAST = ("(() => { const w = " + STRIP_W + ", s = w.querySelector(':scope > .seg'
         ".filter(a => a.left < q.right && q.left < a.right && a.top < q.bottom && q.top < a.bottom).length;"
         " return {on: b.classList.contains('on'), inside: q.left >= t.left - 0.5 && q.right <= t.right + 0.5 && q.top >= t.top - 0.5 && q.bottom <= t.bottom + 0.5, meets, cr: w.classList.contains('cr')}; })()")
 SETTLED = "document.getAnimations().every(a => a.playState === 'finished')"
+# True once, for 10 animation frames in a row, nothing has scrolled and the first screen's side panel cue fits its scroll position, as cueSide tests it.
+STILL = ("new Promise(done => { let last, frames = 0, over = false; const end = setTimeout(() => { over = true; done(false); }, 5000);"
+         " const tick = () => { if (over) return; const now = [...document.querySelectorAll('*')].map(e => e.scrollLeft + ',' + e.scrollTop).join(';');"
+         " const s = document.querySelector('.overlay #side'), cued = !s || s.classList.contains('more') === (s.scrollHeight - s.clientHeight - s.scrollTop > 1);"
+         " frames = cued && now === last ? frames + 1 : 0; last = now;"
+         " if (frames < 10) { requestAnimationFrame(tick); return; } clearTimeout(end); done(true); }; requestAnimationFrame(tick); })")
+# Holds each scroll event of the side panel back from the hub for 500 ms, to widen the race --repeat runs.
+LATE = "(() => { const s = document.querySelector('.overlay #side'), heard = s.onscroll; s.onscroll = e => setTimeout(() => heard.call(s, e), 500); })()"
 ROW = ("(() => { const t = document.querySelector('#main .toolbar'), k = t.querySelector('[data-mark]'), m = document.querySelector('#main'), ws = [...t.querySelectorAll(':scope > .segw')], tr = t.getBoundingClientRect();"
        " const kids = [...t.children].filter(e => getComputedStyle(e).display !== 'none'), seg = w => w.querySelector(':scope > .seg');"
        " return {label: k ? k.textContent.trim() : null, height: tr.height, tallest: Math.max(...kids.map(e => e.getBoundingClientRect().height)), mark: k ? k.getBoundingClientRect().right : null, right: tr.right,"
@@ -603,10 +611,23 @@ def _size(session: Session, width: int, height: int) -> None:
     session.pump(0.5)
 
 
-def _tap(session: Session, selector: str) -> None:
-    """Scroll selector into view and click it with the real mouse."""
-    x, y = session.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); e.scrollIntoView({{block: 'nearest', behavior: 'instant'}});"
-                            " const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+def _still(session: Session) -> None:
+    """Wait for the page to come to rest."""
+    if session.evaluate(STILL) is not True:
+        raise ExerciseError("setup: the page did not come to rest within 5 s")
+
+
+def _tap(session: Session, selector: str, pause: float = 0) -> None:
+    """Scroll selector into view, wait for the page to rest, and click it with the real mouse; across a pause, its place must hold."""
+    element = f"document.querySelector({json.dumps(selector)})"
+    place = f"(() => {{ const r = {element}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+    session.evaluate(f"{element}.scrollIntoView({{block: 'nearest', behavior: 'instant'}})")
+    _still(session)
+    x, y = session.evaluate(place)
+    if pause:
+        session.pump(pause)
+        now = session.evaluate(place)
+        _expect("full-size", math.dist((x, y), now) <= 0.5, f"{selector} moved from {[x, y]} to {now} before the click")
     _mouse(session, "mouseMoved", x, y)
     _mouse(session, "mousePressed", x, y, buttons=1, clicks=1)
     _mouse(session, "mouseReleased", x, y, clicks=1)
@@ -664,6 +685,39 @@ def _at_end(seen: Any) -> bool:
     return _long(seen) and abs(seen["boxes"][0]["bottom"] - 30) <= 0.5
 
 
+def _tall_reopened(session: Session, pause: float = 0) -> Any:
+    """Open the 1440x1600 page at 1440x900, resize, close with Esc, and reopen it; return the page behind as it was at the first opening."""
+    _size(session, 1440, 900)
+    _click(session, '[data-cdev="2"]')
+    _tap(session, "[data-zoom]")
+    opened = session.evaluate(BEHIND)
+    seen = _shown(session)
+    _expect("full-size", _whole(seen) and abs(seen["boxes"][0]["width"] / 1440 - 0.525) <= 0.005, f"a 1440x1600 page at 1440x900: {seen}")
+    _size(session, 1366, 768)
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page resized to 1366x768: {seen}")
+    _escape(session)
+    _tap(session, "[data-zoom]", pause)
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page opened at 1366x768: {seen}")
+    return opened
+
+
+def _note_keys(session: Session, pause: float = 0) -> None:
+    """N reaches an opened first screen's note, Esc leaves it, and P changes nothing."""
+    _letter(session, "n")
+    saw = _focused(session, "#side [data-note]")
+    _expect("screen-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a first screen, focus is {saw}")
+    _escape(session)
+    _still(session)
+    page = "document.querySelector('#main').innerHTML + document.querySelector('#layer').innerHTML"
+    still = (session.evaluate(page), _stored(session))
+    if pause:
+        session.pump(pause)
+    _letter(session, "p")
+    _expect("screen-keys", (session.evaluate(page), _stored(session)) == still, f"key p changed the page or the stored state, now {_stored(session)}")
+
+
 def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
     """Full size shows a picture whole and centred, or at its width and scrolling to both ends, 30px clear, and only Esc is the hub's."""
     sizes = ((1440, 900), (1366, 768))
@@ -677,19 +731,7 @@ def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
         _expect("full-size", _whole(seen), f"a 1440x900 page at {width}x{height}: {seen}")
     _escape(session)
 
-    _size(session, 1440, 900)
-    _click(session, '[data-cdev="2"]')
-    _tap(session, "[data-zoom]")
-    opened = session.evaluate(BEHIND)
-    seen = _shown(session)
-    _expect("full-size", _whole(seen) and abs(seen["boxes"][0]["width"] / 1440 - 0.525) <= 0.005, f"a 1440x1600 page at 1440x900: {seen}")
-    _size(session, 1366, 768)
-    seen = _shown(session)
-    _expect("full-size", _at_top(seen), f"a 1440x1600 page resized to 1366x768: {seen}")
-    _escape(session)
-    _tap(session, "[data-zoom]")
-    seen = _shown(session)
-    _expect("full-size", _at_top(seen), f"a 1440x1600 page opened at 1366x768: {seen}")
+    opened = _tall_reopened(session)
     behind = session.evaluate(BEHIND)
     _key(session, "End", "End", 35)
     seen = _reaches(session, END)
@@ -863,14 +905,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _digit(session, "3")
     pressed = _pressed(session, '#side [data-r="mixed"]')
     _expect("screen-keys", pressed == "true", f"Mixed aria-pressed {pressed!r} after key 3")
-    _letter(session, "n")
-    saw = _focused(session, "#side [data-note]")
-    _expect("screen-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a first screen, focus is {saw}")
-    _escape(session)
-    page = "document.querySelector('#main').innerHTML + document.querySelector('#layer').innerHTML"
-    still = (session.evaluate(page), _stored(session))
-    _letter(session, "p")
-    _expect("screen-keys", (session.evaluate(page), _stored(session)) == still, f"key p changed the page or the stored state, now {_stored(session)}")
+    _note_keys(session)
     _expect("screen-keys", _count(session, "[data-pick], [data-cr], [data-co]") == 0, f"{_count(session, '[data-pick], [data-cr], [data-co]')} picking controls or character questions remain")
     live = session.evaluate("(() => { const f = document.querySelector('.overlay .frame'), r = f.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === f.querySelector('iframe'); })()")
     _expect("screen-keys", live is True, "the centre of the opened first screen is not its live page")
@@ -1220,22 +1255,65 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     ran.append("change-focus")
 
 
+def _installed(temp: Path) -> tuple[Path, Path]:
+    """Install the exercise hub into a new project under temp, and return the project and the hub's page."""
+    project = temp / "project"
+    project.mkdir()
+    content = temp / "content.json"
+    pdf = temp / "console.pdf"
+    pdf.write_bytes(PDF)
+    tall = temp / "tall.svg"
+    tall.write_text(TALL, encoding="utf-8")
+    content.write_text(json.dumps(_content(pdf, tall)), encoding="utf-8")
+    _hub(project, "exercise")
+    made = _hub(project, "exercise", "--input", f"content={content}")
+    hub = project.resolve() / ".first-four-hours" / "canon" / "exercise" / "index.html"
+    if not hub.is_file():
+        raise ExerciseError(f"installed: no hub at {hub}: {made.get('result')}")
+    return project, hub
+
+
+def _fresh(session: Session, stage: str) -> None:
+    """Reload the hub at 1440x900 with nothing stored, and open a stage by page script."""
+    _size(session, 1440, 900)
+    session.evaluate("localStorage.clear()")
+    session.reload()
+    _click(session, f'#rail [data-go="{stage}"]')
+
+
+def repeat(browser: str, rounds: int) -> int:
+    """Run the two steps that once raced the page's own scrolling, with each race widened, and stop at the first failure."""
+    with tempfile.TemporaryDirectory(prefix="canon-hub-", ignore_cleanup_errors=True) as temporary:
+        temp = Path(temporary)
+        hub = _installed(temp)[1]
+        downloads = temp / "downloads"
+        downloads.mkdir()
+        session = Session(browser, temp / "profile", downloads)
+        try:
+            session.connect()
+            session.navigate(hub.as_uri())
+            for number in range(1, rounds + 1):
+                try:
+                    _fresh(session, "canon")
+                    _tall_reopened(session, pause=0.5)
+                    _fresh(session, "roughs")
+                    _click(session, '[data-open="0"]')
+                    session.evaluate(LATE)
+                    _note_keys(session, pause=0.8)
+                except Exception as exc:
+                    raise ExerciseError(f"round {number}: {exc}") from exc
+        finally:
+            session.close()
+    return rounds
+
+
 def exercise(browser: str, shots: Path | None = None) -> int:
     ran: list[str] = []
     if shots is not None:
         shots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="canon-hub-", ignore_cleanup_errors=True) as temporary:
         temp = Path(temporary)
-        project = temp / "project"
-        project.mkdir()
-        content = temp / "content.json"
-        pdf = temp / "console.pdf"
-        pdf.write_bytes(PDF)
-        tall = temp / "tall.svg"
-        tall.write_text(TALL, encoding="utf-8")
-        content.write_text(json.dumps(_content(pdf, tall)), encoding="utf-8")
-        _hub(project, "exercise")
-        made = _hub(project, "exercise", "--input", f"content={content}")
+        project, hub = _installed(temp)
         changes: dict[str, Path] = {}
         for slug, kind, extra in CHANGES:
             _hub(project, slug)
@@ -1246,9 +1324,6 @@ def exercise(browser: str, shots: Path | None = None) -> int:
         def revise(slug: str, kind: str, **fields: Any) -> None:
             _install(project, temp, slug, _change(kind, **fields))
 
-        hub = project.resolve() / ".first-four-hours" / "canon" / "exercise" / "index.html"
-        if not hub.is_file():
-            raise ExerciseError(f"installed: no hub at {hub}: {made.get('result')}")
         ran.append("installed")
         downloads = temp / "downloads"
         downloads.mkdir()
@@ -1263,15 +1338,25 @@ def exercise(browser: str, shots: Path | None = None) -> int:
     return len(ran)
 
 
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", help="path to a Chrome, Edge, or other Chromium-based browser")
-    parser.add_argument("--shots", type=Path, help="folder to write the rule-focus screenshots into, created when absent")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--shots", type=Path, help="folder to write the rule-focus screenshots into, created when absent")
+    only.add_argument("--repeat", type=_positive, metavar="N", help="run only the two steps that race the page's scrolling, N rounds, with each race widened")
     arguments = parser.parse_args(sys.argv[1:])
     try:
-        count = exercise(find_browser(arguments.browser), arguments.shots)
+        browser = find_browser(arguments.browser)
+        passed = f"{exercise(browser, arguments.shots)} checks" if arguments.repeat is None else f"{repeat(browser, arguments.repeat)} rounds"
     except Exception as exc:
         print(f"Canon hub exercise failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Canon hub exercise passed: {count} checks.")
+    print(f"Canon hub exercise passed: {passed}.")
     return 0

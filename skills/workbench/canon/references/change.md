@@ -21,4 +21,4 @@ A new personality reruns [Direction](direction.md) from intake. On approval, rep
 
 ## Out of date
 
-After any logged change, re-judge in surface mode, as [Judge](judge.md) requires, each governed surface the change affects, or every governed surface after a redirection. Tell the user which surfaces now drift, with their findings: those are out of date. Fixing one is new `blueprint` work, never part of the change, and nothing records the list.
+After any logged change, re-judge in surface mode, as [Judge](judge.md) requires, each governed surface the change affects, or every governed surface after a redirection. Tell the user which surfaces now drift, with their findings: those are out of date. Fixing one is new `blueprint` work, never part of the change, and nothing records the list. Also tell the user plainly which motion the verdicts list as unchecked.

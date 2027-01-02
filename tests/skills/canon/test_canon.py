@@ -694,6 +694,58 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         ["unrendered must be a non-empty list of viewing contexts"],
     )
 
+    play = tmp_path / "play"
+    play_folder = play / ".canon" / "shop"
+    (play_folder / "samples").mkdir(parents=True)
+    (play_folder / "samples" / "home.png").write_bytes(b"png")
+    subprocess.run(["git", "init", "-q", str(play)], check=True)
+    play_canon = play_folder / "canon.md"
+    _logged(
+        play,
+        play_canon,
+        _canon().replace(
+            motion_rule,
+            "- Signature interaction: the hero tilts with the pointer. Its motion stays Unchecked. "
+            "Rejected: a still hero. Reason: Motion reason.\n"
+            "- Panels fade out. Rejected: a snap. Reason: Motion reason.\n",
+        ),
+    )
+
+    def playful(name: str, verdict: str = "pass", **extra: Any) -> Path:
+        findings = [finding("canon", "System > Colour #1")] if verdict == "drift" else []
+        return _verdict(tmp_path / name, {"mode": "surface", "siblings": [], "results": [result(verdict, findings)], **extra})
+
+    unlisted = (
+        "unchecked must list each System > Motion entry whose motion the canon says is unchecked "
+        "and a judged surface carries, or be []"
+    )
+    for verdict in ("pass", "drift"):
+        _assert_blocked(_run(play, "verdict", verdict=playful(f"unlisted-{verdict}.json", verdict), canon=play_canon), [unlisted])
+    for listed in (["System > Motion #1"], []):
+        code, envelope = _run(play, "verdict", verdict=playful("listed.json", unchecked=listed), canon=play_canon)
+        assert code == 0 and envelope["status"] == "complete", envelope
+        assert envelope["result"]["verdict"] == "pass" and envelope["result"]["unchecked"] == listed, envelope
+    wrong = [
+        "System > Motion #3",
+        "System > Motion #1",
+        "System > Motion #1",
+        "System > Motion #01",
+        "System > Colour #1",
+        5,
+    ]
+    not_motion = 'must name a System > Motion entry of the canon, as "System > Motion #2"'
+    _assert_blocked(
+        _run(play, "verdict", verdict=playful("wrong.json", unchecked=wrong), canon=play_canon),
+        [*(f"unchecked {k} {not_motion}" for k in (1, 4, 5, 6)), "unchecked 3 repeats unchecked 2"],
+    )
+    text_list = playful("text.json", unchecked="System > Motion #1")
+    _assert_blocked(_run(play, "verdict", verdict=text_list, canon=play_canon), [unlisted])
+    accepted = playful("accepted.json", unchecked=["System > Motion #1"])
+    code, envelope = _run(play, "seal", verdict=accepted, canon=play_canon, slug="home")
+    assert code == 0 and envelope["status"] == "complete", envelope
+    played = json.loads(Path(envelope["result"]["path"]).read_text(encoding="utf-8"))
+    assert played["unchecked"] == ["System > Motion #1"] and played["verdict"] == "pass", played
+
     filled = "linear(0 0%, 0.2 30%, 0.4 60%, 0.5 60%, 0.5 70%, 1 100%)"
     first = capture("first.png", motion=motion(duration_ms=300))
     motions = _verdict(
@@ -932,6 +984,8 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     code, envelope = _run(project, "verdict", verdict=fork)
     assert code == 0 and envelope["result"]["verdict"] == "drift", envelope
     _assert_blocked(_run(project, "seal", verdict=fork, canon=canon, slug="fork"), ["only a surface verdict is sealed"])
+    listing_fork = _verdict(tmp_path / "listing-fork.json", {**json.loads(fork.read_text(encoding="utf-8")), "unchecked": []})
+    _assert_blocked(_run(project, "verdict", verdict=listing_fork), ["unknown field: unchecked"])
     assert not (project / ".first-four-hours").exists()
 
     def entry(subject: Path, verdict: str, findings: list[dict[str, str]]) -> dict[str, Any]:
@@ -1096,6 +1150,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     assert written["results"][1]["canon_findings"] == [raised("Viewing contexts #1")]
     assert written["results"][0]["canon_findings"] == []
     assert written["unrendered"] == []
+    assert written["unchecked"] == []
 
     hubbed = tmp_path / "hubbed"
     subprocess.run(["git", "init", "-q", str(hubbed)], check=True)

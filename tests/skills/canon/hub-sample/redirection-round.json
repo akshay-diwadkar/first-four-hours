@@ -55,7 +55,7 @@
         "medium": "Documentation",
         "url": "https://example.com/three",
         "screens": [
-          "shots/screen.svg",
+          "shots/long.svg",
           "shots/screen.svg"
         ]
       }

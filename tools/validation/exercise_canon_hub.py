@@ -22,6 +22,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -32,7 +33,7 @@ from exercise_paper_runtime import ExerciseError, Session, find_browser
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "workbench" / "canon" / "scripts" / "cli.py"
 SAMPLE = ROOT / "tests" / "skills" / "canon" / "hub-sample"
-CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "screen-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "screen-panel", "clear-undo", "switch-strip", "change-labels", "change-fold", "change-wrap", "change-focus")
+CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "screen-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "screen-panel", "clear-undo", "switch-strip", "full-size", "selection", "change-labels", "change-fold", "change-wrap", "change-focus")
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
@@ -80,7 +81,10 @@ CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
         "before": [{**_render(CAPTURE), "states": [{"name": "pricingplanshoverstate" * 12, "file": str(SAMPLE / "shots" / "screen.svg")}]}],
         "after": [_render(CAPTURE)],
     }),
+    ("tall", "Amendment", {"after": [{**_render("after-desktop"), "height": 3600, "look": str(SAMPLE / "shots" / "long.svg")}]}),
 )
+TALL = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1600" width="1440" height="1600"><rect width="1440" height="1600" fill="#efe9dc"/>'
+        '<rect x="80" y="60" width="1280" height="120" fill="#5b7f95"/><rect x="80" y="1420" width="1280" height="120" fill="#a8603f"/></svg>')
 KEY = "'canon-hub:' + location.pathname + ':round-1'"
 FOLD = ("(() => { const p = document.querySelector('.pair'); if (!p) return null; const frames = [...document.querySelectorAll('.pair .frame')].map(f => f.getBoundingClientRect());"
         " return {bottom: p.closest('.stage-view').getBoundingClientRect().bottom + document.querySelector('#main').scrollTop, inner: innerHeight,"
@@ -135,6 +139,24 @@ BARS = ("(() => { const q = e => { const r = e.getBoundingClientRect(); return {
         " ({kind: ['cdev', 'cst', 'cmp'].filter(k => w.querySelector('[data-' + k + ']')).join('+'), rect: q(w)}))}));"
         " const b = document.querySelector('[data-cmp=replaces]'); return {bars, rep: b ? q(b) : null}; })()")
 LONG_FROM = "Your final choice \u00b7 " + "x" * 70 + "\u00a0\u00b7\u00a0"
+EDGE = ("(() => { const t = document.querySelector('.focus.read .stage-view > .toolbar'), w = t.querySelector(':scope > .segw');"
+        " return {states: !!t.querySelector('[data-cst]'), gap: t.getBoundingClientRect().right - w.getBoundingClientRect().right}; })()")
+FULL = ("(() => { const d = document.querySelector('.lightbox'); if (!d) return null; const imgs = [...d.querySelectorAll('img')];"
+        " if (!imgs.length || !imgs.every(i => i.complete && i.naturalWidth)) return null;"
+        " return {boxes: imgs.map(i => { const r = i.getBoundingClientRect(); return {left: r.left, top: r.top, right: d.clientWidth - r.right, bottom: innerHeight - r.bottom,"
+        " width: r.width, height: r.height, column: i.parentElement.getBoundingClientRect().width, natural: [i.naturalWidth, i.naturalHeight]}; }),"
+        " room: d.clientWidth - 60, scroll: d.scrollHeight - d.clientHeight, sideways: d.scrollWidth - d.clientWidth, at: d.scrollTop, focused: document.activeElement === d}; })()")
+END = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.scrollTop > 0 && d.scrollTop >= d.scrollHeight - d.clientHeight - 1; })()"
+HOME = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.scrollTop === 0; })()"
+BEHIND = "(() => { const m = document.querySelector('#main'); return [m.innerHTML, m.scrollTop, document.documentElement.scrollTop]; })()"
+ZOOMED = "!document.querySelector('.lightbox') && document.activeElement.matches('[data-zoom]')"
+TRAY_LINE = ("(() => { const t = document.querySelector('#tray-text'); t.focus(); t.select(); t.scrollTop = 0;"
+             " const s = getComputedStyle(t), r = t.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.font = s.font;"
+             " return {x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop),"
+             " width: Math.min(c.measureText(t.value.split('\\n')[0]).width, t.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)), height: parseFloat(s.lineHeight)}; })()")
+LEDE_LINE = ("(() => { document.activeElement.blur(); document.querySelector('#main').scrollTo({top: 0, behavior: 'instant'});"
+             " const p = document.querySelector('#main .view-h .lede'), g = document.createRange(); g.selectNodeContents(p.firstChild);"
+             " getSelection().removeAllRanges(); getSelection().addRange(g); const r = g.getClientRects()[0]; return {x: r.left, y: r.top, width: r.width, height: r.height}; })()")
 FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
          " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
          " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, shadow: o.boxShadow,"
@@ -168,14 +190,18 @@ RING_CONTROLS = ("inset", "top", "bottom", "left", "right", "gap", "corner")
 SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
 
 
-def _content(pdf: Path) -> dict[str, Any]:
+def _content(pdf: Path, tall: Path) -> dict[str, Any]:
     screen, long = {"thesis": "A page."}, {"thesis": "A page whose idea takes many lines to say. " * 30}
+    renders = [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")]
+    renders[2] = {**renders[2], "height": 1600, "look": str(tall)}
     return {
         "product": "Exercise",
         "round": {
             "n": 1, "kind": "Direction", "date": "2026-12-30", "status": "open",
             "brief": [{"heading": "Product", "text": ["A product."]}, {"heading": "Limits", "text": ["None."]}],
-            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
+            "references": [{"name": name, "maker": "Maker", "medium": "Website", "url": "https://example.com/", "screens": [str(SAMPLE / "shots" / shot)]}
+                           for name, shot in (("Long", "long.svg"), ("Short", "screen.svg"))],
+            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": renders + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
                       "replaces": {"name": "Ledger", "date": "2026-12-12", "renders": [{**_render("old-desktop"), "states": [HOVER]}]}},
             "roughs": [
                 {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **long},
@@ -221,8 +247,8 @@ def _hub(project: Path, slug: str, *extra: str) -> dict[str, Any]:
     return envelope
 
 
-def _key(session: Session, key: str, code: str, virtual: int, text: str | None = None) -> None:
-    base: dict[str, Any] = {"key": key, "code": code, "windowsVirtualKeyCode": virtual}
+def _key(session: Session, key: str, code: str, virtual: int, text: str | None = None, modifiers: int = 0) -> None:
+    base: dict[str, Any] = {"key": key, "code": code, "windowsVirtualKeyCode": virtual, "modifiers": modifiers}
     session.call("Input.dispatchKeyEvent", {"type": "keyDown", **base, **({"text": text} if text else {})})
     session.call("Input.dispatchKeyEvent", {"type": "keyUp", **base})
 
@@ -572,6 +598,196 @@ def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> No
             session.wait_until(SETTLED, 5)
 
 
+def _size(session: Session, width: int, height: int) -> None:
+    session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+    session.pump(0.5)
+
+
+def _tap(session: Session, selector: str) -> None:
+    """Scroll selector into view and click it with the real mouse."""
+    x, y = session.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); e.scrollIntoView({{block: 'nearest', behavior: 'instant'}});"
+                            " const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    _mouse(session, "mouseMoved", x, y)
+    _mouse(session, "mousePressed", x, y, buttons=1, clicks=1)
+    _mouse(session, "mouseReleased", x, y, clicks=1)
+
+
+def _shown(session: Session) -> Any:
+    """Read Full size once its pictures have loaded and its fade has ended, or None."""
+    try:
+        session.wait_until(f"{FULL} !== null && {SETTLED}", 5)
+    except ExerciseError:
+        return None
+    return session.evaluate(FULL)
+
+
+def _reaches(session: Session, there: str) -> Any:
+    """Read Full size once it has scrolled to there, or as it is when it never does."""
+    try:
+        session.wait_until(there, 5)
+    except ExerciseError:
+        pass
+    return _shown(session)
+
+
+def _clear(*gaps: float) -> bool:
+    return all(gap >= 29.5 for gap in gaps)
+
+
+def _shape(box: dict[str, Any]) -> bool:
+    return bool(abs(box["height"] - box["width"] * box["natural"][1] / box["natural"][0]) <= 1)
+
+
+def _whole(seen: Any) -> bool:
+    """Report whether one picture is shown whole: centred, 30px clear, undistorted, with nothing to scroll."""
+    if not isinstance(seen, dict) or len(seen["boxes"]) != 1:
+        return False
+    box = seen["boxes"][0]
+    return (seen["scroll"] <= 0 and seen["sideways"] <= 0 and _clear(box["left"], box["top"], box["right"], box["bottom"])
+            and abs(box["left"] - box["right"]) <= 1 and abs(box["top"] - box["bottom"]) <= 1 and _shape(box))
+
+
+def _long(seen: Any) -> bool:
+    """Report whether one picture keeps its width, 30px clear at its sides, and scrolls."""
+    if not isinstance(seen, dict) or len(seen["boxes"]) != 1:
+        return False
+    box = seen["boxes"][0]
+    return (seen["scroll"] > 0 and seen["sideways"] <= 0 and abs(box["width"] - min(box["natural"][0], seen["room"])) <= 0.5
+            and _clear(box["left"], box["right"]) and _shape(box))
+
+
+def _at_top(seen: Any) -> bool:
+    return _long(seen) and seen["at"] == 0 and abs(seen["boxes"][0]["top"] - 30) <= 0.5
+
+
+def _at_end(seen: Any) -> bool:
+    return _long(seen) and abs(seen["boxes"][0]["bottom"] - 30) <= 0.5
+
+
+def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
+    """Full size shows a picture whole and centred, or at its width and scrolling to both ends, 30px clear, and only Esc is the hub's."""
+    sizes = ((1440, 900), (1366, 768))
+    _size(session, 1440, 900)
+    session.navigate(hub.as_uri())
+    _click(session, '#rail [data-go="canon"]')
+    _tap(session, "[data-zoom]")
+    for width, height in sizes:
+        _size(session, width, height)
+        seen = _shown(session)
+        _expect("full-size", _whole(seen), f"a 1440x900 page at {width}x{height}: {seen}")
+    _escape(session)
+
+    _size(session, 1440, 900)
+    _click(session, '[data-cdev="2"]')
+    _tap(session, "[data-zoom]")
+    opened = session.evaluate(BEHIND)
+    seen = _shown(session)
+    _expect("full-size", _whole(seen) and abs(seen["boxes"][0]["width"] / 1440 - 0.525) <= 0.005, f"a 1440x1600 page at 1440x900: {seen}")
+    _size(session, 1366, 768)
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page resized to 1366x768: {seen}")
+    _escape(session)
+    _tap(session, "[data-zoom]")
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page opened at 1366x768: {seen}")
+    behind = session.evaluate(BEHIND)
+    _key(session, "End", "End", 35)
+    seen = _reaches(session, END)
+    _expect("full-size", _at_end(seen), f"after End: {seen}")
+    _key(session, "Home", "Home", 36)
+    seen = _reaches(session, HOME)
+    _expect("full-size", _at_top(seen), f"after Home: {seen}")
+    session.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 683, "y": 384, "deltaX": 0, "deltaY": 4000})
+    seen = _reaches(session, END)
+    _expect("full-size", _at_end(seen), f"after the wheel: {seen}")
+    _expect("full-size", session.evaluate(BEHIND) == behind, "End, Home, or the wheel moved or changed the page behind Full size")
+    _size(session, 1440, 900)
+    seen = _shown(session)
+    _expect("full-size", _whole(seen), f"a 1440x1600 page back at 1440x900: {seen}")
+    for name, modifiers in (("Tab", 0), ("Shift+Tab", 8)):
+        _key(session, "Tab", "Tab", 9, modifiers=modifiers)
+        seen = _shown(session)
+        _expect("full-size", isinstance(seen, dict) and seen["focused"] is True, f"after {name}: {seen}")
+    _escape(session)
+    left = (session.evaluate(ZOOMED), session.evaluate(BEHIND)[0] == opened[0])
+    _expect("full-size", left == (True, True), f"after Esc: closed with focus on Full size, stage as it was read {left}")
+
+    # References' own keys stay quiet while its Full size is open.
+    _click(session, '#rail [data-go="references"]')
+    _tap(session, "[data-zoom]")
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a long reference at 1440x900: {seen}")
+    behind = session.evaluate(BEHIND)
+    _key(session, "ArrowDown", "ArrowDown", 40)
+    seen = _reaches(session, "document.querySelector('.lightbox').scrollTop > 0")
+    _expect("full-size", isinstance(seen, dict) and seen["at"] > 0, f"after ArrowDown on a long reference: {seen}")
+    _key(session, "ArrowRight", "ArrowRight", 39)
+    session.pump(0.3)
+    got = session.evaluate("[!!document.querySelector('.lightbox'), document.querySelector('.thumb.on').dataset.ref]")
+    _expect("full-size", got == [True, "0"] and session.evaluate(BEHIND) == behind, f"after ArrowRight the view is open and the reference selected read {got}")
+    _escape(session)
+
+    for slug, scrolls in (("tall", True), ("amendment", False)):
+        for width, height in sizes:
+            _size(session, width, height)
+            session.navigate(changes[slug].as_uri())
+            _tap(session, "[data-zoom]")
+            seen = _shown(session)
+            holds = isinstance(seen, dict) and len(seen["boxes"]) == 2
+            if holds:
+                before, after = seen["boxes"]
+                holds = (abs(before["top"] - after["top"]) <= 0.5 and _clear(before["left"], before["top"], after["right"], after["top"])
+                         and seen["sideways"] <= 0 and _shape(before) and _shape(after))
+                if scrolls:
+                    holds = holds and seen["scroll"] > 0 and seen["at"] == 0 and all(abs(box["width"] - box["column"]) <= 0.5 for box in (before, after))
+                else:
+                    holds = holds and seen["scroll"] <= 0 and _clear(before["bottom"], after["bottom"])
+            _expect("full-size", holds, f"the {slug} pair at {width}x{height}: {seen}")
+            if scrolls:
+                _key(session, "End", "End", 35)
+                seen = _reaches(session, END)
+                _expect("full-size", isinstance(seen, dict) and abs(seen["boxes"][1]["bottom"] - 30) <= 0.5, f"the {slug} pair's end at {width}x{height}: {seen}")
+            _escape(session)
+
+
+def _luminance(colour: tuple[int, ...]) -> float:
+    red, green, blue = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (part / 255 for part in colour))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _selection(session: Session, hub: Path) -> None:
+    """Selected text takes an opaque ground of the theme's --text, read from painted pixels, in a text field and in prose."""
+    _size(session, 1440, 900)
+    session.navigate(hub.as_uri())
+    _click(session, '#rail [data-go="canon"]')
+    for theme in ("dark", "light"):
+        if session.evaluate("document.documentElement.dataset.theme") != theme:
+            _click(session, "#theme-btn")
+        for focused in (True, False):
+            session.call("Emulation.setFocusEmulationEnabled", {"enabled": focused})
+            for name, line in (("the tray preview", TRAY_LINE), ("a stage's lede", LEDE_LINE)):
+                if line == TRAY_LINE and session.evaluate("document.querySelector('#tray-preview').hidden") is True:
+                    _click(session, "#tray-toggle")
+                session.wait_until(SETTLED, 5)  # the tray slides in and the theme fades
+                clip = session.evaluate(line)
+                session.pump(0.6)
+                shot = session.call("Page.captureScreenshot", {"format": "png", "clip": {**clip, "scale": 1}})
+                width, _, channels, rows = decode_png(base64.b64decode(shot["data"]))
+                colours = Counter(tuple(row[x:x + 3]) for row in rows for x in range(0, width * channels, channels))
+                ground = colours.most_common(1)[0][0]
+                text = str(session.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--text').trim()"))
+                wanted = tuple(bytes.fromhex(text.lstrip("#")))
+                levels = [_luminance(colour) for colour in colours]
+                base = _luminance(ground)
+                contrast = max((max(level, base) + 0.05) / (min(level, base) + 0.05) for level in levels)
+                _expect("selection", all(abs(a - b) <= 3 for a, b in zip(ground, wanted)) and contrast >= 4.5,
+                        f"{name} selected on the {theme} theme, focus {'emulated' if focused else 'not emulated'}: ground {ground} for --text {text}, contrast {contrast:.2f}")
+    session.call("Emulation.setFocusEmulationEnabled", {"enabled": False})
+    session.evaluate("getSelection().removeAllRanges()")
+    _click(session, "#theme-btn")
+    _click(session, "#tray-toggle")
+
+
 def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[..., None], shots: Path | None) -> None:
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.navigate(hub.as_uri())
@@ -908,6 +1124,9 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
         last = session.evaluate(LAST)
         holds = isinstance(last, dict) and last["on"] is True and last["inside"] is True and last["meets"] == 0 and last["cr"] is False
         _expect("switch-strip", holds, f"the last page picked at {width}x{height} reads {last}")
+        edge = session.evaluate(EDGE)
+        _expect("switch-strip", isinstance(edge, dict) and edge["states"] is False and abs(edge["gap"]) <= 0.5,
+                f"with no state switch at {width}x{height}, the page switch and its row's right edge read {edge}")
         cap = session.evaluate(CAP)
         holds = (isinstance(cap, dict) and cap["tops"] == 1 and cap["foot"][0] <= cap["foot"][1] + 1 and cap["cut"][0] > cap["cut"][1]
                  and cap["name"] == "S7 a page whose name runs past the caption at both" and cap["prefix"][0] <= cap["prefix"][1]
@@ -923,6 +1142,14 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.pump(0.3)
     ran.append("switch-strip")
+
+    # full-size: margins, whole or scrolling, the keys, and the way back.
+    _full_size(session, hub, changes)
+    ran.append("full-size")
+
+    # selection: selected text reads in both themes.
+    _selection(session, hub)
+    ran.append("selection")
 
     # change-labels: a change round labels its before and after by kind, and lists the art it names.
     wanted = {
@@ -1004,7 +1231,9 @@ def exercise(browser: str, shots: Path | None = None) -> int:
         content = temp / "content.json"
         pdf = temp / "console.pdf"
         pdf.write_bytes(PDF)
-        content.write_text(json.dumps(_content(pdf)), encoding="utf-8")
+        tall = temp / "tall.svg"
+        tall.write_text(TALL, encoding="utf-8")
+        content.write_text(json.dumps(_content(pdf, tall)), encoding="utf-8")
         _hub(project, "exercise")
         made = _hub(project, "exercise", "--input", f"content={content}")
         changes: dict[str, Path] = {}

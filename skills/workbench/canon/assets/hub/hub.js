@@ -162,7 +162,7 @@ function vSurfaces(rd) {
 function afterSurfaces(rd) {
   $$('[data-sv]').forEach(b => b.onclick = () => { S.surf.call = S.surf.call === b.dataset.sv ? null : b.dataset.sv; save(); render(); });
   const t = $('[data-svnote]'); t.oninput = () => { S.surf.note = t.value; save(); tray(); rail(); };
-  $('[data-zoom]').onclick = () => lightbox(`<img src="${url(rd.surfaces.image)}" alt="">`);
+  $('[data-zoom]').onclick = e => lightbox(`<img src="${url(rd.surfaces.image)}" alt="">`, e.currentTarget);
 }
 
 /* ---------- brief ---------- */
@@ -217,7 +217,7 @@ function afterReferences(rd) {
   $$('[data-ref]').forEach(b => b.onclick = () => { U.ref = +b.dataset.ref; U.shot = 0; render(); });
   $$('[data-step]').forEach(b => b.onclick = () => stepRef(+b.dataset.step));
   $$('[data-shot]').forEach(b => b.onclick = () => setShot(+b.dataset.shot));
-  $('[data-zoom]').onclick = () => lightbox(`<img src="${url(refs[U.ref].screens[U.shot])}" alt="">`);
+  $('[data-zoom]').onclick = e => lightbox(`<img src="${url(refs[U.ref].screens[U.shot])}" alt="">`, e.currentTarget);
   wireReact($('#side'), () => S.refs[name] || (S.refs[name] = {}), (r, quiet) => { S.refs[name] = r; save(); quiet ? (tray(), rail(), strip()) : render(); });
 }
 function strip() {
@@ -233,7 +233,7 @@ const art = r => `<div class="art"><iframe src="${url(r.page)}" title="${esc(r.n
 const fitOne = a => { const p = a.parentElement; if (p.clientWidth) a.style.transform = `scale(${p.clientWidth / 1440}, ${p.clientHeight / 900})`; };
 const rob = new ResizeObserver(es => es.forEach(e => { const a = $(':scope > .art', e.target); if (a) fitOne(a); }));
 function fitArt() { $$('.art').forEach(a => { fitOne(a); rob.observe(a.parentElement); }); }
-addEventListener('resize', () => { fitArt(); cueSide(); cueSegs(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
+addEventListener('resize', () => { fitArt(); cueSide(); cueSegs(); $$('.lightbox').forEach(fitFull); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
 /* The list runs oldest first; the wall and the opened screen's arrows run from its last item to its first. */
 function vRoughs(rd) {
   const x = X(), done = rd.roughs.filter(r => has(x.roughs[r.name])).length;
@@ -392,12 +392,12 @@ const stSeg = rs => { const r = rs[Math.min(U.cdev, rs.length - 1)], st = r.stat
 function vCanon(rd) {
   const dr = rd.draft, x = X(), rep = dr.replaces, showRep = rep && U.cmp === 'replaces', r_o = ro();
   const parts = draftParts(dr.text), rs = showRep ? rep.renders : dr.renders, r = pairShot(rd, showRep ? 'replaces' : 'draft');
-  const noted = notes(x.cnotes), sec = U.sec || (parts.secs[0] || {}).h;
+  const noted = notes(x.cnotes), sec = U.sec || (parts.secs[0] || {}).h, states = stSeg(rs);
   return `<section class="view"><div class="view-h"><div><div class="kicker">Draft canon \u00b7 from ${esc(dr.from)}</div><h1>Is this the canon you want?</h1>
   <p class="lede">Read it beside the design it came from${rep ? ', and the canon it would replace' : ''}. Nothing becomes canon until you approve it in chat.</p></div>
   <div class="counter"><b>${parts.secs.length}</b> parts \u00b7 <b data-noted>${noted}</b> noted</div></div>
   <div class="focus read"><div class="stage-view">
-   <div class="toolbar one">${devSeg(rs)}<span class="sp"></span>${stSeg(rs)}</div>${rep ? '<div class="toolbar">' + seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) + '</div>' : ''}
+   <div class="toolbar one">${devSeg(rs)}${states ? '<span class="sp"></span>' + states : ''}</div>${rep ? '<div class="toolbar">' + seg('cmp', [['draft', 'This draft'], ['replaces', 'Canon it replaces']], U.cmp) + '</div>' : ''}
    <div class="frame fit" ${frame(r)}><img src="${url(shotOf(r, U.cstate))}" alt="${esc(showRep ? rep.name : dr.from)}, ${esc(r.id)}"></div>
    <div class="viewer-foot"><span class="cap"><span>${showRep ? 'Approved canon it would replace \u00b7 ' + esc(rep.name) + ', approved ' + esc(day(rep.date)) : 'Your final choice \u00b7 ' + esc(dr.from)}\u00a0\u00b7\u00a0</span><span class="cut">${esc(label(r.id))}</span><span>\u00a0\u00b7 ${r.width}\u00d7${r.height} \u00b7 ${esc(U.cstate)}</span></span><button class="zoom" data-zoom>Full size \u2197</button></div></div>
   <aside class="side reader" id="side"><div><div class="kicker">canon.md \u00b7 as it now reads</div><h2>The draft, in full</h2></div>
@@ -422,7 +422,7 @@ function afterCanon(rd) {
   $$('[data-cx]').forEach(b => b.onclick = () => { const i = +b.dataset.cx, h = parts.secs[i].h; delete S.cnotes[h]; U.sec = h; save(); render(); jump(i); $(`[data-cn="${i}"]`).focus(); });
   $$('[data-ct]').forEach(t => t.oninput = () => { S.cnotes[parts.secs[+t.dataset.ct].h] = t.value; save(); tray(); rail(); $('[data-noted]').textContent = notes(S.cnotes); });
   const ap = $('[data-approve]'); if (ap) ap.onclick = () => { S.approve = !S.approve; save(); render(); };
-  $('[data-zoom]').onclick = () => lightbox(`<img src="${url(shotOf(pairShot(rd, U.cmp === 'replaces' ? 'replaces' : 'draft'), U.cstate))}" alt="">`);
+  $('[data-zoom]').onclick = e => lightbox(`<img src="${url(shotOf(pairShot(rd, U.cmp === 'replaces' ? 'replaces' : 'draft'), U.cstate))}" alt="">`, e.currentTarget);
 }
 
 /* ---------- proposed change ---------- */
@@ -472,7 +472,7 @@ function afterChange(rd) {
   $$('[data-cst]').forEach(q => q.onclick = () => { U.cstate = q.dataset.cst; render(); });
   $$('[data-dec]').forEach(q => q.onclick = () => { S.decision = S.decision === q.dataset.dec ? null : q.dataset.dec; save(); render(); });
   const t = $('[data-cnote]'); t.oninput = () => { S.cnote = t.value; save(); tray(); };
-  $('[data-zoom]').onclick = () => lightbox(`<div class="lb-pair"><div><img src="${url(shotOf(b, U.cstate))}" alt="Before"></div><div><img src="${url(shotOf(a, U.cstate))}" alt="After"></div></div>`);
+  $('[data-zoom]').onclick = e => lightbox(`<div class="lb-pair"><div><img src="${url(shotOf(b, U.cstate))}" alt="Before"></div><div><img src="${url(shotOf(a, U.cstate))}" alt="After"></div></div>`, e.currentTarget);
 }
 
 /* ---------- copy tray ---------- */
@@ -537,7 +537,20 @@ async function copy() {
 $('#tray-copy').onclick = copy;
 
 /* ---------- misc ---------- */
-function lightbox(inner) { const d = document.createElement('div'); d.className = 'lightbox'; d.innerHTML = inner; d.onclick = () => d.remove(); document.body.appendChild(d); }
+/* Full size shows a picture whole, unless it is too tall at its width and whole would be under half its own size: then it keeps its width and scrolls. A pair is decided as one, and nothing is enlarged. */
+function fitFull(d) {
+  const imgs = $$('img', d); if (!imgs.every(i => i.naturalWidth)) return;
+  const wide = d.offsetWidth - 60, tall = d.offsetHeight - 60, col = $('.lb-pair', d) ? (Math.min(d.offsetWidth * .94, wide) - 16) / 2 : wide;
+  const whole = i => Math.min(col / i.naturalWidth, tall / i.naturalHeight, 1);
+  const long = imgs.some(i => whole(i) < .5 && i.naturalHeight * Math.min(col / i.naturalWidth, 1) > tall);
+  imgs.forEach(i => { i.style.width = long ? '' : Math.floor(i.naturalWidth * whole(i)) + 'px'; });
+}
+function lightbox(inner, from) {
+  const d = document.createElement('div'); d.className = 'lightbox'; d.tabIndex = -1; d.innerHTML = inner; d.from = from;
+  d.onclick = e => { if (e.target === d && e.clientX >= d.clientWidth) return; d.remove(); from.focus(); };
+  document.body.appendChild(d); d.focus();
+  $$('img', d).forEach(i => { i.onload = () => fitFull(d); }); fitFull(d);
+}
 $('#keys-btn').onclick = () => $('#keys').hidden = false;
 $('#keys').onclick = () => $('#keys').hidden = true;
 function closeOverlays() {
@@ -547,6 +560,13 @@ function closeOverlays() {
 }
 const sideNote = () => ['[data-note]', '[data-nrnote]'].map(s => $('#side ' + s)).find(Boolean);
 document.addEventListener('keydown', e => {
+  /* With Full size open the keys are the browser's, so they scroll it: Tab stays on it, Esc closes it, and the hub's own keys wait. */
+  const full = $('.lightbox');
+  if (full) {
+    if (e.key === 'Tab') e.preventDefault();
+    else if (e.key === 'Escape') { closeOverlays(); full.from.focus(); }
+    return;
+  }
   if (e.target.matches('textarea,input')) {
     if (e.key === 'Escape') {
       const t = e.target, c = t.matches('[data-bt]') ? $(`[data-bx="${t.dataset.bt}"]`) : t.matches('[data-ct]') ? $(`[data-cx="${t.dataset.ct}"]`) : null;
@@ -601,7 +621,8 @@ const STATES = {
     Object.defineProperty(navigator, 'clipboard', {value: {writeText: () => Promise.reject(new Error('refused'))}, configurable: true});
     copy();
   },
-  fullsize() { if (stage('references')) click('[data-zoom]'); },
+  fullsize() { if (stage('references') || stage('change') || stage('surfaces')) click('[data-zoom]'); },
+  'long-size'() { if (!stage('references')) return; click('[data-ref="2"]'); click('[data-zoom]'); },
   noted() { if (!stage('brief')) return; click('[data-bn]'); type('[data-bt]', 'This is not quite right.'); },
   switched() { if (!stage('brief')) return; click('[data-b="0"] [data-bn="Correct"]'); type('[data-bt="0"]', 'This is not quite right.'); click('[data-b="0"] [data-bn="Add"]'); },
   cleared() { if (!count()) STATES.reacted(); if ($('#tray-preview').hidden) click('#tray-toggle'); click('#tray-clear'); },

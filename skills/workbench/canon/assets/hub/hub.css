@@ -13,6 +13,7 @@ body{background:var(--bg);color:var(--text);font:14.5px/1.5 "Inter",sans-serif;
 -webkit-font-smoothing:antialiased;transition:background .35s var(--ease),color .35s var(--ease);
 display:grid;grid-template-columns:var(--rail) 1fr;grid-template-rows:auto var(--top) 1fr;grid-template-areas:"banner banner" "top top" "rail main";overflow:hidden}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+::selection{background:var(--text);color:var(--bg)}
 kbd{font:600 10.5px/1 "JetBrains Mono",monospace;padding:3px 5px;border-radius:5px;border:1px solid var(--line2);border-bottom-width:2px;color:var(--muted);background:var(--panel2)}
 
 /* top bar */
@@ -129,8 +130,9 @@ textarea.note::placeholder{color:var(--faint)}
 .btn kbd{background:transparent;border-color:currentColor;color:inherit;opacity:.85}
 
 /* lightbox */
-.lightbox{position:fixed;inset:0;background:#000d;z-index:60;display:grid;place-items:center;padding:30px;animation:in .25s}
-.lightbox img{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 30px 80px #000}
+.lightbox{position:fixed;inset:0;background:#000d;z-index:60;display:flex;padding:30px;overflow:auto;overscroll-behavior:contain;outline:0;animation:in .25s}
+.lightbox>*{flex:none;margin:auto}
+.lightbox img{display:block;max-width:100%;border-radius:8px;box-shadow:0 30px 80px #000}
 
 /* brief */
 .brief{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
@@ -243,7 +245,7 @@ main.readonly :disabled{cursor:not-allowed}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .pair figure{margin:0}.pair figcaption{font-size:12.5px;font-weight:600;margin-bottom:8px}.pair figcaption span{font-weight:400;color:var(--muted);margin-left:8px}
 .lightbox .lb-art{position:relative;width:min(88vw,1200px);aspect-ratio:16/10;background:#fff;border-radius:10px;overflow:hidden}
-.lightbox .lb-pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:94vw}.lightbox .lb-pair .lb-art{width:100%}
+.lightbox .lb-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px;width:min(94vw,100%);filter:drop-shadow(0 30px 40px #000)}.lightbox .lb-pair img{margin:0 auto;box-shadow:none}.lightbox .lb-pair .lb-art{width:100%}
 @media (max-width:1100px){.focus.read{grid-template-columns:1fr}.cards3{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 

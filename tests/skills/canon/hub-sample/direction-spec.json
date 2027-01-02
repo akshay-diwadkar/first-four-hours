@@ -13,6 +13,7 @@
         "keys",
         "refused",
         "fullsize",
+        "long-size",
         "brief",
         "noted",
         "roughs",
@@ -55,6 +56,8 @@
       "states": [
         "references",
         "reacted",
+        "fullsize",
+        "long-size",
         "brief",
         "roughs",
         "focus",

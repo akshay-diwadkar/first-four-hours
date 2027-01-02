@@ -158,6 +158,18 @@ END = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.s
 HOME = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.scrollTop === 0; })()"
 BEHIND = "(() => { const m = document.querySelector('#main'); return [m.innerHTML, m.scrollTop, document.documentElement.scrollTop]; })()"
 ZOOMED = "!document.querySelector('.lightbox') && document.activeElement.matches('[data-zoom]')"
+# An opened first screen's heading, its live page's title, and the count beside its arrows.
+OPENED = ("(() => { const o = document.querySelector('.overlay'); if (!o) return null;"
+          " return [o.querySelector('#side h2')?.textContent, o.querySelector('.frame iframe')?.title, o.querySelector('.stage-view > .kicker')?.textContent.trim()]; })()")
+# Full size's scrollbar: its width, and a point in it below the thumb of a page at its top.
+BAR = ("(() => { const d = document.querySelector('.lightbox'), w = d.offsetWidth - d.clientWidth;"
+       " return {width: w, x: d.clientWidth + w / 2, y: d.clientHeight - 2 * w}; })()")
+SCROLLED = "(() => { const d = document.querySelector('.lightbox'); return !d || d.scrollTop > 0; })()"
+# A click at the scrollbar, for browsers that send one there, and whether Full size is still open after it.
+BAR_CLICK = ("(() => { const d = document.querySelector('.lightbox'); if (!d) return false;"
+             " d.dispatchEvent(new MouseEvent('click', {bubbles: true, clientX: d.clientWidth})); return d.isConnected; })()")
+# Across the empty margin left of Full size's picture, across the picture, and down to the middle of the window.
+AIM = "(() => { const r = document.querySelector('.lightbox img').getBoundingClientRect(); return [r.left / 2, r.left + r.width / 2, innerHeight / 2]; })()"
 TRAY_LINE = ("(() => { const t = document.querySelector('#tray-text'); t.focus(); t.select(); t.scrollTop = 0;"
              " const s = getComputedStyle(t), r = t.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.font = s.font;"
              " return {x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop),"
@@ -718,6 +730,76 @@ def _note_keys(session: Session, pause: float = 0) -> None:
     _expect("screen-keys", (session.evaluate(page), _stored(session)) == still, f"key p changed the page or the stored state, now {_stored(session)}")
 
 
+def _screen_steps(session: Session) -> None:
+    """An opened first screen's buttons and arrow keys step along the wall, wrapping at both ends, with its place on the wall beside them."""
+    names = _texts(session, ".wall .rough-name")
+    total = len(names)
+
+    def shows(place: int, after: str) -> None:
+        got = session.evaluate(OPENED)
+        wanted = [names[place], names[place], f"{place + 1} of {total}"]
+        _expect("screen-keys", got == wanted, f"after {after}, the heading, live page title, and count read {got}, not {wanted}")
+
+    def open_card(place: int) -> None:
+        _tap(session, f".wall .rough:nth-child({place + 1}) [data-open]")
+        shows(place, f"opening card {place + 1} of the wall")
+
+    for place in range(total):
+        open_card(place)
+        _escape(session)
+    place = 0
+    open_card(place)
+    for control, way, press in (
+        ("the right button", 1, lambda: _tap(session, '[data-rstep="1"]')),
+        ("the right arrow key", 1, lambda: _key(session, "ArrowRight", "ArrowRight", 39)),
+        ("the left button", -1, lambda: _tap(session, '[data-rstep="-1"]')),
+        ("the left arrow key", -1, lambda: _key(session, "ArrowLeft", "ArrowLeft", 37)),
+    ):
+        for step in range(1, total + 1):
+            press()
+            _still(session)
+            place = (place + way) % total
+            shows(place, f"{control}, step {step}")
+    _escape(session)
+
+
+def _full_size_clicks(session: Session) -> None:
+    """A real click closes Full size from its margin or its picture, and neither a press nor a click on its scrollbar does."""
+    def click_at(x: float, y: float) -> None:
+        _mouse(session, "mouseMoved", x, y)
+        _mouse(session, "mousePressed", x, y, buttons=1, clicks=1)
+        _mouse(session, "mouseReleased", x, y, clicks=1)
+
+    def reopened() -> Any:
+        _tap(session, "[data-zoom]")
+        return _shown(session)
+
+    _click(session, '[data-cdev="2"]')
+    _size(session, 1366, 768)
+    seen = reopened()
+    _expect("full-size", isinstance(seen, dict) and seen["at"] == 0, f"before the scrollbar press, Full size read {seen}")
+    bar = session.evaluate(BAR)
+    if bar["width"] > 0:
+        click_at(bar["x"], bar["y"])
+        seen = _reaches(session, SCROLLED)
+        _expect("full-size", isinstance(seen, dict) and seen["at"] > 0, f"after a real press on the scrollbar, Full size read {seen}")
+    else:
+        print("The scrollbar press was left out: Full size's scrollbar takes no width here.", file=sys.stderr)
+    still_open = session.evaluate(BAR_CLICK)
+    _expect("full-size", still_open is True, f"after a click dispatched at the scrollbar, Full size still open read {still_open}")
+
+    for number, case in enumerate(("the margin left of the picture", "the picture")):
+        if number:
+            seen = reopened()
+            _expect("full-size", isinstance(seen, dict), f"before a click on {case}, Full size read {seen}")
+        _still(session)
+        *across, down = session.evaluate(AIM)
+        click_at(across[number], down)
+        left = session.evaluate(ZOOMED)
+        _expect("full-size", left is True, f"after a click on {case}, closed with focus on Full size read {left}")
+    _size(session, 1440, 900)
+
+
 def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
     """Full size shows a picture whole and centred, or at its width and scrolling to both ends, 30px clear, and only Esc is the hub's."""
     sizes = ((1440, 900), (1366, 768))
@@ -753,6 +835,7 @@ def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
     _escape(session)
     left = (session.evaluate(ZOOMED), session.evaluate(BEHIND)[0] == opened[0])
     _expect("full-size", left == (True, True), f"after Esc: closed with focus on Full size, stage as it was read {left}")
+    _full_size_clicks(session)
 
     # References' own keys stay quiet while its Full size is open.
     _click(session, '#rail [data-go="references"]')
@@ -899,7 +982,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _escape(session)
     ran.append("notready-note")
 
-    # screen-keys: 1 to 4 and N on an opened first screen, nothing to pick, its live page on top, and a wall that shows the newest first.
+    # screen-keys: 1 to 4 and N on an opened first screen, nothing to pick, its live page on top, a wall that shows the newest first, and arrows that step along it.
     _click(session, '#rail [data-go="roughs"]')
     _click(session, '[data-open="0"]')
     _digit(session, "3")
@@ -913,6 +996,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     names, ideas = _texts(session, ".wall .rough-name"), _texts(session, ".wall .rough-idea")
     _expect("screen-keys", names == ["Four", "Three", "Two", "One"], f"the wall shows {names}")
     _expect("screen-keys", len(ideas) == 4 and ideas[:3] == ["A page."] * 3 and ideas[3].startswith("A page whose idea"), f"the wall's theses read {ideas}")
+    _screen_steps(session)
     got: Any = (_texts(session, ".view-h .counter"), _texts(session, '#rail [data-go="roughs"] .stage-badge'))
     _expect("screen-keys", got == (["1 of 4 reacted"], ["1 / 4"]), f"the counter and badge read {got}")
     ran.append("screen-keys")

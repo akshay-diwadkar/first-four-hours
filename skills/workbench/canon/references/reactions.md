@@ -1,6 +1,6 @@
 # Reactions
 
-A canon's `reactions/` folder keeps what the user loved and rejected in the designs canon showed them, so that canon's later runs start from it. Only [Direction](direction.md) and [Change](change.md) read it, and only for the canon whose folder holds it, never for another canon. None of its file paths enters the intake or a brief, none of its files is copied into the hub, and the judge and the art director never open it.
+A canon's `reactions/` folder keeps what the user loved and rejected in the designs canon showed them, so that canon's later runs start from it. Only [Direction](direction.md) and [Change](change.md) read it, and only for the canon whose folder holds it, never for another canon. None of its file paths enters the intake or a brief, none of its files is copied into the hub, and the judge and Direction's reviewer never open it.
 
 During a run, keep in the intake, in the user's words, each thing they say they love or reject in a design the run shows them, saying what it was about but naming no design, version, or file, and note in the working folder, never a brief, which design and version each concerns. A reaction to a reference stays in the intake alone.
 

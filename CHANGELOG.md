@@ -4,6 +4,8 @@ All notable changes to First Four Hours are recorded in this file. The format fo
 
 ## [Unreleased]
 
+## [4.0.0] - 2027-01-02
+
 ### Added
 
 - Canon 0.47.0: every edit in canon's hub can now be backed out of. A brief card's Correct and Add switch its note between them, keeping its text, and the open one shows as on. A brief note or a draft canon section's Note closes when pressed again while empty, has a Cancel, and closes with Esc while empty; a note of only spaces counts for nothing and is not kept. Each mark has a × that removes it, renumbering the rest, and Esc leaves Mark a part. Clear all leaves Undo in the tray until your next reaction or a reload. A picked rough keeps its reaction, its panel scrolling inside itself when it runs past the screen, and a fourth pick tells you three is the limit. A row of page or state switches too long for its space scrolls sideways with arrows, each label on one line, instead of running under the side panel. Mark a part stays in the Designs switch row while you draw, and the Draft canon caption stays on one line, cutting a long page name short; its state switch keeps the right end of the page switch's row, and its This draft / Canon it replaces switch a row of its own below, so neither moves when you switch between them, and an earlier round's Draft canon keeps its side panel's foot on screen. The text copied for chat keeps its form, and notes an earlier hub saved in your browser still load (#469).

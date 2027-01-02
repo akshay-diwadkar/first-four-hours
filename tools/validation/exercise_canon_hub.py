@@ -22,6 +22,7 @@ import math
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any
@@ -32,7 +33,7 @@ from exercise_paper_runtime import ExerciseError, Session, find_browser
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "workbench" / "canon" / "scripts" / "cli.py"
 SAMPLE = ROOT / "tests" / "skills" / "canon" / "hub-sample"
-CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "rough-picks", "clear-undo", "switch-strip", "change-labels", "change-fold", "change-wrap", "change-focus")
+CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "screen-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "screen-panel", "clear-undo", "switch-strip", "full-size", "selection", "change-labels", "change-fold", "change-wrap", "change-focus")
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
@@ -80,7 +81,10 @@ CHANGES: tuple[tuple[str, str, dict[str, Any]], ...] = (
         "before": [{**_render(CAPTURE), "states": [{"name": "pricingplanshoverstate" * 12, "file": str(SAMPLE / "shots" / "screen.svg")}]}],
         "after": [_render(CAPTURE)],
     }),
+    ("tall", "Amendment", {"after": [{**_render("after-desktop"), "height": 3600, "look": str(SAMPLE / "shots" / "long.svg")}]}),
 )
+TALL = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1600" width="1440" height="1600"><rect width="1440" height="1600" fill="#efe9dc"/>'
+        '<rect x="80" y="60" width="1280" height="120" fill="#5b7f95"/><rect x="80" y="1420" width="1280" height="120" fill="#a8603f"/></svg>')
 KEY = "'canon-hub:' + location.pathname + ':round-1'"
 FOLD = ("(() => { const p = document.querySelector('.pair'); if (!p) return null; const frames = [...document.querySelectorAll('.pair .frame')].map(f => f.getBoundingClientRect());"
         " return {bottom: p.closest('.stage-view').getBoundingClientRect().bottom + document.querySelector('#main').scrollTop, inner: innerHeight,"
@@ -102,10 +106,10 @@ WRAP = ("(() => { const v = document.querySelector('.view'), edge = v.getBoundin
         " const c = [...document.querySelectorAll('.cards3 .card')].pop().getBoundingClientRect();"
         " const lines = [...document.querySelectorAll('.toolbar .seg button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(r => Math.round(r.top))).size > 1; }).length;"
         " return {bad, lines, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
-SIDE = ("(() => { const s = document.querySelector('#side'), o = document.querySelector('.overlay'), c = s.querySelector('[data-co]');"
+SIDE = ("(() => { const s = document.querySelector('#side'), o = document.querySelector('.overlay'), n = s.querySelector('[data-note]');"
         " return {overflow: getComputedStyle(s).overflowY, bottom: s.getBoundingClientRect().bottom, inner: innerHeight, page: o.scrollHeight - o.clientHeight,"
         " scrollHeight: s.scrollHeight, clientHeight: s.clientHeight, top: s.scrollTop, more: s.classList.contains('more'), cue: getComputedStyle(s, '::after').content,"
-        " co: c ? c.getBoundingClientRect().bottom : null}; })()")
+        " note: n ? n.getBoundingClientRect().bottom : null}; })()")
 READER = ("(() => { const s = document.querySelector('.side.reader'), n = document.querySelector('main.readonly .ro-note'); if (!s || !n) return null;"
           " const q = n.getBoundingClientRect(); return {top: s.getBoundingClientRect().top, max: parseFloat(getComputedStyle(s).maxHeight), inner: innerHeight, note: [q.height, q.bottom]}; })()")
 STRIP_W = "[...document.querySelectorAll('.segw')].find(e => e.querySelector('[data-cdev]'))"
@@ -120,6 +124,14 @@ LAST = ("(() => { const w = " + STRIP_W + ", s = w.querySelector(':scope > .seg'
         ".filter(a => a.left < q.right && q.left < a.right && a.top < q.bottom && q.top < a.bottom).length;"
         " return {on: b.classList.contains('on'), inside: q.left >= t.left - 0.5 && q.right <= t.right + 0.5 && q.top >= t.top - 0.5 && q.bottom <= t.bottom + 0.5, meets, cr: w.classList.contains('cr')}; })()")
 SETTLED = "document.getAnimations().every(a => a.playState === 'finished')"
+# True once, for 10 animation frames in a row, nothing has scrolled and the first screen's side panel cue fits its scroll position, as cueSide tests it.
+STILL = ("new Promise(done => { let last, frames = 0, over = false; const end = setTimeout(() => { over = true; done(false); }, 5000);"
+         " const tick = () => { if (over) return; const now = [...document.querySelectorAll('*')].map(e => e.scrollLeft + ',' + e.scrollTop).join(';');"
+         " const s = document.querySelector('.overlay #side'), cued = !s || s.classList.contains('more') === (s.scrollHeight - s.clientHeight - s.scrollTop > 1);"
+         " frames = cued && now === last ? frames + 1 : 0; last = now;"
+         " if (frames < 10) { requestAnimationFrame(tick); return; } clearTimeout(end); done(true); }; requestAnimationFrame(tick); })")
+# Holds each scroll event of the side panel back from the hub for 500 ms, to widen the race --repeat runs.
+LATE = "(() => { const s = document.querySelector('.overlay #side'), heard = s.onscroll; s.onscroll = e => setTimeout(() => heard.call(s, e), 500); })()"
 ROW = ("(() => { const t = document.querySelector('#main .toolbar'), k = t.querySelector('[data-mark]'), m = document.querySelector('#main'), ws = [...t.querySelectorAll(':scope > .segw')], tr = t.getBoundingClientRect();"
        " const kids = [...t.children].filter(e => getComputedStyle(e).display !== 'none'), seg = w => w.querySelector(':scope > .seg');"
        " return {label: k ? k.textContent.trim() : null, height: tr.height, tallest: Math.max(...kids.map(e => e.getBoundingClientRect().height)), mark: k ? k.getBoundingClientRect().right : null, right: tr.right,"
@@ -135,6 +147,24 @@ BARS = ("(() => { const q = e => { const r = e.getBoundingClientRect(); return {
         " ({kind: ['cdev', 'cst', 'cmp'].filter(k => w.querySelector('[data-' + k + ']')).join('+'), rect: q(w)}))}));"
         " const b = document.querySelector('[data-cmp=replaces]'); return {bars, rep: b ? q(b) : null}; })()")
 LONG_FROM = "Your final choice \u00b7 " + "x" * 70 + "\u00a0\u00b7\u00a0"
+EDGE = ("(() => { const t = document.querySelector('.focus.read .stage-view > .toolbar'), w = t.querySelector(':scope > .segw');"
+        " return {states: !!t.querySelector('[data-cst]'), gap: t.getBoundingClientRect().right - w.getBoundingClientRect().right}; })()")
+FULL = ("(() => { const d = document.querySelector('.lightbox'); if (!d) return null; const imgs = [...d.querySelectorAll('img')];"
+        " if (!imgs.length || !imgs.every(i => i.complete && i.naturalWidth)) return null;"
+        " return {boxes: imgs.map(i => { const r = i.getBoundingClientRect(); return {left: r.left, top: r.top, right: d.clientWidth - r.right, bottom: innerHeight - r.bottom,"
+        " width: r.width, height: r.height, column: i.parentElement.getBoundingClientRect().width, natural: [i.naturalWidth, i.naturalHeight]}; }),"
+        " room: d.clientWidth - 60, scroll: d.scrollHeight - d.clientHeight, sideways: d.scrollWidth - d.clientWidth, at: d.scrollTop, focused: document.activeElement === d}; })()")
+END = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.scrollTop > 0 && d.scrollTop >= d.scrollHeight - d.clientHeight - 1; })()"
+HOME = "(() => { const d = document.querySelector('.lightbox'); return !!d && d.scrollTop === 0; })()"
+BEHIND = "(() => { const m = document.querySelector('#main'); return [m.innerHTML, m.scrollTop, document.documentElement.scrollTop]; })()"
+ZOOMED = "!document.querySelector('.lightbox') && document.activeElement.matches('[data-zoom]')"
+TRAY_LINE = ("(() => { const t = document.querySelector('#tray-text'); t.focus(); t.select(); t.scrollTop = 0;"
+             " const s = getComputedStyle(t), r = t.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.font = s.font;"
+             " return {x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop),"
+             " width: Math.min(c.measureText(t.value.split('\\n')[0]).width, t.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)), height: parseFloat(s.lineHeight)}; })()")
+LEDE_LINE = ("(() => { document.activeElement.blur(); document.querySelector('#main').scrollTo({top: 0, behavior: 'instant'});"
+             " const p = document.querySelector('#main .view-h .lede'), g = document.createRange(); g.selectNodeContents(p.firstChild);"
+             " getSelection().removeAllRanges(); getSelection().addRange(g); const r = g.getClientRects()[0]; return {x: r.left, y: r.top, width: r.width, height: r.height}; })()")
 FOCUS = ("(() => { const p = " + "document.querySelectorAll('.cards3 .card>p')[1]" + ", b = p.getBoundingClientRect(), g = document.createRange(); g.selectNodeContents(p); p.scrollTop = 0;"
          " const t = [...g.getClientRects()].filter(r => r.width > 0), o = getComputedStyle(p);"
          " return {opacity: parseFloat(getComputedStyle(document.querySelector('.view')).opacity), active: document.activeElement === p, visible: p.matches(':focus-visible'), style: o.outlineStyle, shadow: o.boxShadow,"
@@ -168,20 +198,24 @@ RING_CONTROLS = ("inset", "top", "bottom", "left", "right", "gap", "corner")
 SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; return !p.classList.contains('more') && getComputedStyle(p.parentElement, '::after').content === 'none'; })()"
 
 
-def _content(pdf: Path) -> dict[str, Any]:
-    rough = {"character": "Calm.", "thesis": "A page."}
+def _content(pdf: Path, tall: Path) -> dict[str, Any]:
+    screen, long = {"thesis": "A page."}, {"thesis": "A page whose idea takes many lines to say. " * 30}
+    renders = [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")]
+    renders[2] = {**renders[2], "height": 1600, "look": str(tall)}
     return {
         "product": "Exercise",
         "round": {
             "n": 1, "kind": "Direction", "date": "2026-12-30", "status": "open",
             "brief": [{"heading": "Product", "text": ["A product."]}, {"heading": "Limits", "text": ["None."]}],
-            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
+            "references": [{"name": name, "maker": "Maker", "medium": "Website", "url": "https://example.com/", "screens": [str(SAMPLE / "shots" / shot)]}
+                           for name, shot in (("Long", "long.svg"), ("Short", "screen.svg"))],
+            "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": renders + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
                       "replaces": {"name": "Ledger", "date": "2026-12-12", "renders": [{**_render("old-desktop"), "states": [HOVER]}]}},
             "roughs": [
-                {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
-                {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
-                {"name": "Three", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
-                {"name": "Four", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
+                {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **long},
+                {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **screen},
+                {"name": "Three", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **screen},
+                {"name": "Four", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **screen},
             ],
             "designs": [
                 {"name": "Console", "thesis": "An earlier console.", "version": 1, "pages": [_render("s1-app-desktop")]},
@@ -221,8 +255,8 @@ def _hub(project: Path, slug: str, *extra: str) -> dict[str, Any]:
     return envelope
 
 
-def _key(session: Session, key: str, code: str, virtual: int, text: str | None = None) -> None:
-    base: dict[str, Any] = {"key": key, "code": code, "windowsVirtualKeyCode": virtual}
+def _key(session: Session, key: str, code: str, virtual: int, text: str | None = None, modifiers: int = 0) -> None:
+    base: dict[str, Any] = {"key": key, "code": code, "windowsVirtualKeyCode": virtual, "modifiers": modifiers}
     session.call("Input.dispatchKeyEvent", {"type": "keyDown", **base, **({"text": text} if text else {})})
     session.call("Input.dispatchKeyEvent", {"type": "keyUp", **base})
 
@@ -572,6 +606,230 @@ def _focus(session: Session, changes: dict[str, Path], shots: Path | None) -> No
             session.wait_until(SETTLED, 5)
 
 
+def _size(session: Session, width: int, height: int) -> None:
+    session.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
+    session.pump(0.5)
+
+
+def _still(session: Session) -> None:
+    """Wait for the page to come to rest."""
+    if session.evaluate(STILL) is not True:
+        raise ExerciseError("setup: the page did not come to rest within 5 s")
+
+
+def _tap(session: Session, selector: str, pause: float = 0) -> None:
+    """Scroll selector into view, wait for the page to rest, and click it with the real mouse; across a pause, its place must hold."""
+    element = f"document.querySelector({json.dumps(selector)})"
+    place = f"(() => {{ const r = {element}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+    session.evaluate(f"{element}.scrollIntoView({{block: 'nearest', behavior: 'instant'}})")
+    _still(session)
+    x, y = session.evaluate(place)
+    if pause:
+        session.pump(pause)
+        now = session.evaluate(place)
+        _expect("full-size", math.dist((x, y), now) <= 0.5, f"{selector} moved from {[x, y]} to {now} before the click")
+    _mouse(session, "mouseMoved", x, y)
+    _mouse(session, "mousePressed", x, y, buttons=1, clicks=1)
+    _mouse(session, "mouseReleased", x, y, clicks=1)
+
+
+def _shown(session: Session) -> Any:
+    """Read Full size once its pictures have loaded and its fade has ended, or None."""
+    try:
+        session.wait_until(f"{FULL} !== null && {SETTLED}", 5)
+    except ExerciseError:
+        return None
+    return session.evaluate(FULL)
+
+
+def _reaches(session: Session, there: str) -> Any:
+    """Read Full size once it has scrolled to there, or as it is when it never does."""
+    try:
+        session.wait_until(there, 5)
+    except ExerciseError:
+        pass
+    return _shown(session)
+
+
+def _clear(*gaps: float) -> bool:
+    return all(gap >= 29.5 for gap in gaps)
+
+
+def _shape(box: dict[str, Any]) -> bool:
+    return bool(abs(box["height"] - box["width"] * box["natural"][1] / box["natural"][0]) <= 1)
+
+
+def _whole(seen: Any) -> bool:
+    """Report whether one picture is shown whole: centred, 30px clear, undistorted, with nothing to scroll."""
+    if not isinstance(seen, dict) or len(seen["boxes"]) != 1:
+        return False
+    box = seen["boxes"][0]
+    return (seen["scroll"] <= 0 and seen["sideways"] <= 0 and _clear(box["left"], box["top"], box["right"], box["bottom"])
+            and abs(box["left"] - box["right"]) <= 1 and abs(box["top"] - box["bottom"]) <= 1 and _shape(box))
+
+
+def _long(seen: Any) -> bool:
+    """Report whether one picture keeps its width, 30px clear at its sides, and scrolls."""
+    if not isinstance(seen, dict) or len(seen["boxes"]) != 1:
+        return False
+    box = seen["boxes"][0]
+    return (seen["scroll"] > 0 and seen["sideways"] <= 0 and abs(box["width"] - min(box["natural"][0], seen["room"])) <= 0.5
+            and _clear(box["left"], box["right"]) and _shape(box))
+
+
+def _at_top(seen: Any) -> bool:
+    return _long(seen) and seen["at"] == 0 and abs(seen["boxes"][0]["top"] - 30) <= 0.5
+
+
+def _at_end(seen: Any) -> bool:
+    return _long(seen) and abs(seen["boxes"][0]["bottom"] - 30) <= 0.5
+
+
+def _tall_reopened(session: Session, pause: float = 0) -> Any:
+    """Open the 1440x1600 page at 1440x900, resize, close with Esc, and reopen it; return the page behind as it was at the first opening."""
+    _size(session, 1440, 900)
+    _click(session, '[data-cdev="2"]')
+    _tap(session, "[data-zoom]")
+    opened = session.evaluate(BEHIND)
+    seen = _shown(session)
+    _expect("full-size", _whole(seen) and abs(seen["boxes"][0]["width"] / 1440 - 0.525) <= 0.005, f"a 1440x1600 page at 1440x900: {seen}")
+    _size(session, 1366, 768)
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page resized to 1366x768: {seen}")
+    _escape(session)
+    _tap(session, "[data-zoom]", pause)
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a 1440x1600 page opened at 1366x768: {seen}")
+    return opened
+
+
+def _note_keys(session: Session, pause: float = 0) -> None:
+    """N reaches an opened first screen's note, Esc leaves it, and P changes nothing."""
+    _letter(session, "n")
+    saw = _focused(session, "#side [data-note]")
+    _expect("screen-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a first screen, focus is {saw}")
+    _escape(session)
+    _still(session)
+    page = "document.querySelector('#main').innerHTML + document.querySelector('#layer').innerHTML"
+    still = (session.evaluate(page), _stored(session))
+    if pause:
+        session.pump(pause)
+    _letter(session, "p")
+    _expect("screen-keys", (session.evaluate(page), _stored(session)) == still, f"key p changed the page or the stored state, now {_stored(session)}")
+
+
+def _full_size(session: Session, hub: Path, changes: dict[str, Path]) -> None:
+    """Full size shows a picture whole and centred, or at its width and scrolling to both ends, 30px clear, and only Esc is the hub's."""
+    sizes = ((1440, 900), (1366, 768))
+    _size(session, 1440, 900)
+    session.navigate(hub.as_uri())
+    _click(session, '#rail [data-go="canon"]')
+    _tap(session, "[data-zoom]")
+    for width, height in sizes:
+        _size(session, width, height)
+        seen = _shown(session)
+        _expect("full-size", _whole(seen), f"a 1440x900 page at {width}x{height}: {seen}")
+    _escape(session)
+
+    opened = _tall_reopened(session)
+    behind = session.evaluate(BEHIND)
+    _key(session, "End", "End", 35)
+    seen = _reaches(session, END)
+    _expect("full-size", _at_end(seen), f"after End: {seen}")
+    _key(session, "Home", "Home", 36)
+    seen = _reaches(session, HOME)
+    _expect("full-size", _at_top(seen), f"after Home: {seen}")
+    session.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 683, "y": 384, "deltaX": 0, "deltaY": 4000})
+    seen = _reaches(session, END)
+    _expect("full-size", _at_end(seen), f"after the wheel: {seen}")
+    _expect("full-size", session.evaluate(BEHIND) == behind, "End, Home, or the wheel moved or changed the page behind Full size")
+    _size(session, 1440, 900)
+    seen = _shown(session)
+    _expect("full-size", _whole(seen), f"a 1440x1600 page back at 1440x900: {seen}")
+    for name, modifiers in (("Tab", 0), ("Shift+Tab", 8)):
+        _key(session, "Tab", "Tab", 9, modifiers=modifiers)
+        seen = _shown(session)
+        _expect("full-size", isinstance(seen, dict) and seen["focused"] is True, f"after {name}: {seen}")
+    _escape(session)
+    left = (session.evaluate(ZOOMED), session.evaluate(BEHIND)[0] == opened[0])
+    _expect("full-size", left == (True, True), f"after Esc: closed with focus on Full size, stage as it was read {left}")
+
+    # References' own keys stay quiet while its Full size is open.
+    _click(session, '#rail [data-go="references"]')
+    _tap(session, "[data-zoom]")
+    seen = _shown(session)
+    _expect("full-size", _at_top(seen), f"a long reference at 1440x900: {seen}")
+    behind = session.evaluate(BEHIND)
+    _key(session, "ArrowDown", "ArrowDown", 40)
+    seen = _reaches(session, "document.querySelector('.lightbox').scrollTop > 0")
+    _expect("full-size", isinstance(seen, dict) and seen["at"] > 0, f"after ArrowDown on a long reference: {seen}")
+    _key(session, "ArrowRight", "ArrowRight", 39)
+    session.pump(0.3)
+    got = session.evaluate("[!!document.querySelector('.lightbox'), document.querySelector('.thumb.on').dataset.ref]")
+    _expect("full-size", got == [True, "0"] and session.evaluate(BEHIND) == behind, f"after ArrowRight the view is open and the reference selected read {got}")
+    _escape(session)
+
+    for slug, scrolls in (("tall", True), ("amendment", False)):
+        for width, height in sizes:
+            _size(session, width, height)
+            session.navigate(changes[slug].as_uri())
+            _tap(session, "[data-zoom]")
+            seen = _shown(session)
+            holds = isinstance(seen, dict) and len(seen["boxes"]) == 2
+            if holds:
+                before, after = seen["boxes"]
+                holds = (abs(before["top"] - after["top"]) <= 0.5 and _clear(before["left"], before["top"], after["right"], after["top"])
+                         and seen["sideways"] <= 0 and _shape(before) and _shape(after))
+                if scrolls:
+                    holds = holds and seen["scroll"] > 0 and seen["at"] == 0 and all(abs(box["width"] - box["column"]) <= 0.5 for box in (before, after))
+                else:
+                    holds = holds and seen["scroll"] <= 0 and _clear(before["bottom"], after["bottom"])
+            _expect("full-size", holds, f"the {slug} pair at {width}x{height}: {seen}")
+            if scrolls:
+                _key(session, "End", "End", 35)
+                seen = _reaches(session, END)
+                _expect("full-size", isinstance(seen, dict) and abs(seen["boxes"][1]["bottom"] - 30) <= 0.5, f"the {slug} pair's end at {width}x{height}: {seen}")
+            _escape(session)
+
+
+def _luminance(colour: tuple[int, ...]) -> float:
+    red, green, blue = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (part / 255 for part in colour))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _selection(session: Session, hub: Path) -> None:
+    """Selected text takes an opaque ground of the theme's --text, read from painted pixels, in a text field and in prose."""
+    _size(session, 1440, 900)
+    session.navigate(hub.as_uri())
+    _click(session, '#rail [data-go="canon"]')
+    for theme in ("dark", "light"):
+        if session.evaluate("document.documentElement.dataset.theme") != theme:
+            _click(session, "#theme-btn")
+        for focused in (True, False):
+            session.call("Emulation.setFocusEmulationEnabled", {"enabled": focused})
+            for name, line in (("the tray preview", TRAY_LINE), ("a stage's lede", LEDE_LINE)):
+                if line == TRAY_LINE and session.evaluate("document.querySelector('#tray-preview').hidden") is True:
+                    _click(session, "#tray-toggle")
+                session.wait_until(SETTLED, 5)  # the tray slides in and the theme fades
+                clip = session.evaluate(line)
+                session.pump(0.6)
+                shot = session.call("Page.captureScreenshot", {"format": "png", "clip": {**clip, "scale": 1}})
+                width, _, channels, rows = decode_png(base64.b64decode(shot["data"]))
+                colours = Counter(tuple(row[x:x + 3]) for row in rows for x in range(0, width * channels, channels))
+                ground = colours.most_common(1)[0][0]
+                text = str(session.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--text').trim()"))
+                wanted = tuple(bytes.fromhex(text.lstrip("#")))
+                levels = [_luminance(colour) for colour in colours]
+                base = _luminance(ground)
+                contrast = max((max(level, base) + 0.05) / (min(level, base) + 0.05) for level in levels)
+                _expect("selection", all(abs(a - b) <= 3 for a, b in zip(ground, wanted)) and contrast >= 4.5,
+                        f"{name} selected on the {theme} theme, focus {'emulated' if focused else 'not emulated'}: ground {ground} for --text {text}, contrast {contrast:.2f}")
+    session.call("Emulation.setFocusEmulationEnabled", {"enabled": False})
+    session.evaluate("getSelection().removeAllRanges()")
+    _click(session, "#theme-btn")
+    _click(session, "#tray-toggle")
+
+
 def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path], revise: Callable[..., None], shots: Path | None) -> None:
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.navigate(hub.as_uri())
@@ -641,22 +899,23 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _escape(session)
     ran.append("notready-note")
 
-    # rough-keys: 1 to 4, N and P on a focused rough.
+    # screen-keys: 1 to 4 and N on an opened first screen, nothing to pick, its live page on top, and a wall that shows the newest first.
     _click(session, '#rail [data-go="roughs"]')
     _click(session, '[data-open="0"]')
     _digit(session, "3")
-    pressed = session.evaluate("(document.querySelector('#side [data-r=\"mixed\"]') || {getAttribute: () => null}).getAttribute('aria-pressed')")
-    _expect("rough-keys", pressed == "true", f"Mixed aria-pressed {pressed!r} after key 3")
-    _letter(session, "n")
-    saw = _focused(session, "#side [data-note]")
-    _expect("rough-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a rough, focus is {saw}")
+    pressed = _pressed(session, '#side [data-r="mixed"]')
+    _expect("screen-keys", pressed == "true", f"Mixed aria-pressed {pressed!r} after key 3")
+    _note_keys(session)
+    _expect("screen-keys", _count(session, "[data-pick], [data-cr], [data-co]") == 0, f"{_count(session, '[data-pick], [data-cr], [data-co]')} picking controls or character questions remain")
+    live = session.evaluate("(() => { const f = document.querySelector('.overlay .frame'), r = f.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === f.querySelector('iframe'); })()")
+    _expect("screen-keys", live is True, "the centre of the opened first screen is not its live page")
     _escape(session)
-    _letter(session, "p")
-    _letter(session, "n")
-    saw = _focused(session, "#side [data-note]")
-    _expect("rough-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a picked rough, focus is {saw}")
-    _expect("rough-keys", _count(session, "#side [data-cr]") == 1, f"a picked rough shows {_count(session, '#side [data-cr]')} character questions")
-    ran.append("rough-keys")
+    names, ideas = _texts(session, ".wall .rough-name"), _texts(session, ".wall .rough-idea")
+    _expect("screen-keys", names == ["Four", "Three", "Two", "One"], f"the wall shows {names}")
+    _expect("screen-keys", len(ideas) == 4 and ideas[:3] == ["A page."] * 3 and ideas[3].startswith("A page whose idea"), f"the wall's theses read {ideas}")
+    got: Any = (_texts(session, ".view-h .counter"), _texts(session, '#rail [data-go="roughs"] .stage-badge'))
+    _expect("screen-keys", got == (["1 of 4 reacted"], ["1 / 4"]), f"the counter and badge read {got}")
+    ran.append("screen-keys")
 
     # design-thesis: a full build's lede is its thesis, and its page on view offers a PDF only when it has one.
     _click(session, '#rail [data-go="designs"]')
@@ -681,7 +940,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     session.evaluate(f"(() => {{ const k = {KEY}; const s = JSON.parse(localStorage.getItem(k) || '{{}}'); s.brief = {{Product: 'Correct: Old words', Limits: 'Add: '}}; s.view = 'brief'; localStorage.setItem(k, JSON.stringify(s)); }})()")
     session.reload()
     card, bt = '[data-b="0"] ', '[data-bt="0"]'
-    got: Any = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _count(session, '[data-bt="1"]'))
+    got = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _count(session, '[data-bt="1"]'))
     _expect("brief-notes", got == ("Old words", "true", 0), f"notes an earlier hub saved load as {got}")
     _click(session, '[data-bx="0"]')
     _click(session, card + '[data-bn="Correct"]')
@@ -782,60 +1041,44 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _expect("mark-remove", (rows, boxes, len(kept)) == (1, 1, 1), f"after the release there are {rows} rows, {boxes} boxes, {len(kept)} stored version-2 marks")
     ran.append("mark-remove")
 
-    # rough-picks: a picked rough keeps its reaction, and a fourth pick is refused with a line saying why.
+    # screen-panel: a first screen's panel holds its reactions in the first screen, and a long one scrolls inside itself.
     _click(session, '#rail [data-go="roughs"]')
-    _click(session, '[data-open="0"]')
-    order = session.evaluate("(() => { const r = document.querySelector('#side [data-r]'), c = document.querySelector('#side [data-cr]'); return !!r && !!c && !!(r.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
-    got = (_pressed(session, '#side [data-r="mixed"]'), order)
-    _expect("rough-picks", got == ("true", True), f"a picked rough shows Mixed pressed {got[0]!r}, reaction before its character questions {order}")
-    _escape(session)
-    _click(session, '[data-pick="1"]')
-    _click(session, '[data-pick="2"]')
-    _click(session, '[data-pick="3"]')
-    counter = _texts(session, ".view-h .counter")
-    four = session.evaluate("(() => { const c = document.querySelectorAll('.wall .rough')[3]; return [c.classList.contains('picked'), (c.querySelector('.limit') || {textContent: ''}).textContent]; })()")
-    _expect("rough-picks", counter == ["Picked 3 of 3"] and four == [False, "Three is the limit. Unpick one to pick this."], f"a fourth pick gave {counter}, Four picked and line {four}")
-    _click(session, '[data-open="3"]')
-    _letter(session, "p")
-    line = _texts(session, ".overlay .limit")
-    picks = _stored(session).get("picks")
-    _expect("rough-picks", line == ["Three is the limit. Unpick one to pick this."] and isinstance(picks, list) and len(picks) == 3 and "Four" not in picks, f"P on a fourth rough gave the line {line} and picks {picks}")
-    _escape(session)
-    _click(session, '[data-pick="1"]')
-    _expect("rough-picks", _count(session, ".limit") == 0, f"after an unpick {_count(session, '.limit')} limit lines remain")
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False})
-    _click(session, '[data-open="0"]')
+    _click(session, '[data-open="1"]')
     session.pump(0.6)
     bottoms = session.evaluate("[...document.querySelectorAll('#side [data-r], #side [data-note]')].map(e => Math.round(e.getBoundingClientRect().bottom))")
-    _expect("rough-picks", isinstance(bottoms, list) and len(bottoms) == 5 and max(bottoms) <= 768, f"at 1366x768 a picked rough's reaction ends at {bottoms}, past the fold at 768")
+    _expect("screen-panel", isinstance(bottoms, list) and len(bottoms) == 5 and max(bottoms) <= 768, f"at 1366x768 a short panel's reactions and note end at {bottoms}, past the fold at 768")
+    _escape(session)
+    _click(session, '[data-open="0"]')
+    session.pump(0.6)
     side = session.evaluate(SIDE)
     holds = (isinstance(side, dict) and side["overflow"] == "auto" and side["bottom"] <= side["inner"] and side["page"] <= 1
              and side["scrollHeight"] > side["clientHeight"] and side["more"] is True and "Scroll for more" in side["cue"])
-    _expect("rough-picks", holds, f"at 1366x768 a picked rough's panel is not capped and cued: {side}")
+    _expect("screen-panel", holds, f"at 1366x768 a long panel is not capped and cued: {side}")
     session.evaluate("document.querySelector('#side').scrollTop = 120")
     session.pump(0.2)
     _click(session, '#side [data-r="like"]')
     session.pump(0.3)
     top, liked = session.evaluate("document.querySelector('#side').scrollTop"), _pressed(session, '#side [data-r="like"]')
-    _expect("rough-picks", abs(float(top) - 120) <= 1 and liked == "true", f"a reaction at 1366x768 moved the panel to {top}, Like pressed {liked!r}")
+    _expect("screen-panel", abs(float(top) - 120) <= 1 and liked == "true", f"a reaction at 1366x768 moved the panel to {top}, Like pressed {liked!r}")
     _click(session, '#side [data-r="mixed"]')
     session.evaluate("(() => { const s = document.querySelector('#side'); s.scrollTop = s.scrollHeight; })()")
     session.pump(0.3)
     side = session.evaluate(SIDE)
-    holds = isinstance(side, dict) and side["more"] is False and side["co"] is not None and side["co"] <= side["bottom"]
-    _expect("rough-picks", holds, f"at the end of a picked rough's panel the cue or its last question reads {side}")
+    holds = isinstance(side, dict) and side["more"] is False and side["note"] is not None and side["note"] <= side["bottom"]
+    _expect("screen-panel", holds, f"at the end of a long panel the cue or its note reads {side}")
     session.evaluate("document.querySelector('#side').scrollTop = 120")
     _escape(session)
     _click(session, '[data-open="0"]')
     session.pump(0.3)
     top = session.evaluate("document.querySelector('#side').scrollTop")
-    _expect("rough-picks", float(top) == 0, f"a reopened rough's panel starts scrolled to {top}")
+    _expect("screen-panel", float(top) == 0, f"a reopened panel starts scrolled to {top}")
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.pump(0.3)
     side = session.evaluate(SIDE)
-    _expect("rough-picks", isinstance(side, dict) and side["bottom"] <= side["inner"] and side["page"] <= 1, f"at 1440x900 a picked rough's panel reads {side}")
+    _expect("screen-panel", isinstance(side, dict) and side["bottom"] <= side["inner"] and side["page"] <= 1, f"at 1440x900 a long panel reads {side}")
     _escape(session)
-    ran.append("rough-picks")
+    ran.append("screen-panel")
 
     # clear-undo: Clear all leaves Undo until the next reaction or a reload, and Undo restores everything.
     _click(session, '#rail [data-go="designs"]')
@@ -916,6 +1159,9 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
         last = session.evaluate(LAST)
         holds = isinstance(last, dict) and last["on"] is True and last["inside"] is True and last["meets"] == 0 and last["cr"] is False
         _expect("switch-strip", holds, f"the last page picked at {width}x{height} reads {last}")
+        edge = session.evaluate(EDGE)
+        _expect("switch-strip", isinstance(edge, dict) and edge["states"] is False and abs(edge["gap"]) <= 0.5,
+                f"with no state switch at {width}x{height}, the page switch and its row's right edge read {edge}")
         cap = session.evaluate(CAP)
         holds = (isinstance(cap, dict) and cap["tops"] == 1 and cap["foot"][0] <= cap["foot"][1] + 1 and cap["cut"][0] > cap["cut"][1]
                  and cap["name"] == "S7 a page whose name runs past the caption at both" and cap["prefix"][0] <= cap["prefix"][1]
@@ -931,6 +1177,14 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.pump(0.3)
     ran.append("switch-strip")
+
+    # full-size: margins, whole or scrolling, the keys, and the way back.
+    _full_size(session, hub, changes)
+    ran.append("full-size")
+
+    # selection: selected text reads in both themes.
+    _selection(session, hub)
+    ran.append("selection")
 
     # change-labels: a change round labels its before and after by kind, and lists the art it names.
     wanted = {
@@ -1001,20 +1255,65 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     ran.append("change-focus")
 
 
+def _installed(temp: Path) -> tuple[Path, Path]:
+    """Install the exercise hub into a new project under temp, and return the project and the hub's page."""
+    project = temp / "project"
+    project.mkdir()
+    content = temp / "content.json"
+    pdf = temp / "console.pdf"
+    pdf.write_bytes(PDF)
+    tall = temp / "tall.svg"
+    tall.write_text(TALL, encoding="utf-8")
+    content.write_text(json.dumps(_content(pdf, tall)), encoding="utf-8")
+    _hub(project, "exercise")
+    made = _hub(project, "exercise", "--input", f"content={content}")
+    hub = project.resolve() / ".first-four-hours" / "canon" / "exercise" / "index.html"
+    if not hub.is_file():
+        raise ExerciseError(f"installed: no hub at {hub}: {made.get('result')}")
+    return project, hub
+
+
+def _fresh(session: Session, stage: str) -> None:
+    """Reload the hub at 1440x900 with nothing stored, and open a stage by page script."""
+    _size(session, 1440, 900)
+    session.evaluate("localStorage.clear()")
+    session.reload()
+    _click(session, f'#rail [data-go="{stage}"]')
+
+
+def repeat(browser: str, rounds: int) -> int:
+    """Run the two steps that once raced the page's own scrolling, with each race widened, and stop at the first failure."""
+    with tempfile.TemporaryDirectory(prefix="canon-hub-", ignore_cleanup_errors=True) as temporary:
+        temp = Path(temporary)
+        hub = _installed(temp)[1]
+        downloads = temp / "downloads"
+        downloads.mkdir()
+        session = Session(browser, temp / "profile", downloads)
+        try:
+            session.connect()
+            session.navigate(hub.as_uri())
+            for number in range(1, rounds + 1):
+                try:
+                    _fresh(session, "canon")
+                    _tall_reopened(session, pause=0.5)
+                    _fresh(session, "roughs")
+                    _click(session, '[data-open="0"]')
+                    session.evaluate(LATE)
+                    _note_keys(session, pause=0.8)
+                except Exception as exc:
+                    raise ExerciseError(f"round {number}: {exc}") from exc
+        finally:
+            session.close()
+    return rounds
+
+
 def exercise(browser: str, shots: Path | None = None) -> int:
     ran: list[str] = []
     if shots is not None:
         shots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="canon-hub-", ignore_cleanup_errors=True) as temporary:
         temp = Path(temporary)
-        project = temp / "project"
-        project.mkdir()
-        content = temp / "content.json"
-        pdf = temp / "console.pdf"
-        pdf.write_bytes(PDF)
-        content.write_text(json.dumps(_content(pdf)), encoding="utf-8")
-        _hub(project, "exercise")
-        made = _hub(project, "exercise", "--input", f"content={content}")
+        project, hub = _installed(temp)
         changes: dict[str, Path] = {}
         for slug, kind, extra in CHANGES:
             _hub(project, slug)
@@ -1025,9 +1324,6 @@ def exercise(browser: str, shots: Path | None = None) -> int:
         def revise(slug: str, kind: str, **fields: Any) -> None:
             _install(project, temp, slug, _change(kind, **fields))
 
-        hub = project.resolve() / ".first-four-hours" / "canon" / "exercise" / "index.html"
-        if not hub.is_file():
-            raise ExerciseError(f"installed: no hub at {hub}: {made.get('result')}")
         ran.append("installed")
         downloads = temp / "downloads"
         downloads.mkdir()
@@ -1042,15 +1338,25 @@ def exercise(browser: str, shots: Path | None = None) -> int:
     return len(ran)
 
 
+def _positive(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
+    return value
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", help="path to a Chrome, Edge, or other Chromium-based browser")
-    parser.add_argument("--shots", type=Path, help="folder to write the rule-focus screenshots into, created when absent")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--shots", type=Path, help="folder to write the rule-focus screenshots into, created when absent")
+    only.add_argument("--repeat", type=_positive, metavar="N", help="run only the two steps that race the page's scrolling, N rounds, with each race widened")
     arguments = parser.parse_args(sys.argv[1:])
     try:
-        count = exercise(find_browser(arguments.browser), arguments.shots)
+        browser = find_browser(arguments.browser)
+        passed = f"{exercise(browser, arguments.shots)} checks" if arguments.repeat is None else f"{repeat(browser, arguments.repeat)} rounds"
     except Exception as exc:
         print(f"Canon hub exercise failed: {exc}", file=sys.stderr)
         return 1
-    print(f"Canon hub exercise passed: {count} checks.")
+    print(f"Canon hub exercise passed: {passed}.")
     return 0

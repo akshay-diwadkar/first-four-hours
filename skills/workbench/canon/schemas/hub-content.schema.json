@@ -62,10 +62,9 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "character", "thesis", "page"],
+            "required": ["name", "thesis", "page"],
             "properties": {
               "name": {"type": "string", "minLength": 1},
-              "character": {"type": "string", "minLength": 1},
               "thesis": {"type": "string", "minLength": 1},
               "page": {"$ref": "#/$defs/page"}
             }

@@ -27,6 +27,7 @@ MOTION_KEYS = {"rule", "frames_ms", "duration_ms", "delay_ms", "easing"}
 SCROLL_KEYS = {"rule", "frames_px", "scroll_range", "easing"}
 ANCHORING = "Anchoring test"
 BAR_PARTS = ("No idea", "Not carried through", "Unfinished", "Ordinary", "Unearned boldness")
+UNCHECKED_RE = re.compile(r"\bunchecked\b", re.IGNORECASE)
 CATALOGUE_RE = re.compile(r"^- \*\*(.+?)\*\*:")
 ADDITION_RE = re.compile(r"^- \d{4}-\d{2}-\d{2}: \*\*(.+?)\*\*:")
 
@@ -528,6 +529,23 @@ def unrendered_problems(unrendered: Any, results: list[Any], counts: dict[str, i
     return problems
 
 
+def unchecked_problems(unchecked: Any, counts: dict[str, int]) -> list[str]:
+    if not isinstance(unchecked, list):
+        return [
+            "unchecked must list each System > Motion entry whose motion the canon says is unchecked "
+            "and a judged surface carries, or be []"
+        ]
+    problems: list[str] = []
+    for k, name in enumerate(unchecked, start=1):
+        if not isinstance(name, str) or named_rule(name, counts) != name or not name.startswith(f"{MOTION} #"):
+            problems.append(f'unchecked {k} must name a System > Motion entry of the canon, as "System > Motion #2"')
+            continue
+        j = next((j for j, earlier in enumerate(unchecked[: k - 1], start=1) if earlier == name), None)
+        if j is not None:
+            problems.append(f"unchecked {k} repeats unchecked {j}")
+    return problems
+
+
 def shape_problems(
     data: Any,
     has_canon: bool,
@@ -536,6 +554,7 @@ def shape_problems(
     slop: set[str],
     timings: list[dict[str, str]],
     barred: bool,
+    unchecked_motion: bool,
 ) -> list[str]:
     if not isinstance(data, dict):
         return ["verdict must be a JSON object"]
@@ -548,7 +567,7 @@ def shape_problems(
     if not surface and has_canon:
         return ["a fork verdict takes no --canon"]
     fields = ("mode", "results", "siblings")
-    problems = [f"unknown field: {key}" for key in data if key not in (*fields, *(("unrendered",) if surface else ()))]
+    problems = [f"unknown field: {key}" for key in data if key not in (*fields, *(("unrendered", "unchecked") if surface else ()))]
     problems.extend(f"missing field: {key}" for key in (fields if surface else fields[:2]) if key not in data)
     siblings = data.get("siblings")
     if "siblings" in data:
@@ -612,6 +631,8 @@ def shape_problems(
                 "a verdict without drift must render or list as unrendered every viewing context; missing: "
                 + ", ".join(f"{CONTEXTS} #{n}" for n in missing)
             )
+    if surface and (unchecked_motion or "unchecked" in data):
+        problems.extend(unchecked_problems(data.get("unchecked"), counts))
     return problems
 
 
@@ -655,6 +676,7 @@ def main() -> int:
     kept: set[str] = set()
     timings: list[dict[str, str]] = []
     barred = False
+    unchecked_motion = False
     if args.canon is not None:
         if not args.canon.is_file():
             return fail(f"canon must be an existing UTF-8 text file: {args.canon}")
@@ -669,6 +691,7 @@ def main() -> int:
         kept = kept_conventions(canon_text)
         timings = motion_timings(canon_text)
         barred = quality_bar_met(canon_text)
+        unchecked_motion = any(UNCHECKED_RE.search(entry) for entry in rule_entries(canon_text)[MOTION])
     if args.slug is not None and args.canon is None:
         return fail("--slug seals a surface verdict and needs --canon")
     if args.slug is not None and isinstance(data, dict) and data.get("mode") == "fork":
@@ -677,7 +700,7 @@ def main() -> int:
         slop = slop_names(repo_root)
     except (OSError, ValueError):
         return fail("slop catalogue must be UTF-8 text: the shipped catalogue and .canon/slop-additions.md")
-    problems = shape_problems(data, args.canon is not None, counts, kept, slop, timings, barred)
+    problems = shape_problems(data, args.canon is not None, counts, kept, slop, timings, barred, unchecked_motion)
     if problems:
         print("\n".join(problems))
         return 1
@@ -700,7 +723,7 @@ def main() -> int:
             }
             for result in results
         ]
-        extra = {"unrendered": unrendered} if "unrendered" in data else {}
+        extra = {key: data[key] for key in ("unrendered", "unchecked") if key in data}
         print(json.dumps({"mode": data["mode"], "verdict": overall, **extra, "results": summary}))
         return 0
     try:
@@ -716,6 +739,7 @@ def main() -> int:
             "verdict": overall,
             "canon": digest(str(args.canon)),
             "unrendered": unrendered or [],
+            "unchecked": data.get("unchecked", []),
             "siblings": [digest(sibling) for sibling in data["siblings"]],
             "results": [
                 {

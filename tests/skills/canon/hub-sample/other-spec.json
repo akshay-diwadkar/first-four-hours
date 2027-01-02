@@ -8,6 +8,7 @@
       "fold": true,
       "states": [
         "decided",
+        "fullsize",
         "earlier",
         "light"
       ]
@@ -20,6 +21,7 @@
       "fold": true,
       "states": [
         "decided",
+        "fullsize",
         "earlier",
         "light"
       ]
@@ -33,6 +35,7 @@
       "states": [
         "surfaces",
         "consolidated",
+        "fullsize",
         "light"
       ]
     },
@@ -45,6 +48,7 @@
       "states": [
         "surfaces",
         "consolidated",
+        "fullsize",
         "light"
       ]
     }

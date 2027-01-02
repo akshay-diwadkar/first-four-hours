@@ -2,7 +2,7 @@
 name: blueprint
 description: "Plan a repository change before anyone implements it, sealing an implementation-complete `blueprint.md` that leaves the executor no design decision; skip implementation."
 metadata:
-  version: "2.9.0"
+  version: "2.10.0"
 ---
 
 Plan in this session.
@@ -14,8 +14,8 @@ The plan records each decision an executor could get wrong, with the check that 
 Pick a provisional tier at intake and re-derive it from your decisions; it can rise, never fall. [Challenge and rehearsal](references/challenge-and-rehearsal.md#tier) lists the signals.
 
 - **Quick**, the default: brief exploration, a self-check, a plan of about 6KB.
-- **Standard**, when a consumer outside the changed package or a propagation to another file matters: full exploration, one fresh challenger, else the Challenger brief run by you, about 12KB.
-- **Critical**: every invariant's violation paths, one fresh challenger, about 20KB.
+- **Standard**, when a consumer outside the changed package or a propagation to another file matters: full exploration, two fresh challengers, else the Challenger brief run by you, about 12KB.
+- **Critical**: every invariant's violation paths, two fresh challengers, about 20KB.
 
 ## Workflow
 
@@ -27,7 +27,7 @@ Pick a provisional tier at intake and re-derive it from your decisions; it can r
 6. **Desk check and trace.** Run the [desk check](references/challenge-and-rehearsal.md#desk-check)'s Premises on the whole plan, its Design on each rule the plan states, and its Exists, Launches, and Fits on each planned Proof run and Run, and trace each clause ID to a decision, step, and Run. A gap returns to step 3 or 5, never into the file.
 7. **Write once.** Prepare the workspace exactly as in [README](README.md), then write the whole `blueprint.md` in one write, with [Declared text](references/declared-text.md) and [Incomplete gates](references/incomplete-gates.md) as the planning contract routes, running `check` as the write's verification where your edit tool takes one. Then finish the desk check with Passes, Rejects, and Premises' drafted-text check. Done when `check` reports no diagnostics.
 8. **Challenge** by tier per [Challenge and rehearsal](references/challenge-and-rehearsal.md), with the [Challenger brief](references/challenger-brief.md).
-9. **Repair once.** Settle every finding against evidence you re-derive from source, including the premise of any closure a challenger proposes, or return it to the user, apply one consolidated edit checked by `check`, and rerun the desk check on each Proof run, Run, and wording deliverable whose text or input it changed. A second round is a planning failure: name its cause in the report.
+9. **Repair once.** Settle every finding against evidence you re-derive from source, including the premise of any closure a challenger proposes, or return it to the user, apply one consolidated edit checked by `check`, rerun the desk check on each Proof run, Run, and wording deliverable whose text or input it changed, then [recheck](references/challenge-and-rehearsal.md#recheck) each finding and change: what fails is cut, never rewritten. Any other second round is a planning failure: name its cause in the report.
 10. **Seal or stop.** Once the [Seal gate](references/challenge-and-rehearsal.md#seal-gate) holds, check and seal exactly as in [README](README.md); otherwise stop unsealed and report why, never weakening an outcome, check, or proof below what the Seal gate requires. Done when your report names the sealed path or stop and the tier, and distinguishes mechanical seal success, your evidence-backed readiness judgment, and unstarted implementation and verification.
 
 ## Decision ledger

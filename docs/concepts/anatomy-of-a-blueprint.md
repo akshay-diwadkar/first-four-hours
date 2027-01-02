@@ -30,7 +30,7 @@ Main risk: /search/suggest shares the search handler, so it is limited too.
 
 **Why it's there.** This is the part to read before you go on. In a few lines it states the approach, what must stay true, and what will not change. If the Goal is wrong, nothing below it matters, so it comes first and it is short enough to reject.
 
-The tier sets how hard the plan was challenged and how long it may be. This plan is Critical because its effect is outward-facing, so a separate fresh-context challenger read it; a Quick plan gets a self-check and is held to about 6KB.
+The tier sets how hard the plan was challenged and how long it may be. This plan is Critical because its effect is outward-facing, so two separate fresh-context challengers read it; a Quick plan gets a self-check and is held to about 6KB.
 
 ## Facts: what the executor cannot see
 
@@ -109,9 +109,9 @@ The Trace is an index, not a restatement. `/blueprint` numbered your request's t
 
 ## What the seal adds, and what it does not
 
-Line 1 of the file is an HTML comment naming the contract version. Sealing appends two generated receipts as the last two lines: `blueprint-proof` records the hash of every cited source and every existing target, and `blueprint-validation` binds the plan's text to that proof. A sealed plan never changes. If the request changes, `/blueprint` writes a new plan in a fresh folder.
+Line 1 of the file is an HTML comment naming the contract version. Sealing appends two generated receipts as the last two lines: `blueprint-proof` records the hash of every cited source and every existing target, and `blueprint-validation` binds the plan's text to that proof. The build never changes a sealed plan. If you change the request before the build starts, `/blueprint` amends the plan and seals it again.
 
-The seal proves shape and binding: the sections are in order, each target exists or is absent as declared, and the cited files are the ones the planner read. It does not prove the plan is good. That was the challenger's job. Before sealing, a separate fresh-context agent read the draft the way a faithful executor with no design authority would follow it. In this plan it noticed that step 2 never mentioned `/search/suggest`, which shares the search handler: a faithful executor would have limited it without anyone deciding to. The planner made it explicit in the Goal and the Trace, and only then sealed.
+The seal proves shape and binding: the sections are in order, each target exists or is absent as declared, and the cited files are the ones the planner read. It does not prove the plan is good. That was the challengers' job. Before sealing, two separate fresh-context agents read the draft the way a faithful executor with no design authority would follow it. In this plan one of them noticed that step 2 never mentioned `/search/suggest`, which shares the search handler: a faithful executor would have limited it without anyone deciding to. The planner made it explicit in the Goal and the Trace, both read that change, and only then was the plan sealed.
 
 ## Read next
 

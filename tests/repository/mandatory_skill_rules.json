@@ -683,14 +683,21 @@
     "skill": "canon",
     "source": "references/direction.md",
     "surface": "doctor",
-    "text": "Take the idea, never the look: a candidate may learn why a reference works but never carries over its recognisable combination of layout, type, colour, and imagery, and no code, images, font files, or copy from a reference go into any page you build."
+    "text": "Take the idea, never the look: a design may learn why a reference works but never carries over its recognisable combination of layout, type, colour, and imagery, and no code, images, font files, or copy from a reference go into any page you build."
   },
   {
     "id": "canon.signature-interaction-limits",
     "skill": "canon",
     "source": "references/direction.md",
     "surface": "doctor",
-    "text": "It never changes scroll speed or direction, and on a phone, or a screen where someone does a task, such as an app view or a form, it pins nothing and never makes a control or content wait for it. Build it only from CSS or Web Animations that run on the clock or a scroll timeline themselves, each named in its page's spec entry: no script that reads scroll, wheel, touch, or pointer input drives or seeks them or changes how the page scrolls."
+    "text": "It never changes scroll speed or direction, and on a phone, or a screen where someone does a task, such as an app view or a form, it pins nothing and never makes a control or content wait for it."
+  },
+  {
+    "id": "canon.love-moves-on",
+    "skill": "canon",
+    "source": "references/direction.md",
+    "surface": "doctor",
+    "text": "Only a direction the user says they love, in their own words, goes on to step 8; you never claim their love for them and never suggest going on without it."
   },
   {
     "id": "canon.signature-interaction-still-version",

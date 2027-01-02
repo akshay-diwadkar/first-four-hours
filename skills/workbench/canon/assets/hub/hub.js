@@ -22,7 +22,7 @@ const ROUNDS = D.rounds, NEW = ROUNDS[ROUNDS.length - 1], CUR = NEW.n;
 const STAT = {open:'Open', approved:'Approved', declined:'Turned down'};
 const R = {love:{l:'Love',i:'\u2665',k:'1'}, like:{l:'Like',i:'\u2191',k:'2'}, mixed:{l:'Mixed',i:'\u2248',k:'3'}, dislike:{l:'Dislike',i:'\u2193',k:'4'}};
 const ABOUT = ['Idea','Layout','Type','Colour','Imagery','Motion','Tone'];
-const CALL = {again:['Fix it', 'Another round: its builder fixes every problem, then it is checked again.', 'Another round'], drop:['Drop it', 'It leaves the hub. Its rough stays.', 'Drop it'], other:['Replace it', 'Have another rough or mix built in its place.', 'Build something else in its place']};
+const CALL = {again:['Fix it', 'Another round: its builder fixes every problem, then it is checked again.', 'Another round'], drop:['Drop it', 'It leaves the hub. Its first screen stays.', 'Drop it'], other:['Replace it', 'Have another first screen or mix built in its place.', 'Build something else in its place']};
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const day = d => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d); return m ? (+m[3]) + ' ' + MONTHS[+m[2] - 1] : d; };
 const label = id => { const s = String(id).replace(/[-_]+/g, ' '); return s[0].toUpperCase() + s.slice(1); };
@@ -33,11 +33,11 @@ const KINDS = ['surfaces', 'brief', 'references', 'roughs', 'designs'];
 const stagesOf = rd => rd.change ? ['change'] : rd.kind === 'Canon' ? ['canon'] : [...KINDS.filter(k => rd[k]), 'canon'];
 const isLocked = (rd, id) => id === 'canon' && !rd.draft;
 const present = rd => stagesOf(rd).filter(id => !isLocked(rd, id));
-const STAGE = {surfaces:['Surfaces', 'As built'], brief:['Brief', 'What I understood'], references:['References', 'Real work, viewed'], roughs:['Roughs', 'First screens'], designs:['Designs', 'Your picks, built'], canon:['Draft canon', 'Read it, approve it'], change:['Change', 'Your decision']};
+const STAGE = {surfaces:['Surfaces', 'As built'], brief:['Brief', 'What I understood'], references:['References', 'Real work, viewed'], roughs:['First screens', 'Play them live'], designs:['Built out', 'Your choice, in full'], canon:['Draft canon', 'Read it, approve it'], change:['Change', 'Your decision']};
 
 /* ---------- state (kept in this browser only, survives reloads) ---------- */
-const fresh = () => ({view:null, round:CUR, refs:{}, brief:{}, roughs:{}, picks:[], dreact:{}, marks:[], chosen:null, nr:{}, surf:{}, cnotes:{}, approve:false, decision:null, cnote:'', dh:'', ch:''});
-const freshU = () => ({ref:0, shot:0, rough:null, dsel:null, vers:{}, dpage:0, dstate:'look', dmotion:null, marking:false, cdev:0, cstate:'look', cmp:'draft', sec:null, limit:null, sideFor:null, sideTop:0});
+const fresh = () => ({view:null, round:CUR, refs:{}, brief:{}, roughs:{}, dreact:{}, marks:[], chosen:null, nr:{}, surf:{}, cnotes:{}, approve:false, decision:null, cnote:'', dh:'', ch:''});
+const freshU = () => ({ref:0, shot:0, rough:null, dsel:null, vers:{}, dpage:0, dstate:'look', dmotion:null, marking:false, cdev:0, cstate:'look', cmp:'draft', sec:null, sideFor:null, sideTop:0});
 const KEY = 'canon-hub:' + location.pathname + ':round-' + CUR;
 const BLANK = fresh();
 let S = fresh(), U = freshU();
@@ -45,8 +45,6 @@ try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (
 if (S.dh !== draftHash()) { S.approve = false; S.cnotes = {}; }
 if (S.ch !== changeHash()) { S.decision = null; S.cnote = ''; }
 S.dh = draftHash(); S.ch = changeHash();
-const names = (l, k = 'name') => (l || []).map(x => x[k]);
-S.picks = (S.picks || []).filter(p => names(NEW.roughs).includes(p)).slice(0, 3);
 const plain = o => !!o && typeof o === 'object' && !Array.isArray(o);
 if (!plain(S.brief)) S.brief = {};
 if (!plain(S.cnotes)) S.cnotes = {};
@@ -101,13 +99,13 @@ function badge(id, rd) {
   if (id === 'surfaces') return S.surf.call ? (S.surf.call === 'consolidate' ? 'consolidate' : 'new look') : rd.surfaces.differences.length + '';
   if (id === 'brief') { const n = notes(S.brief); return n ? n + ' note' + (n > 1 ? 's' : '') : ''; }
   if (id === 'references') return rd.references.filter(x => has(S.refs[x.name])).length + ' / ' + rd.references.length;
-  if (id === 'roughs') return S.picks.length ? S.picks.length + ' picked' : rd.roughs.length + '';
+  if (id === 'roughs') return rd.roughs.filter(x => has(S.roughs[x.name])).length + ' / ' + rd.roughs.length;
   if (id === 'designs') return S.marks.length ? S.marks.length + (S.marks.length === 1 ? ' mark' : ' marks') : groups(rd).length + '';
   if (id === 'canon') { const n = notes(S.cnotes); return S.approve ? 'approve' : (n ? n + ' noted' : ''); }
   if (id === 'change') return S.decision ? (S.decision === 'approve' ? 'approve' : 'turn down') : '';
   return '';
 }
-function sub(id, rd) { return id === 'roughs' ? rd.roughs.length + ' first screens' : id === 'canon' && isLocked(rd, id) ? 'Unlocks when you choose' : STAGE[id][1]; }
+function sub(id, rd) { return id === 'canon' && isLocked(rd, id) ? 'Unlocks when you choose' : STAGE[id][1]; }
 function rail() {
   const rd = RD(), r_o = ro(), list = stagesOf(rd), cur = present(rd).indexOf(S.view);
   let h = r_o ? `<button class="stage back" data-round="${CUR}"><span class="stage-n"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg></span><span class="stage-t">Back to round ${CUR}<span class="stage-s">The open round</span></span></button>` : '';
@@ -230,53 +228,44 @@ function strip() {
 function stepRef(d) { const n = RD().references.length; U.ref = (U.ref + d + n) % n; U.shot = 0; render(); }
 function setShot(i) { if (i < 0 || i >= RD().references[U.ref].screens.length) return; U.shot = i; render(); }
 
-/* ---------- roughs ---------- */
+/* ---------- first screens ---------- */
 const art = r => `<div class="art"><iframe src="${url(r.page)}" title="${esc(r.name)}" tabindex="-1"></iframe></div>`;
 const fitOne = a => { const p = a.parentElement; if (p.clientWidth) a.style.transform = `scale(${p.clientWidth / 1440}, ${p.clientHeight / 900})`; };
 const rob = new ResizeObserver(es => es.forEach(e => { const a = $(':scope > .art', e.target); if (a) fitOne(a); }));
 function fitArt() { $$('.art').forEach(a => { fitOne(a); rob.observe(a.parentElement); }); }
 addEventListener('resize', () => { fitArt(); cueSide(); cueSegs(); if (S.view === 'designs') sizeDevice(); if (S.view === 'change') { cueCards(); fitPair(); } });
-const LIMIT = '<span class="limit" role="status">Three is the limit. Unpick one to pick this.</span>';
+/* The list runs oldest first; the wall and the opened screen's arrows run from its last item to its first. */
 function vRoughs(rd) {
-  const x = X();
-  return `<section class="view"><div class="view-h"><div><div class="kicker">Roughs \u00b7 ${rd.roughs.length} first screens</div><h1>Pick two or three to build in full.</h1>
-  <p class="lede">Open one to see it live and react to its character. Each passed a fresh art director's trace and a fresh judge before it reached you.</p></div>
-  <div class="counter">Picked <b>${x.picks.length}</b> of 3</div></div>
-  <div class="wall">${rd.roughs.map((r, i) => { const rr = x.roughs[r.name] || {}; const p = x.picks.includes(r.name);
-    return `<article class="rough ${p ? 'picked' : ''}"><button class="rough-shot" data-open="${i}" aria-label="Open ${esc(r.name)}">${art(r)}</button>
-     <div class="rough-body"><div class="rough-name">${esc(r.name)}<i class="rdot ${rr.r || (has(rr) ? 'note' : '')}" style="margin-left:auto"></i></div><div class="rough-char">${esc(r.character)}</div>
-    <div class="rough-foot">${U.limit === r.name ? LIMIT : ''}<button class="pick" data-pick="${i}">${p ? '\u2713 Picked' : 'Pick'}</button></div></div></article>`; }).join('')}</div>
+  const x = X(), done = rd.roughs.filter(r => has(x.roughs[r.name])).length;
+  return `<section class="view"><div class="view-h"><div><div class="kicker">First screens \u00b7 live</div><h1>Which one do you love?</h1>
+  <p class="lede">Open one and play with it, then react. If you love only a part, say which.</p></div>
+  <div class="counter"><b>${done}</b> of ${rd.roughs.length} reacted</div></div>
+  <div class="wall">${rd.roughs.map((r, i) => { const rr = x.roughs[r.name] || {};
+    return `<article class="rough"><button class="rough-shot" data-open="${i}" aria-label="Open ${esc(r.name)}">${art(r)}</button>
+     <div class="rough-body"><div class="rough-name">${esc(r.name)}<i class="rdot ${rr.r || (has(rr) ? 'note' : '')}" style="margin-left:auto"></i></div><div class="rough-idea">${esc(r.thesis)}</div></div></article>`; }).reverse().join('')}</div>
   </section>`;
 }
 function roughFocus(rd) {
-  const x = X(), r = rd.roughs[U.rough], rr = x.roughs[r.name] || {}, p = x.picks.includes(r.name);
+  const x = X(), r = rd.roughs[U.rough], rr = x.roughs[r.name] || {};
   return `<div class="overlay" data-close>
   <div class="focus" style="max-width:1400px;width:100%;margin:auto" onclick="event.stopPropagation()">
    <div class="stage-view"><div class="frame" style="background:#fff">${art(r)}</div>
-   <div class="kicker" style="margin-top:12px;color:var(--faint)">${U.rough + 1} of ${rd.roughs.length}</div>
+   <div class="kicker" style="margin-top:12px;color:var(--faint)">${rd.roughs.length - U.rough} of ${rd.roughs.length}</div>
     <button class="nav-arrow l" data-rstep="-1" style="opacity:1">\u2190</button><button class="nav-arrow r" data-rstep="1" style="opacity:1">\u2192</button>
    <div class="viewer-foot"><span>Live page \u00b7 first screen</span><button class="zoom" data-close>Close <kbd>Esc</kbd></button></div></div>
-   <aside class="side" id="side"><div><div class="kicker">Rough</div><h2>${esc(r.name)}</h2></div>
+   <aside class="side" id="side"><div><div class="kicker">First screen</div><h2>${esc(r.name)}</h2></div>
     <p style="margin:0;color:var(--muted);font-size:13.5px">${esc(r.thesis)}</p>
-    <p style="margin:0;font-size:13.5px"><span style="color:var(--faint)">Character:</span> ${esc(r.character)}</p>
-    <button class="btn ${p ? 'primary' : ''}" data-pick="${U.rough}">${p ? '\u2713 Picked' : 'Pick this rough'} <kbd>P</kbd></button>${U.limit === r.name ? LIMIT : ''}
-    ${reactBlock(rr, 'Anything about it, in your words')}
-    ${p ? `<div><div class="lbl">What feels right about its character?</div><textarea class="note" data-cr placeholder="How it treats the person using it, apart from its look">${esc(rr.right || '')}</textarea></div>
-    <div><div class="lbl">What feels off?</div><textarea class="note" data-co>${esc(rr.off || '')}</textarea></div>` : ''}
+    ${reactBlock(rr, 'What do you love, or what puts you off?')}
    </aside></div></div>`;
 }
 function afterRoughs(rd) {
   $('#layer').innerHTML = U.rough !== null ? roughFocus(rd) : '';
   $$('[data-open]').forEach(b => b.onclick = () => { U.rough = +b.dataset.open; render(); });
-  $$('[data-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); togglePick(+b.dataset.pick); });
   $$('[data-close]').forEach(b => b.onclick = e => { if (e.target === b || b.tagName === 'BUTTON') { U.rough = null; render(); } });
   $$('[data-rstep]').forEach(b => b.onclick = () => stepRough(+b.dataset.rstep));
   if (U.rough !== null) {
     const name = rd.roughs[U.rough].name, side = $('#side');
     wireReact(side, () => S.roughs[name] || (S.roughs[name] = {}), (r, quiet) => { S.roughs[name] = r; save(); quiet ? (tray(), rail()) : render(); });
-    const cr = $('[data-cr]', side), co = $('[data-co]', side);
-    if (cr) cr.oninput = () => { (S.roughs[name] = S.roughs[name] || {}).right = cr.value; save(); tray(); };
-    if (co) co.oninput = () => { (S.roughs[name] = S.roughs[name] || {}).off = co.value; save(); tray(); };
     if (U.sideFor === name) side.scrollTop = U.sideTop; else { U.sideFor = name; U.sideTop = 0; }
     side.onscroll = () => { U.sideTop = side.scrollTop; cueSide(); };
     cueSide(); $$('#side textarea').forEach(t => sob.observe(t));
@@ -284,14 +273,7 @@ function afterRoughs(rd) {
 }
 function cueSide() { const side = $('.overlay #side'); if (side) side.classList.toggle('more', side.scrollHeight - side.clientHeight - side.scrollTop > 1); }
 const sob = new ResizeObserver(() => cueSide());
-function togglePick(i) {
-  const n = RD().roughs[i].name;
-  if (S.picks.includes(n)) { S.picks = S.picks.filter(q => q !== n); U.limit = null; }
-  else if (S.picks.length < 3) { S.picks = [...S.picks, n]; U.limit = null; }
-  else U.limit = n;
-  save(); render();
-}
-function stepRough(d) { const n = RD().roughs.length; U.rough = (U.rough + d + n) % n; render(); }
+function stepRough(d) { const n = RD().roughs.length; U.rough = (U.rough - d + n) % n; render(); }
 
 /* ---------- designs ---------- */
 function groups(rd) { const m = new Map(); rd.designs.forEach(d => { if (!m.has(d.name)) m.set(d.name, []); m.get(d.name).push(d); }); return [...m.values()].map(l => l.sort((a, b) => a.version - b.version)); }
@@ -327,10 +309,10 @@ function vDesigns(rd) {
   const marks = x.marks.filter(m => m.d === d.name && m.v === d.version);
   const chosen = x.chosen === dk(d);
   const head = nr
-    ? `<div><div class="kicker">Design \u00b7 not ready</div><h1>${esc(d.name)} isn't ready <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
+    ? `<div><div class="kicker">Built out \u00b7 not ready</div><h1>${esc(d.name)} isn't ready <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
   <p class="lede">It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it.</p></div>
   <div class="counter"><span class="rstat declined">Not ready</span></div>`
-    : `<div><div class="kicker">Design \u00b7 full build of a pick</div><h1>${esc(d.name)} <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
+    : `<div><div class="kicker">Built out \u00b7 full build</div><h1>${esc(d.name)} <span style="color:var(--faint);font-weight:500">\u00b7 version ${d.version}</span></h1>
   <p class="lede">${esc(d.thesis)}</p></div>
   ${d.chosen ? '<span class="rstat approved">Chosen</span>' : d.not_chosen ? '<span class="rstat declined">Not chosen</span>' : `<button class="btn primary" style="flex:0 0 auto" data-choose ${latest ? '' : 'disabled'}>${chosen ? '\u2713 Chosen' : 'Choose this design'}</button>`}`;
   const c = x.nr[dk(d)] || {};
@@ -501,9 +483,8 @@ function compile() {
   if (briefs.length) { out.push('Brief'); briefs.forEach(b => out.push('- ' + b.heading + ': "' + S.brief[b.heading].k + ': ' + S.brief[b.heading].t.trim() + '"')); }
   const refs = (rd.references || []).filter(q => has(S.refs[q.name]));
   if (refs.length) { out.push('References'); refs.forEach(q => out.push(line('#' + (rd.references.indexOf(q) + 1) + ' ' + q.name, S.refs[q.name]))); }
-  const rs = (rd.roughs || []).filter(r => has(S.roughs[r.name]) || S.picks.includes(r.name));
-  if (rs.length) { out.push('Roughs'); if (S.picks.length) out.push('- Picks: ' + S.picks.join(', '));
-    rs.forEach(r => { const rr = S.roughs[r.name] || {}; if (has(rr)) out.push(line(r.name, rr)); if ((rr.right || '').trim()) out.push('  - ' + r.name + ', right about its character: "' + rr.right.trim() + '"'); if ((rr.off || '').trim()) out.push('  - ' + r.name + ', off: "' + rr.off.trim() + '"'); }); }
+  const rs = (rd.roughs || []).filter(r => has(S.roughs[r.name]));
+  if (rs.length) { out.push('First screens'); rs.forEach(r => out.push(line(r.name, S.roughs[r.name]))); }
   (rd.designs || []).forEach(d => {
     const key = dk(d), dr = S.dreact[key], dm = S.marks.filter(m => m.d === d.name && m.v === d.version && (m.note || '').trim()), ch = S.chosen === key, c = S.nr[key];
     if (d.not_ready && c && (c.call || (c.note || '').trim())) { out.push('Not ready: ' + d.name + ', version ' + d.version); if (c.call) out.push('- ' + CALL[c.call][2]); if ((c.note || '').trim()) out.push('- "' + c.note.trim() + '"'); }
@@ -516,7 +497,7 @@ function compile() {
 }
 function count() {
   const rd = NEW, parts = rd.draft ? draftParts(rd.draft.text) : null;
-  return (rd.brief || []).filter(b => said(S.brief[b.heading])).length + (rd.references || []).filter(q => has(S.refs[q.name])).length + (rd.roughs || []).filter(r => has(S.roughs[r.name])).length + S.picks.length
+  return (rd.brief || []).filter(b => said(S.brief[b.heading])).length + (rd.references || []).filter(q => has(S.refs[q.name])).length + (rd.roughs || []).filter(r => has(S.roughs[r.name])).length
     + S.marks.filter(m => (m.note || '').trim()).length + (rd.designs || []).filter(d => !d.not_ready && has(S.dreact[dk(d)])).length + (S.chosen ? 1 : 0)
     + (rd.designs || []).filter(d => d.not_ready && S.nr[dk(d)] && (S.nr[dk(d)].call || (S.nr[dk(d)].note || '').trim())).length
     + (rd.surfaces ? (S.surf.call ? 1 : 0) + ((S.surf.note || '').trim() ? 1 : 0) : 0) + (parts ? (S.approve ? 1 : 0) + parts.secs.filter(s => (S.cnotes[s.h] || '').trim()).length : 0)
@@ -564,7 +545,7 @@ function closeOverlays() {
   if (!$('#tray-preview').hidden) closePreview();
   if (U.rough !== null) { U.rough = null; render(); }
 }
-const sideNote = () => ['[data-note]', '[data-cr]', '[data-nrnote]'].map(s => $('#side ' + s)).find(Boolean);
+const sideNote = () => ['[data-note]', '[data-nrnote]'].map(s => $('#side ' + s)).find(Boolean);
 document.addEventListener('keydown', e => {
   if (e.target.matches('textarea,input')) {
     if (e.key === 'Escape') {
@@ -585,7 +566,7 @@ document.addEventListener('keydown', e => {
     else if ('1234'.includes(k) && k) { const b = $(`#side [data-r="${Object.keys(R)[+k - 1]}"]`); if (b) b.click(); }
     else if (k === 'n') { e.preventDefault(); const t = $('#side [data-note]'); if (t) t.focus(); }
   } else if (S.view === 'roughs' && U.rough !== null) {
-    if (k === 'arrowright') stepRough(1); else if (k === 'arrowleft') stepRough(-1); else if (k === 'p') { if (!ro()) togglePick(U.rough); }
+    if (k === 'arrowright') stepRough(1); else if (k === 'arrowleft') stepRough(-1);
     else if ('1234'.includes(k) && k) { const b = $(`#side [data-r="${Object.keys(R)[+k - 1]}"]`); if (b) b.click(); }
     else if (k === 'n') { e.preventDefault(); const t = sideNote(); if (t) t.focus(); }
   } else if (S.view === 'designs') {
@@ -602,7 +583,7 @@ function render() {
   $('#layer').innerHTML = ''; $('#main').innerHTML = V[0](rd); V[1](rd); rail(); tray(); fitArt(); cueSegs(); if (U.rough === null) U.sideFor = null; document.fonts.ready.then(() => { cueSegs(); cueSide(); });
   $('#main').classList.toggle('readonly', ro());
   if (ro()) { $('#main .view').insertAdjacentHTML('afterbegin', `<div class="ro-note">Round ${rd.n} was ${STAT[rd.status].toLowerCase()} on ${esc(day(rd.date))}. It stays as it was: read it here, and react in round ${CUR}.</div>`);
-    $$('#main [data-r],#main [data-a],#main [data-pick],#main [data-bn],#main [data-mark],#main [data-approve],#main [data-dec],#main [data-cn],#main [data-call],#main [data-sv],#main [data-choose],#main textarea').forEach(e => e.disabled = true); }
+    $$('#main [data-r],#main [data-a],#main [data-bn],#main [data-mark],#main [data-approve],#main [data-dec],#main [data-cn],#main [data-call],#main [data-sv],#main [data-choose],#main textarea').forEach(e => e.disabled = true); }
 }
 
 /* ---------- capture states ---------- */
@@ -623,11 +604,9 @@ const STATES = {
   fullsize() { if (stage('references')) click('[data-zoom]'); },
   noted() { if (!stage('brief')) return; click('[data-bn]'); type('[data-bt]', 'This is not quite right.'); },
   switched() { if (!stage('brief')) return; click('[data-b="0"] [data-bn="Correct"]'); type('[data-bt="0"]', 'This is not quite right.'); click('[data-b="0"] [data-bn="Add"]'); },
-  'picked-react'() { if (!stage('roughs')) return; if (U.rough !== 0) click('[data-open="0"]'); click('#side [data-r="like"]'); const p = $('#side [data-pick]'); if (p && !/Picked/.test(p.textContent)) p.click(); },
-  'fourth-pick'() { if (!stage('roughs')) return; [0, 1, 2].forEach(i => { const b = $(`[data-pick="${i}"]`); if (b && !/Picked/.test(b.textContent)) b.click(); }); click('[data-pick="3"]'); },
   cleared() { if (!count()) STATES.reacted(); if ($('#tray-preview').hidden) click('#tray-toggle'); click('#tray-clear'); },
-  picked() { if (!stage('roughs')) return; const picked = $$('.pick'); picked.slice(0, 2).forEach(b => { if (!/Picked/.test(b.textContent)) b.click(); }); },
-  focus() { if (!stage('roughs')) return; U.rough === null && click('[data-open="0"]'); },
+  focus() { if (!stage('roughs')) return; U.rough === null && click('[data-open]'); },
+  loved() { STATES.focus(); if (S.view !== 'roughs') return; const b = $('#side [data-r="love"]'); if (b && !b.classList.contains('on')) b.click(); },
   'middle-page'() { if (!stage('canon')) return; const b = $$('[data-cdev]'); if (b.length) b[Math.floor(b.length / 2)].click(); },
   marking() {
     if (!stage('designs')) return; const tab = $('.dtab:not(.nr)'); if (tab && !tab.classList.contains('on')) tab.click();

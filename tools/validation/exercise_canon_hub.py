@@ -32,7 +32,7 @@ from exercise_paper_runtime import ExerciseError, Session, find_browser
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "skills" / "workbench" / "canon" / "scripts" / "cli.py"
 SAMPLE = ROOT / "tests" / "skills" / "canon" / "hub-sample"
-CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "rough-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "rough-picks", "clear-undo", "switch-strip", "change-labels", "change-fold", "change-wrap", "change-focus")
+CHECKS = ("installed", "mark-drawn", "mark-version", "design-keys", "notready-note", "screen-keys", "design-thesis", "brief-notes", "section-notes", "mark-remove", "screen-panel", "clear-undo", "switch-strip", "change-labels", "change-fold", "change-wrap", "change-focus")
 PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
 NOT_READY = "It failed its check, so you can't choose it yet. Here is what's wrong, and what you can do with it."
 WAVE = {"file": "wave.svg", "status": "new"}
@@ -102,10 +102,10 @@ WRAP = ("(() => { const v = document.querySelector('.view'), edge = v.getBoundin
         " const c = [...document.querySelectorAll('.cards3 .card')].pop().getBoundingClientRect();"
         " const lines = [...document.querySelectorAll('.toolbar .seg button')].filter(b => { const g = document.createRange(); g.selectNodeContents(b); return new Set([...g.getClientRects()].map(r => Math.round(r.top))).size > 1; }).length;"
         " return {bad, lines, main: [m.scrollWidth, m.clientWidth], doc: [document.documentElement.scrollWidth, innerWidth], card: [c.right, c.bottom], inner: [innerWidth, innerHeight]}; })()")
-SIDE = ("(() => { const s = document.querySelector('#side'), o = document.querySelector('.overlay'), c = s.querySelector('[data-co]');"
+SIDE = ("(() => { const s = document.querySelector('#side'), o = document.querySelector('.overlay'), n = s.querySelector('[data-note]');"
         " return {overflow: getComputedStyle(s).overflowY, bottom: s.getBoundingClientRect().bottom, inner: innerHeight, page: o.scrollHeight - o.clientHeight,"
         " scrollHeight: s.scrollHeight, clientHeight: s.clientHeight, top: s.scrollTop, more: s.classList.contains('more'), cue: getComputedStyle(s, '::after').content,"
-        " co: c ? c.getBoundingClientRect().bottom : null}; })()")
+        " note: n ? n.getBoundingClientRect().bottom : null}; })()")
 READER = ("(() => { const s = document.querySelector('.side.reader'), n = document.querySelector('main.readonly .ro-note'); if (!s || !n) return null;"
           " const q = n.getBoundingClientRect(); return {top: s.getBoundingClientRect().top, max: parseFloat(getComputedStyle(s).maxHeight), inner: innerHeight, note: [q.height, q.bottom]}; })()")
 STRIP_W = "[...document.querySelectorAll('.segw')].find(e => e.querySelector('[data-cdev]'))"
@@ -169,7 +169,7 @@ SECOND = "(() => { const p = document.querySelectorAll('.cards3 .card>p')[1]; re
 
 
 def _content(pdf: Path) -> dict[str, Any]:
-    rough = {"character": "Calm.", "thesis": "A page."}
+    screen, long = {"thesis": "A page."}, {"thesis": "A page whose idea takes many lines to say. " * 30}
     return {
         "product": "Exercise",
         "round": {
@@ -178,10 +178,10 @@ def _content(pdf: Path) -> dict[str, Any]:
             "draft": {"from": "Console", "text": "# Canon: Exercise\n\n## Character\n\n- Calm.\n\n## System\n\n- Quiet.\n", "renders": [{**_render(f"s{n}-app-{d}"), **({"states": [HOVER]} if (n, d) == (1, "desktop") else {})} for n in range(1, 7) for d in ("desktop", "laptop")] + [_render("s7-a-page-whose-name-runs-past-the-caption-at-both")],
                       "replaces": {"name": "Ledger", "date": "2026-12-12", "renders": [{**_render("old-desktop"), "states": [HOVER]}]}},
             "roughs": [
-                {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
-                {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
-                {"name": "Three", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **rough},
-                {"name": "Four", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **rough},
+                {"name": "One", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **long},
+                {"name": "Two", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **screen},
+                {"name": "Three", "page": str(SAMPLE / "roughs" / "one" / "index.html"), **screen},
+                {"name": "Four", "page": str(SAMPLE / "roughs" / "two" / "index.html"), **screen},
             ],
             "designs": [
                 {"name": "Console", "thesis": "An earlier console.", "version": 1, "pages": [_render("s1-app-desktop")]},
@@ -641,22 +641,30 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _escape(session)
     ran.append("notready-note")
 
-    # rough-keys: 1 to 4, N and P on a focused rough.
+    # screen-keys: 1 to 4 and N on an opened first screen, nothing to pick, its live page on top, and a wall that shows the newest first.
     _click(session, '#rail [data-go="roughs"]')
     _click(session, '[data-open="0"]')
     _digit(session, "3")
-    pressed = session.evaluate("(document.querySelector('#side [data-r=\"mixed\"]') || {getAttribute: () => null}).getAttribute('aria-pressed')")
-    _expect("rough-keys", pressed == "true", f"Mixed aria-pressed {pressed!r} after key 3")
+    pressed = _pressed(session, '#side [data-r="mixed"]')
+    _expect("screen-keys", pressed == "true", f"Mixed aria-pressed {pressed!r} after key 3")
     _letter(session, "n")
     saw = _focused(session, "#side [data-note]")
-    _expect("rough-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a rough, focus is {saw}")
+    _expect("screen-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a first screen, focus is {saw}")
     _escape(session)
+    page = "document.querySelector('#main').innerHTML + document.querySelector('#layer').innerHTML"
+    still = (session.evaluate(page), _stored(session))
     _letter(session, "p")
-    _letter(session, "n")
-    saw = _focused(session, "#side [data-note]")
-    _expect("rough-keys", saw.startswith("yes ") and saw.endswith(":"), f"after key n on a picked rough, focus is {saw}")
-    _expect("rough-keys", _count(session, "#side [data-cr]") == 1, f"a picked rough shows {_count(session, '#side [data-cr]')} character questions")
-    ran.append("rough-keys")
+    _expect("screen-keys", (session.evaluate(page), _stored(session)) == still, f"key p changed the page or the stored state, now {_stored(session)}")
+    _expect("screen-keys", _count(session, "[data-pick], [data-cr], [data-co]") == 0, f"{_count(session, '[data-pick], [data-cr], [data-co]')} picking controls or character questions remain")
+    live = session.evaluate("(() => { const f = document.querySelector('.overlay .frame'), r = f.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === f.querySelector('iframe'); })()")
+    _expect("screen-keys", live is True, "the centre of the opened first screen is not its live page")
+    _escape(session)
+    names, ideas = _texts(session, ".wall .rough-name"), _texts(session, ".wall .rough-idea")
+    _expect("screen-keys", names == ["Four", "Three", "Two", "One"], f"the wall shows {names}")
+    _expect("screen-keys", len(ideas) == 4 and ideas[:3] == ["A page."] * 3 and ideas[3].startswith("A page whose idea"), f"the wall's theses read {ideas}")
+    got: Any = (_texts(session, ".view-h .counter"), _texts(session, '#rail [data-go="roughs"] .stage-badge'))
+    _expect("screen-keys", got == (["1 of 4 reacted"], ["1 / 4"]), f"the counter and badge read {got}")
+    ran.append("screen-keys")
 
     # design-thesis: a full build's lede is its thesis, and its page on view offers a PDF only when it has one.
     _click(session, '#rail [data-go="designs"]')
@@ -681,7 +689,7 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     session.evaluate(f"(() => {{ const k = {KEY}; const s = JSON.parse(localStorage.getItem(k) || '{{}}'); s.brief = {{Product: 'Correct: Old words', Limits: 'Add: '}}; s.view = 'brief'; localStorage.setItem(k, JSON.stringify(s)); }})()")
     session.reload()
     card, bt = '[data-b="0"] ', '[data-bt="0"]'
-    got: Any = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _count(session, '[data-bt="1"]'))
+    got = (_value(session, bt), _pressed(session, card + '[data-bn="Correct"]'), _count(session, '[data-bt="1"]'))
     _expect("brief-notes", got == ("Old words", "true", 0), f"notes an earlier hub saved load as {got}")
     _click(session, '[data-bx="0"]')
     _click(session, card + '[data-bn="Correct"]')
@@ -782,60 +790,44 @@ def _drive(session: Session, hub: Path, ran: list[str], changes: dict[str, Path]
     _expect("mark-remove", (rows, boxes, len(kept)) == (1, 1, 1), f"after the release there are {rows} rows, {boxes} boxes, {len(kept)} stored version-2 marks")
     ran.append("mark-remove")
 
-    # rough-picks: a picked rough keeps its reaction, and a fourth pick is refused with a line saying why.
+    # screen-panel: a first screen's panel holds its reactions in the first screen, and a long one scrolls inside itself.
     _click(session, '#rail [data-go="roughs"]')
-    _click(session, '[data-open="0"]')
-    order = session.evaluate("(() => { const r = document.querySelector('#side [data-r]'), c = document.querySelector('#side [data-cr]'); return !!r && !!c && !!(r.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
-    got = (_pressed(session, '#side [data-r="mixed"]'), order)
-    _expect("rough-picks", got == ("true", True), f"a picked rough shows Mixed pressed {got[0]!r}, reaction before its character questions {order}")
-    _escape(session)
-    _click(session, '[data-pick="1"]')
-    _click(session, '[data-pick="2"]')
-    _click(session, '[data-pick="3"]')
-    counter = _texts(session, ".view-h .counter")
-    four = session.evaluate("(() => { const c = document.querySelectorAll('.wall .rough')[3]; return [c.classList.contains('picked'), (c.querySelector('.limit') || {textContent: ''}).textContent]; })()")
-    _expect("rough-picks", counter == ["Picked 3 of 3"] and four == [False, "Three is the limit. Unpick one to pick this."], f"a fourth pick gave {counter}, Four picked and line {four}")
-    _click(session, '[data-open="3"]')
-    _letter(session, "p")
-    line = _texts(session, ".overlay .limit")
-    picks = _stored(session).get("picks")
-    _expect("rough-picks", line == ["Three is the limit. Unpick one to pick this."] and isinstance(picks, list) and len(picks) == 3 and "Four" not in picks, f"P on a fourth rough gave the line {line} and picks {picks}")
-    _escape(session)
-    _click(session, '[data-pick="1"]')
-    _expect("rough-picks", _count(session, ".limit") == 0, f"after an unpick {_count(session, '.limit')} limit lines remain")
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1366, "height": 768, "deviceScaleFactor": 1, "mobile": False})
-    _click(session, '[data-open="0"]')
+    _click(session, '[data-open="1"]')
     session.pump(0.6)
     bottoms = session.evaluate("[...document.querySelectorAll('#side [data-r], #side [data-note]')].map(e => Math.round(e.getBoundingClientRect().bottom))")
-    _expect("rough-picks", isinstance(bottoms, list) and len(bottoms) == 5 and max(bottoms) <= 768, f"at 1366x768 a picked rough's reaction ends at {bottoms}, past the fold at 768")
+    _expect("screen-panel", isinstance(bottoms, list) and len(bottoms) == 5 and max(bottoms) <= 768, f"at 1366x768 a short panel's reactions and note end at {bottoms}, past the fold at 768")
+    _escape(session)
+    _click(session, '[data-open="0"]')
+    session.pump(0.6)
     side = session.evaluate(SIDE)
     holds = (isinstance(side, dict) and side["overflow"] == "auto" and side["bottom"] <= side["inner"] and side["page"] <= 1
              and side["scrollHeight"] > side["clientHeight"] and side["more"] is True and "Scroll for more" in side["cue"])
-    _expect("rough-picks", holds, f"at 1366x768 a picked rough's panel is not capped and cued: {side}")
+    _expect("screen-panel", holds, f"at 1366x768 a long panel is not capped and cued: {side}")
     session.evaluate("document.querySelector('#side').scrollTop = 120")
     session.pump(0.2)
     _click(session, '#side [data-r="like"]')
     session.pump(0.3)
     top, liked = session.evaluate("document.querySelector('#side').scrollTop"), _pressed(session, '#side [data-r="like"]')
-    _expect("rough-picks", abs(float(top) - 120) <= 1 and liked == "true", f"a reaction at 1366x768 moved the panel to {top}, Like pressed {liked!r}")
+    _expect("screen-panel", abs(float(top) - 120) <= 1 and liked == "true", f"a reaction at 1366x768 moved the panel to {top}, Like pressed {liked!r}")
     _click(session, '#side [data-r="mixed"]')
     session.evaluate("(() => { const s = document.querySelector('#side'); s.scrollTop = s.scrollHeight; })()")
     session.pump(0.3)
     side = session.evaluate(SIDE)
-    holds = isinstance(side, dict) and side["more"] is False and side["co"] is not None and side["co"] <= side["bottom"]
-    _expect("rough-picks", holds, f"at the end of a picked rough's panel the cue or its last question reads {side}")
+    holds = isinstance(side, dict) and side["more"] is False and side["note"] is not None and side["note"] <= side["bottom"]
+    _expect("screen-panel", holds, f"at the end of a long panel the cue or its note reads {side}")
     session.evaluate("document.querySelector('#side').scrollTop = 120")
     _escape(session)
     _click(session, '[data-open="0"]')
     session.pump(0.3)
     top = session.evaluate("document.querySelector('#side').scrollTop")
-    _expect("rough-picks", float(top) == 0, f"a reopened rough's panel starts scrolled to {top}")
+    _expect("screen-panel", float(top) == 0, f"a reopened panel starts scrolled to {top}")
     session.call("Emulation.setDeviceMetricsOverride", {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     session.pump(0.3)
     side = session.evaluate(SIDE)
-    _expect("rough-picks", isinstance(side, dict) and side["bottom"] <= side["inner"] and side["page"] <= 1, f"at 1440x900 a picked rough's panel reads {side}")
+    _expect("screen-panel", isinstance(side, dict) and side["bottom"] <= side["inner"] and side["page"] <= 1, f"at 1440x900 a long panel reads {side}")
     _escape(session)
-    ran.append("rough-picks")
+    ran.append("screen-panel")
 
     # clear-undo: Clear all leaves Undo until the next reaction or a reload, and Undo restores everything.
     _click(session, '#rail [data-go="designs"]')

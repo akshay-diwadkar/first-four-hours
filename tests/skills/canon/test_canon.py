@@ -1123,7 +1123,7 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
         base: dict[str, Any] = {
             "n": n, "kind": "Direction", "date": "2026-12-29", "status": status,
             "references": [{"name": "One", "maker": "Maker", "medium": "Website", "url": "https://example.com", "screens": [str(screen)]}],
-            "roughs": [{"name": "Rough", "character": "Calm.", "thesis": "A page.", "page": str(page or originals / "rough" / "index.html")}],
+            "roughs": [{"name": "Rough", "thesis": "A page.", "page": str(page or originals / "rough" / "index.html")}],
         }
         return {"product": product, "round": {**base, **round_}}
 
@@ -1207,9 +1207,12 @@ def test_verdict_check_refuses_unnamed_rules_and_seal_writes_one_ignored_verdict
     scheme = content(1, screen=shot_two, page=page_two / "index.html")
     scheme["round"]["references"][0]["url"] = "javascript:alert(1)"
     unknown = content(1, screen=shot_two, page=page_two / "index.html", bogus=1)
+    characterful = content(1, screen=shot_two, page=page_two / "index.html")
+    characterful["round"]["roughs"][0]["character"] = "Calm."
     blocked(install("dup.json", duplicate, slug="fresh"), "roughs[1]", "Rough")
     blocked(install("scheme.json", scheme, slug="fresh"), "references[0].url")
     blocked(install("unknown.json", unknown, slug="fresh"), "$.round.bogus")
+    blocked(install("character.json", characterful, slug="fresh"), "roughs[0].character")
     blocked(install("missing.json", content(1, screen=originals / "gone.png", page=page_two / "index.html"), slug="fresh"), "does not exist")
     blocked(install("inside.json", content(1, screen=shop / "round-2" / "1-next_round.png", page=page_two / "index.html"), slug="fresh"), "inside .first-four-hours/canon/")
     blocked(install("index-beside.json", content(1, screen=shot_two, page=page_two / "index.html"), slug="fresh", where=page_two), "holds .first-four-hours/canon/ or the content file")

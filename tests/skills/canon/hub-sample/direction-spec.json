@@ -16,8 +16,8 @@
         "brief",
         "noted",
         "roughs",
-        "picked",
         "focus",
+        "loved",
         "designs",
         "marking",
         "notready",
@@ -58,6 +58,7 @@
         "brief",
         "roughs",
         "focus",
+        "loved",
         "designs",
         "notready",
         "canon",
@@ -74,7 +75,7 @@
         "reacted"
       ]
     },
-    {"id": "backout-desktop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1440, "height": 900, "fold": true, "states": ["switched", "picked-react", "fourth-pick", "cleared", "light"]},
-    {"id": "backout-laptop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1366, "height": 768, "fold": true, "states": ["switched", "picked-react", "fourth-pick", "designs", "marking", "cleared", "light"]}, {"id": "strip-desktop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1440, "height": 900, "states": ["canon", "middle-page"]}, {"id": "strip-laptop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1366, "height": 768, "states": ["canon", "middle-page"]}
+    {"id": "backout-desktop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1440, "height": 900, "fold": true, "states": ["switched", "loved", "cleared", "light"]},
+    {"id": "backout-laptop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1366, "height": 768, "fold": true, "states": ["switched", "loved", "designs", "marking", "cleared", "light"]}, {"id": "strip-desktop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1440, "height": 900, "states": ["canon", "middle-page"]}, {"id": "strip-laptop", "page": "../../../../.first-four-hours/canon/hub-sample/index.html", "width": 1366, "height": 768, "states": ["canon", "middle-page"]}
   ]
 }

@@ -62,19 +62,17 @@
     ],
     "roughs": [
       {
-        "name": "First rough",
-        "character": "Shows its evidence before it asks for anything.",
-        "thesis": "A ruled record kept as the first screen.",
+        "name": "Ledger",
+        "thesis": "A ruled record kept as the first screen. A row opens its evidence under the pointer.",
         "page": "roughs/one/index.html"
       },
       {
-        "name": "Second rough",
-        "character": "Hands you the command and gets out of the way.",
-        "thesis": "A dark product view with one command.",
+        "name": "Console",
+        "thesis": "A dark product view with one command. It types itself, then waits for you to run it.",
         "page": "roughs/two/index.html"
       },
-      {"name": "Third rough", "character": "Keeps the record open as you read.", "thesis": "A ledger left open on the first screen.", "page": "roughs/one/index.html"},
-      {"name": "Fourth rough", "character": "Says one thing at a time.", "thesis": "A single command line as the first screen.", "page": "roughs/two/index.html"}
+      {"name": "Margin", "thesis": "A ledger left open on the first screen. A margin note slides out beside the line you choose.", "page": "roughs/one/index.html"},
+      {"name": "Ledger with a command", "thesis": "A mix: the ruled record from Ledger, the command line from Console. A row opens its evidence under the pointer.", "page": "roughs/two/index.html"}
     ],
     "designs": [
       {

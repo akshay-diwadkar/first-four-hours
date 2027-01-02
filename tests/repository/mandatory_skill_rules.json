@@ -539,13 +539,6 @@
     "text": "Write only what judge.md directs, use your shell only for that and for canon's commands, and never start another agent."
   },
   {
-    "id": "provision.art-director-limits",
-    "skill": "provision",
-    "source": "references/agents.md",
-    "surface": "doctor",
-    "text": "Never edit, write, or delete files or start another agent, and use any shell you have only to read those files."
-  },
-  {
     "id": "provision.batch-ops-consent",
     "skill": "provision",
     "source": "SKILL.md",
@@ -602,11 +595,11 @@
     "text": "A judge that cannot view a render it was given writes no verdict"
   },
   {
-    "id": "canon.art-director-isolation",
+    "id": "canon.reviewer-limits",
     "skill": "canon",
-    "source": "references/art-director.md",
+    "source": "references/direction.md",
     "surface": "doctor",
-    "text": "It opens no file but this one and those its brief names: no other file of this skill, and nothing in a project's `.canon/` folder."
+    "text": "The limits: it judges no quality or taste, compares no designs, changes none of the page's files, reads no file but those and its own scripts, and reports only what it saw in use, or that it could not use the page."
   },
   {
     "id": "canon.judge-hub-isolation",
